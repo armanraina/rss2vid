@@ -85,8 +85,87 @@ for listening, not as proven errors or trustworthy model confidence.
 
 Speaker defaults to **Unknown**. Users may create neutral labels such as Speaker 1
 and replace them with a name only after listening/confirmation. Labels are
-cue assignments, not automated diarization. Unknown cues have no rendered name;
-overlapping voices use one manually edited cue and no inferred identity.
+currently cue assignments, not automated diarization. Unknown cues have no rendered
+name; overlapping voices use one manually edited cue and no inferred identity.
+
+### Proposed speaker-review extension (2026-11-27; design review pending)
+
+The requested workflow is to **group recurring voices automatically, then name
+each detected person once**, rather than label hundreds of transcript cues.
+An existing one-hour job has 746 cues and no speaker labels; it was inspected
+read-only and will not be reprocessed without an explicit episode action.
+
+**Recommended model:** CPU `sherpa-onnx` offline diarization, using its publicly
+redistributed pyannote segmentation-3.0 ONNX model plus NVIDIA TitaNet-S speaker
+embeddings and global clustering. This is learned-model diarization, not
+transcript/silence heuristics. The public segmentation archive is 6,958,444 bytes
+and includes the CNRS MIT license. The embedding is 40,257,283 bytes; NVIDIA's
+TitaNet-S catalog declares public guest downloads and the NeMo Apache-2.0 license.
+Preserve model licenses/provenance, pin verified file hashes, and download only
+after explicit local-model consent. Inference never uses a hosted service or
+account. Native Windows Python 3.11 wheels are available; runtime 2.0.2 was
+successfully exercised on this machine.
+
+Direct Hugging Face pyannote installation requires a separate account/token and
+is not selected. Reverb has a non-commercial license and a gated upstream model,
+so it is not selected for a publishing workflow. Full NeMo/Sortformer is heavier
+than the existing native Windows CPU stack; its GPU benchmark is not a valid CPU
+performance promise. No alternative is silently substituted if validation fails.
+
+**Processing:** add an explicit **Detect speakers** action for an already
+transcribed episode, reusing the original source without re-transcription.
+New transcription can offer the same action once complete; it must not start
+processing existing episodes merely because the app is upgraded or opened.
+Run analysis as an owned, cancellable worker task with stage/chunk progress.
+The 16 kHz mono analysis copy does not change the original recording, cue times,
+caption text or clip boundaries. Keep raw diarization turns and model provenance.
+Automatic clustering must not force an entire episode into two or three voices:
+advertisements may contain additional speakers.
+
+The 32-second two-voice feasibility fixture uses different utterances and repeated
+turns. A clustering threshold of 0.5 incorrectly split a recurring voice; tested
+thresholds 0.65-0.9 consistently produced two recurring groups. Use 0.75 as an
+initial reviewable setting, not a universal accuracy guarantee. It took about
+2.4-2.8 seconds with four CPU threads; the initial probe peaked around 239 MiB.
+Hour-scale resource measurements and additional fixture checks are still needed.
+Do not extrapolate these numbers into a claim about a real podcast's accuracy.
+
+**Review UI:** a Speakers tab shows anonymous groups, speaking-time totals, up to
+three short playable original-audio samples per group, one global name field and
+one explicit confirmation. The largest groups are easiest to review first.
+Confirming or editing a name propagates across that group's turns/cues, including
+later appearances. Group identity is episode-local; never infer a real-world name.
+Sparse groups and overlapping/unassigned material remain visible for targeted
+review. Do not fabricate calibrated model confidence.
+
+**Corrections:** offer merge-into-another-group and targeted turn/cue reassignment,
+including **Unknown**, without requiring every turn to be reviewed. Keep optional
+human-applied advertisement classification separate from speaker identity: the
+same person can speak in both editorial content and an ad, and unrelated ad voices
+must not be collapsed into one "Ad speaker." Mixed-speaker cues remain unnamed
+unless a human supplies an explicit correction; do not silently change their
+timings or fabricate word alignment.
+
+**Persistence/rendering:** store episode-local groups and diarization turns beside
+existing cues. Retain legacy manual labels. Resolve confirmed display names from
+the global mapping on the server; reject dangling group references. Update the
+job/transcript revisions when effective cue identities change, use existing
+optimistic edit/task guards and history, and reuse the current render snapshots.
+Only outputs intersecting changed effective captions/speakers become stale; old
+checksum-bound approval cannot authorize a changed render. Ad classification alone
+does not alter the audio or displayed speaker identity.
+
+**Acceptance:** focused tests cover global name propagation, legacy compatibility,
+unknown/mixed handling, merge/reassignment, revision conflicts and selective
+invalidation. A separate multi-speaker fixture must exercise actual local
+diarization and the playable-sample/name-once UI, while existing review/export and
+origin protections continue passing. No user recording is reprocessed as a test.
+
+Model references:
+- [sherpa-onnx model distribution and CPU examples](https://k2-fsa.github.io/sherpa/onnx/speaker-diarization/models.html)
+- [sherpa-onnx Python diarization/progress API](https://github.com/k2-fsa/sherpa-onnx/blob/master/python-api-examples/offline-speaker-diarization.py)
+- [NVIDIA TitaNet-S public catalog metadata and license](https://api.ngc.nvidia.com/v2/models/nvidia/nemo/titanet_small)
+- [Upstream pyannote model, license and account requirements](https://huggingface.co/pyannote/segmentation-3.0)
 
 **4. Choose clips.** Offer up to five non-overlapping 30-60-second candidates with
 source timestamp, transcript excerpt and an explicit **Heuristic suggestion** label.
