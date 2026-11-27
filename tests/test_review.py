@@ -30,6 +30,17 @@ def test_rejects_unconfirmed_identity():
         Cue(start_us=0, end_us=1, text="A", speaker="Someone")
 
 
+def test_empty_caption_is_not_silently_removed():
+    with pytest.raises(ValueError, match="text"):
+        Cue(start_us=0, end_us=1, text="  ")
+
+
+def test_only_numeric_speaker_labels_are_neutral():
+    with pytest.raises(ValueError, match="confirm"):
+        Cue(start_us=0, end_us=1, text="A", speaker="Speaker Someone")
+    assert Cue(start_us=0, end_us=1, text="A", speaker="Speaker 1").speaker == "Speaker 1"
+
+
 def test_stale_artifact_cannot_be_approved(tmp_path):
     from rss2vid_local.pipeline import snapshot, render_key
     store = Store(tmp_path)

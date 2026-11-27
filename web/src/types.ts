@@ -1,0 +1,50 @@
+export interface Cue {
+  id: string; start_us: number; end_us: number; text: string;
+  speaker: string; confirmed: boolean; warning: string;
+}
+export interface Clip {
+  id: string; start_us: number; end_us: number; title: string;
+  selected: boolean; rejected: boolean; provenance: string; rationale: string;
+}
+export interface Brand { show: string; accent: string; logo: string }
+export interface Episode {
+  feed: string; guid: string; title: string; show: string; description: string;
+  date: string; url: string; enclosures: {url: string; type: string; length: string}[];
+}
+export interface Feed { show: string; language: string; artwork: string; episodes: Episode[] }
+export interface Task {
+  id: string; kind: string; status: string; progress: number; message: string; cancel: number;
+}
+export interface Artifact {
+  id: string; key: string; decision: string; note: string; stale: boolean; sample: boolean;
+  snapshot: {title: string; output_id: string; start_us: number; end_us: number};
+}
+export interface Job {
+  id: string; title: string; revision: number; transcript_revision: number;
+  language: string; stage: string; source: string; duration_us: number;
+  cues: Cue[]; clips: Clip[]; brand: Brand; episode: Episode; tasks?: Task[]; artifacts?: Artifact[];
+}
+export interface Status { model_ready: boolean; error: string; free_gib: number; tools: Record<string,string> }
+
+export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const response = await fetch(`/api${path}`, {
+    ...options,
+    headers: options.body instanceof FormData ? options.headers :
+      {"Content-Type": "application/json", ...options.headers},
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    const detail = data.detail;
+    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+  }
+  return data as T;
+}
+
+export const post = <T,>(path: string, value: unknown = {}) =>
+  api<T>(path, {method: "POST", body: JSON.stringify(value)});
+export const seconds = (us: number) => Math.round(us / 1000) / 1000;
+export const time = (us: number) => {
+  const s = Math.floor(us / 1e6);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
+export const newId = () => crypto.randomUUID().replaceAll("-", "");

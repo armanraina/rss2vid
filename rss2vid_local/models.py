@@ -1,9 +1,10 @@
 import hashlib
 import json
+import re
 import uuid
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator, field_validator
 
 
 def identifier() -> str:
@@ -26,6 +27,15 @@ def file_hash(path) -> str:
 class Contract(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    @field_validator("text", "title", "show", "speaker", check_fields=False)
+    @classmethod
+    def printable(cls, value):
+        if value is None:
+            return value
+        if any(ord(c) < 32 and c not in "\n\t" for c in value):
+            raise ValueError("Text contains unsupported control characters")
+        return value.strip()
+
 
 class Cue(Contract):
     id: str = Field(default_factory=identifier, pattern=r"^[a-f0-9]{32}$")
@@ -38,9 +48,13 @@ class Cue(Contract):
 
     @model_validator(mode="after")
     def check(self):
+        if not self.text.strip():
+            raise ValueError("Caption must contain text")
         if self.end_us <= self.start_us:
             raise ValueError("Cue end must follow start")
-        if self.speaker and not self.confirmed and not self.speaker.startswith("Speaker "):
+        if self.speaker.casefold() == "unknown":
+            self.speaker = ""
+        if self.speaker and not self.confirmed and not re.fullmatch(r"Speaker [0-9]+", self.speaker):
             raise ValueError("Listen and confirm a speaker name before assigning it")
         return self
 
@@ -56,11 +70,25 @@ class Clip(Contract):
     selected: bool = False
     rejected: bool = False
 
+    @field_validator("title")
+    @classmethod
+    def nonempty(cls, value):
+        if not value:
+            raise ValueError("Clip title must contain text")
+        return value
+
 
 class Brand(Contract):
     show: str = Field(default="Podcast", min_length=1, max_length=100)
     accent: str = Field(default="#b11f4b", pattern=r"^#[a-fA-F0-9]{6}$")
     logo: str = Field(default="", pattern=r"^(|[a-f0-9]{64}\.png)$")
+
+    @field_validator("show")
+    @classmethod
+    def nonempty(cls, value):
+        if not value:
+            raise ValueError("Show name must contain text")
+        return value
 
 
 class Edit(Contract):

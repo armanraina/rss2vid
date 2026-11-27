@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import json
 import shutil
 import sqlite3
@@ -153,9 +155,12 @@ class Store:
                        "WHERE status='running'")
 
     def add_artifact(self, job_id: str, snap: dict, directory: Path, hashes: dict) -> dict:
+        manifest = directory / "manifest.json"
+        provenance = json.loads(manifest.read_text(encoding="utf-8")).get("provenance", {}) if manifest.is_file() else {}
         artifact = {"id": identifier(), "job_id": job_id, "snapshot": snap,
                     "key": digest(snap), "directory": str(directory.relative_to(self.job_dir(job_id))),
-                    "hashes": hashes, "decision": "needs review", "note": "", "history": []}
+                    "hashes": hashes, "provenance": provenance,
+                    "decision": "needs review", "note": "", "history": []}
         with self.connection() as db:
             for row in db.execute("SELECT data FROM artifacts WHERE job_id=?", (job_id,)):
                 previous = json.loads(row["data"])
@@ -196,29 +201,40 @@ class Store:
         return path
 
     def decide(self, artifact_id: str, decision: str, note: str) -> dict:
-        artifact = self.artifact(artifact_id)
-        if artifact["stale"] or artifact["sample"]:
-            raise ValueError("A stale artifact or non-final sample cannot be approved/rejected")
-        self.verified_dir(artifact)
-        artifact["history"].append({"decision": decision, "note": note, "at": time.time()})
-        artifact.update(decision=decision, note=note)
-        artifact.pop("stale", None)
-        artifact.pop("sample", None)
+        if decision not in ("approved", "rejected"):
+            raise ValueError("Review decision must be approved or rejected")
         with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            artifact = self.artifact(artifact_id)
+            if artifact["stale"] or artifact["sample"]:
+                raise ValueError("A stale artifact or non-final sample cannot be approved/rejected")
+            self.verified_dir(artifact)
+            artifact["history"].append({"decision": decision, "note": note, "at": time.time()})
+            artifact.update(decision=decision, note=note)
+            artifact.pop("stale", None)
+            artifact.pop("sample", None)
             db.execute("UPDATE artifacts SET data=? WHERE id=?", (json.dumps(artifact), artifact_id))
         return artifact
 
     def export(self, job_id: str) -> Path:
-        eligible = [a for a in self.artifacts(job_id) if a["decision"] == "approved"
-                    and not a["stale"] and not a["sample"]]
-        if not eligible:
-            raise ValueError("No approved current artifacts to export")
-        sources = [(a, self.verified_dir(a)) for a in eligible]
-        directory = self.job_dir(job_id) / "exports" / identifier()
-        directory.mkdir(parents=True)
-        for artifact, source in sources:
-            dest = directory / artifact["snapshot"]["output_id"] / artifact["key"]
-            shutil.copytree(source, dest)
-        (directory / "review.json").write_text(
-            json.dumps({"job": job_id, "artifacts": eligible}, indent=2), encoding="utf-8")
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            eligible = [a for a in self.artifacts(job_id) if a["decision"] == "approved"
+                        and not a["stale"] and not a["sample"]]
+            if not eligible:
+                raise ValueError("No approved current artifacts to export")
+            sources = [(a, self.verified_dir(a)) for a in eligible]
+            parent = self.job_dir(job_id) / "exports"
+            directory = parent / identifier()
+            staging = parent / (directory.name + ".partial")
+            staging.mkdir(parents=True)
+            for artifact, source in sources:
+                dest = staging / artifact["snapshot"]["output_id"] / artifact["key"]
+                shutil.copytree(source, dest)
+                for name, expected in artifact["hashes"].items():
+                    if file_hash(dest / name) != expected:
+                        raise ValueError("Export checksum changed during copy; no completed export")
+            (staging / "review.json").write_text(
+                json.dumps({"job": job_id, "artifacts": eligible}, indent=2), encoding="utf-8")
+            staging.rename(directory)
         return directory

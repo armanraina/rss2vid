@@ -32,7 +32,7 @@ def snapshot(job: dict, output_id: str, sample: bool) -> dict:
             "title": title, "brand": job["brand"], "tools": job.get("tool_signature", ""),
             "cues": [{k: c.model_dump()[k] for k in
                       ("start_us", "end_us", "text", "speaker", "confirmed")} for c in cues],
-            "profile": "h264-crf20-medium-aac192k-48k-30fps-v1"}
+            "profile": "h264-crf20-medium-aac192k-48k-30fps-v2"}
 
 
 def render_key(snap: dict) -> str:
@@ -139,7 +139,7 @@ def transcribe(store, job: dict, progress):
     audio = store.job_dir(job["id"]) / "asr.wav"
     command(["ffmpeg", "-nostdin", "-v", "error", "-y", "-protocol_whitelist", "file,pipe",
              "-i", str(store.job_dir(job["id"]) / job["source"]), "-vn", "-ar", "16000",
-             "-ac", "1", "-c:a", "pcm_s16le", str(audio)], timeout=600)
+             "-ac", "1", "-c:a", "pcm_s16le", str(audio)], timeout=600, guard_path=audio.parent)
     progress(0.05, "Loading local small model on CPU")
     model = WhisperModel(str(path), device="cpu", compute_type="int8",
                          cpu_threads=4, local_files_only=True)
