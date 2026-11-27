@@ -213,7 +213,7 @@ verification scripts. Update README and the approved existing spec.
   `Set-Location web; npm run build`. Verify actual native inference on a separate
   public multi-speaker fixture, then exercise samples/global naming/persistence/
   merge/reassignment in a fresh browser. Do not reprocess the real one-hour job.
-- [ ] Restart only the owned idle launcher, verify the ordinary URL and retained
+- [x] Restart only the owned idle launcher, verify the ordinary URL and retained
   Origin protections, commit passing changes and hand off results with measured
   limitations. The 321.86s/742.1MiB repeated-fixture hour check is a resource
   measurement only, not podcast accuracy evidence.
@@ -224,5 +224,9 @@ groups and 15 actual ASR cues. Fresh-browser acceptance clicked Detect speakers,
 played/stopped bounded samples, saved global names, reloaded, corrected Unknown
 turns, merged/added groups, and checked mixed-caption merge handling. The source
 SHA-256 and restored caption text/timings remained identical. Fixture verification
-used a separate data directory/port while the user's existing full render ran;
-the main launcher has not been restarted or its user recording reprocessed.
+used a separate data directory/port while the user's existing full render ran.
+The old UI remained compatible with its running API until that render succeeded.
+Only then was the owned idle main launcher restarted and the current UI built.
+A fresh ordinary browser verified `http://127.0.0.1:8765/`, ready speaker detection,
+and rejected hostile/missing-Origin mutations. The user's episode revision and
+empty speaker-turn state remained unchanged; it was not reprocessed.
