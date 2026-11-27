@@ -11,3 +11,11 @@ app/build/
 !requirements.txt
 config.ini
 samples/life_for_rent.mp3
+.venv/
+.rss2vid/
+__pycache__/
+.pytest_cache/
+*.egg-info/
+web/node_modules/
+web/dist/
+!rss2vid_local/fonts/OFL.txt

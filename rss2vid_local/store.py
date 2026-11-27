@@ -1,0 +1,224 @@
+import json
+import shutil
+import sqlite3
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+from .models import Brand, Clip, Cue, digest, file_hash, identifier, validate_edit
+
+
+class Conflict(ValueError):
+    pass
+
+
+class Store:
+    def __init__(self, root: Path):
+        self.root = Path(root).resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+        with self.connection() as db:
+            db.executescript("""
+                PRAGMA journal_mode=WAL;
+                CREATE TABLE IF NOT EXISTS jobs(
+                    id TEXT PRIMARY KEY, identity TEXT UNIQUE, data TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS tasks(
+                    id TEXT PRIMARY KEY, job_id TEXT NOT NULL, kind TEXT NOT NULL,
+                    input TEXT NOT NULL, status TEXT NOT NULL, progress REAL DEFAULT 0,
+                    message TEXT DEFAULT '', created REAL NOT NULL,
+                    heartbeat REAL DEFAULT 0, cancel INTEGER DEFAULT 0);
+                CREATE TABLE IF NOT EXISTS artifacts(
+                    id TEXT PRIMARY KEY, job_id TEXT NOT NULL, data TEXT NOT NULL);
+            """)
+
+    @contextmanager
+    def connection(self):
+        db = sqlite3.connect(self.root / "review.sqlite3", timeout=15)
+        db.row_factory = sqlite3.Row
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    def job_dir(self, job_id: str) -> Path:
+        if len(job_id) != 32 or any(c not in "0123456789abcdef" for c in job_id):
+            raise ValueError("Invalid job ID")
+        path = self.root / "jobs" / job_id
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def create(self, episode: dict) -> dict:
+        identity = digest([episode["feed"], episode.get("guid") or episode["url"]])
+        with self.connection() as db:
+            existing = db.execute("SELECT data FROM jobs WHERE identity=?", (identity,)).fetchone()
+            if existing:
+                return json.loads(existing["data"])
+            job = {"id": identifier(), "revision": 0, "transcript_revision": 0,
+                   "title": episode["title"][:200], "episode": episode, "language": "en",
+                   "stage": "Selected", "source": "", "source_hash": "", "duration_us": 0,
+                   "cues": [], "clips": [], "brand": Brand(show=episode.get("show", "Podcast")[:100]
+                                                         or "Podcast").model_dump(),
+                   "created": time.time(), "history": []}
+            db.execute("INSERT INTO jobs VALUES(?,?,?)",
+                       (job["id"], identity, json.dumps(job)))
+        self.job_dir(job["id"])
+        return job
+
+    def get(self, job_id: str) -> dict:
+        with self.connection() as db:
+            row = db.execute("SELECT data FROM jobs WHERE id=?", (job_id,)).fetchone()
+        if not row:
+            raise KeyError("Job not found")
+        return json.loads(row["data"])
+
+    def list(self) -> list[dict]:
+        with self.connection() as db:
+            return [json.loads(row["data"]) for row in
+                    db.execute("SELECT data FROM jobs ORDER BY rowid DESC")]
+
+    def save_pipeline(self, job: dict):
+        with self.connection() as db:
+            db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(job), job["id"]))
+
+    def edit(self, job_id: str, revision: int, changes: dict) -> dict:
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT data FROM jobs WHERE id=?", (job_id,)).fetchone()
+            if not row:
+                raise KeyError("Job not found")
+            job = json.loads(row["data"])
+            if job["revision"] != revision:
+                raise Conflict("Another edit changed this job. Reload before saving.")
+            active = db.execute("SELECT 1 FROM tasks WHERE job_id=? AND kind IN "
+                                "('download','transcribe') AND status IN ('queued','running')",
+                                (job_id,)).fetchone()
+            if active:
+                raise Conflict("Wait for source/transcription preparation before editing")
+            if "cues" in changes and changes["cues"] != job["cues"]:
+                job["transcript_revision"] += 1
+            job.update(changes)
+            validate_edit([Cue(**c) for c in job["cues"]],
+                          [Clip(**c) for c in job["clips"]], job["duration_us"])
+            job["revision"] += 1
+            db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(job), job_id))
+        return job
+
+    def enqueue(self, job_id: str, kind: str, inputs: dict) -> str:
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            busy = db.execute("SELECT 1 FROM tasks WHERE job_id=? "
+                              "AND status IN ('queued','running')", (job_id,)).fetchone()
+            if busy:
+                raise Conflict("This job already has queued or running work")
+            task_id = identifier()
+            db.execute("INSERT INTO tasks(id,job_id,kind,input,status,created) VALUES(?,?,?,?,?,?)",
+                       (task_id, job_id, kind, json.dumps(inputs), "queued", time.time()))
+        return task_id
+
+    def tasks(self, job_id: str) -> list[dict]:
+        with self.connection() as db:
+            return [dict(row) for row in db.execute(
+                "SELECT id,kind,status,progress,message,cancel FROM tasks WHERE job_id=? "
+                "ORDER BY created DESC LIMIT 30", (job_id,))]
+
+    def claim(self) -> dict | None:
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM tasks WHERE status='queued' ORDER BY created LIMIT 1").fetchone()
+            if not row:
+                return None
+            db.execute("UPDATE tasks SET status='running',heartbeat=? WHERE id=?",
+                       (time.time(), row["id"]))
+            return dict(row)
+
+    def progress(self, task_id: str, progress: float, message: str):
+        with self.connection() as db:
+            db.execute("UPDATE tasks SET progress=?,message=?,heartbeat=? WHERE id=?",
+                       (progress, message[:500], time.time(), task_id))
+
+    def finish(self, task_id: str, status: str, message: str = ""):
+        with self.connection() as db:
+            db.execute("UPDATE tasks SET status=?,message=?,progress=? WHERE id=?",
+                       (status, message[:500], 1 if status == "succeeded" else 0, task_id))
+
+    def cancel(self, job_id: str):
+        with self.connection() as db:
+            db.execute("UPDATE tasks SET status='cancelled' WHERE job_id=? AND status='queued'",
+                       (job_id,))
+            db.execute("UPDATE tasks SET cancel=1 WHERE job_id=? AND status='running'", (job_id,))
+
+    def recover(self):
+        with self.connection() as db:
+            db.execute("UPDATE tasks SET status='interrupted',message='Worker stopped; retry stage' "
+                       "WHERE status='running'")
+
+    def add_artifact(self, job_id: str, snap: dict, directory: Path, hashes: dict) -> dict:
+        artifact = {"id": identifier(), "job_id": job_id, "snapshot": snap,
+                    "key": digest(snap), "directory": str(directory.relative_to(self.job_dir(job_id))),
+                    "hashes": hashes, "decision": "needs review", "note": "", "history": []}
+        with self.connection() as db:
+            for row in db.execute("SELECT data FROM artifacts WHERE job_id=?", (job_id,)):
+                previous = json.loads(row["data"])
+                if previous["key"] == artifact["key"]:
+                    return previous
+            db.execute("INSERT INTO artifacts VALUES(?,?,?)",
+                       (artifact["id"], job_id, json.dumps(artifact)))
+        return artifact
+
+    def artifacts(self, job_id: str) -> list[dict]:
+        from .pipeline import snapshot
+        job = self.get(job_id)
+        with self.connection() as db:
+            values = [json.loads(r["data"]) for r in
+                      db.execute("SELECT data FROM artifacts WHERE job_id=? ORDER BY rowid DESC", (job_id,))]
+        for artifact in values:
+            snap = artifact["snapshot"]
+            try:
+                artifact["stale"] = digest(snapshot(job, snap["output_id"], snap["sample"])) != artifact["key"]
+            except ValueError:
+                artifact["stale"] = True
+            artifact["sample"] = snap["sample"]
+        return values
+
+    def artifact(self, artifact_id: str) -> dict:
+        with self.connection() as db:
+            row = db.execute("SELECT job_id FROM artifacts WHERE id=?", (artifact_id,)).fetchone()
+        if not row:
+            raise KeyError("Artifact not found")
+        return next(a for a in self.artifacts(row["job_id"]) if a["id"] == artifact_id)
+
+    def verified_dir(self, artifact: dict) -> Path:
+        path = self.job_dir(artifact["job_id"]) / artifact["directory"]
+        for name, expected in artifact["hashes"].items():
+            file = path / name
+            if not file.is_file() or file_hash(file) != expected:
+                raise ValueError("Artifact is missing or corrupt; render again before review/export")
+        return path
+
+    def decide(self, artifact_id: str, decision: str, note: str) -> dict:
+        artifact = self.artifact(artifact_id)
+        if artifact["stale"] or artifact["sample"]:
+            raise ValueError("A stale artifact or non-final sample cannot be approved/rejected")
+        self.verified_dir(artifact)
+        artifact["history"].append({"decision": decision, "note": note, "at": time.time()})
+        artifact.update(decision=decision, note=note)
+        artifact.pop("stale", None)
+        artifact.pop("sample", None)
+        with self.connection() as db:
+            db.execute("UPDATE artifacts SET data=? WHERE id=?", (json.dumps(artifact), artifact_id))
+        return artifact
+
+    def export(self, job_id: str) -> Path:
+        eligible = [a for a in self.artifacts(job_id) if a["decision"] == "approved"
+                    and not a["stale"] and not a["sample"]]
+        if not eligible:
+            raise ValueError("No approved current artifacts to export")
+        sources = [(a, self.verified_dir(a)) for a in eligible]
+        directory = self.job_dir(job_id) / "exports" / identifier()
+        directory.mkdir(parents=True)
+        for artifact, source in sources:
+            dest = directory / artifact["snapshot"]["output_id"] / artifact["key"]
+            shutil.copytree(source, dest)
+        (directory / "review.json").write_text(
+            json.dumps({"job": job_id, "artifacts": eligible}, indent=2), encoding="utf-8")
+        return directory

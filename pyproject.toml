@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rss2vid-local"
+version = "0.1.0"
+description = "Local podcast video creation and human review"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.115,<1", "uvicorn>=0.34,<1", "pydantic>=2.10,<3",
+  "feedparser>=6.0.11,<7", "defusedxml>=0.7.1,<1",
+  "faster-whisper>=1.1,<2", "Pillow>=11,<13", "psutil>=6,<8",
+  "huggingface-hub>=0.28,<2", "python-multipart>=0.0.20,<1"
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8,<10", "httpx>=0.28,<1"]
+
+[project.scripts]
+rss2vid-local = "rss2vid_local.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["rss2vid_local*"]
+
+[tool.setuptools.package-data]
+rss2vid_local = ["fonts/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

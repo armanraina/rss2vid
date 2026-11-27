@@ -1,0 +1,169 @@
+import json
+import re
+from pathlib import Path
+
+from .models import Clip, Cue, Contract, digest, file_hash, validate_edit
+from pydantic import Field
+
+MODEL_REPO = "Systran/faster-whisper-small"
+MODEL_REVISION = "536b0662742c02347bc0e980a01041f333bce120"
+
+
+def relative_cues(cues: list[Cue], start: int, end: int) -> list[Cue]:
+    return [cue.model_copy(update={"start_us": max(cue.start_us, start) - start,
+                                  "end_us": min(cue.end_us, end) - start})
+            for cue in cues if cue.start_us < end and cue.end_us > start]
+
+
+def snapshot(job: dict, output_id: str, sample: bool) -> dict:
+    if not job["source_hash"] or not job["duration_us"]:
+        raise ValueError("Download/probe the source before rendering")
+    start, end, title = 0, job["duration_us"], job["title"]
+    if output_id != "episode":
+        clip = next((c for c in job["clips"] if c["id"] == output_id), None)
+        if not clip:
+            raise ValueError("Clip no longer exists")
+        start, end, title = clip["start_us"], clip["end_us"], clip["title"]
+    if sample:
+        end = min(end, start + 10_000_000)
+    cues = relative_cues([Cue(**c) for c in job["cues"]], start, end)
+    return {"job_id": job["id"], "output_id": output_id, "sample": sample,
+            "source_hash": job["source_hash"], "start_us": start, "end_us": end,
+            "title": title, "brand": job["brand"], "tools": job.get("tool_signature", ""),
+            "cues": [{k: c.model_dump()[k] for k in
+                      ("start_us", "end_us", "text", "speaker", "confirmed")} for c in cues],
+            "profile": "h264-crf20-medium-aac192k-48k-30fps-v1"}
+
+
+def render_key(snap: dict) -> str:
+    return digest(snap)
+
+
+def suggestions(job: dict) -> list[dict]:
+    cues = [Cue(**c) for c in job["cues"]]
+    ranked = []
+    for i, first in enumerate(cues):
+        if i and not re.search(r"[.!?]\s*$", cues[i - 1].text):
+            continue
+        speech = 0
+        gap = 0
+        previous = first.start_us
+        for last in cues[i:]:
+            length = last.end_us - first.start_us
+            if length > 60_000_000:
+                break
+            speech += last.end_us - last.start_us
+            gap = max(gap, last.start_us - previous)
+            previous = last.end_us
+            if length >= 30_000_000 and re.search(r"[.!?]\s*$", last.text):
+                ranked.append((-speech / length, gap, first.start_us, last.end_us, first.text))
+    result = []
+    occupied = [(c["start_us"], c["end_us"]) for c in job["clips"]]
+    for _, gap, start, end, text in sorted(ranked):
+        if any(start < b and end > a for a, b in occupied):
+            continue
+        clip = Clip(id=digest([job["source_hash"], start, end])[:32],
+                    start_us=start, end_us=end, title=text[:120],
+                    provenance="Heuristic suggestion",
+                    rationale=f"Sentence boundaries; longest silence gap {gap / 1e6:.1f}s")
+        result.append(clip.model_dump())
+        occupied.append((start, end))
+        if len(result) == 5:
+            break
+    return result
+
+
+class ImportedClip(Contract):
+    start_ms: int = Field(ge=0, strict=True)
+    end_ms: int = Field(gt=0, strict=True)
+    title: str = Field(min_length=1, max_length=120)
+    rationale: str = Field(default="", max_length=500)
+
+
+class CopilotImport(Contract):
+    job_id: str
+    transcript_revision: int = Field(ge=0, strict=True)
+    clips: list[ImportedClip] = Field(max_length=5)
+
+
+def import_suggestions(job: dict, text: str) -> list[dict]:
+    if len(text.encode()) > 65536:
+        raise ValueError("Import exceeds 64 KiB")
+    payload = CopilotImport.model_validate_json(text)
+    if payload.job_id != job["id"] or payload.transcript_revision != job["transcript_revision"]:
+        raise ValueError("Suggestions refer to a different job/transcript revision")
+    clips = [Clip(start_us=c.start_ms * 1000, end_us=c.end_ms * 1000,
+                  title=c.title, rationale=c.rationale,
+                  provenance="Manual Copilot-assisted suggestion (unverified)")
+             for c in payload.clips]
+    validate_edit([], clips, job["duration_us"])
+    return [c.model_dump() for c in clips]
+
+
+def copilot_prompt(job: dict, start: int, end: int) -> str:
+    if not 0 <= start < end <= job["duration_us"]:
+        raise ValueError("Choose an excerpt inside the recording")
+    excerpt = [c for c in job["cues"] if c["start_us"] < end and c["end_us"] > start]
+    return ("Submitting this text to Copilot sends it to a cloud service. No audio is attached.\n"
+            "Suggest up to five contiguous 15-90 second clips using only the transcript below. "
+            "Do not infer speaker identity. Return JSON only with job_id, transcript_revision, "
+            "clips:[{start_ms,end_ms,title,rationale}]. Do not invent quotations or timestamps.\n"
+            + json.dumps({"job_id": job["id"], "transcript_revision": job["transcript_revision"],
+                          "excerpt": excerpt}, ensure_ascii=False, indent=2))
+
+
+def download_model(root: Path):
+    from huggingface_hub import snapshot_download
+    path = root / "models" / MODEL_REVISION
+    snapshot_download(MODEL_REPO, revision=MODEL_REVISION, local_dir=path,
+                      allow_patterns=["model.bin", "config.json", "tokenizer.json", "vocabulary.txt"])
+    hashes = {p.name: file_hash(p) for p in path.iterdir() if p.is_file()}
+    if "model.bin" not in hashes:
+        raise ValueError("Model download incomplete")
+    (root / "model.json").write_text(json.dumps({"repo": MODEL_REPO, "revision": MODEL_REVISION,
+                                                "path": str(path), "hashes": hashes}), encoding="utf-8")
+    return path
+
+
+def transcribe(store, job: dict, progress):
+    from faster_whisper import WhisperModel
+    from .media import command
+    manifest = store.root / "model.json"
+    if not manifest.is_file():
+        raise ValueError("Local model missing. Run model-download --consent first.")
+    info = json.loads(manifest.read_text(encoding="utf-8"))
+    path = Path(info["path"])
+    for name, expected in info["hashes"].items():
+        if not (path / name).is_file() or file_hash(path / name) != expected:
+            raise ValueError("Local model is corrupt; download it again explicitly")
+    audio = store.job_dir(job["id"]) / "asr.wav"
+    command(["ffmpeg", "-nostdin", "-v", "error", "-y", "-protocol_whitelist", "file,pipe",
+             "-i", str(store.job_dir(job["id"]) / job["source"]), "-vn", "-ar", "16000",
+             "-ac", "1", "-c:a", "pcm_s16le", str(audio)], timeout=600)
+    progress(0.05, "Loading local small model on CPU")
+    model = WhisperModel(str(path), device="cpu", compute_type="int8",
+                         cpu_threads=4, local_files_only=True)
+    segments, detected = model.transcribe(str(audio), language=job["language"],
+                                         beam_size=5, word_timestamps=True, vad_filter=True,
+                                         vad_parameters={"min_silence_duration_ms": 2000})
+    raw, cues = [], []
+    previous = 0
+    for segment in segments:
+        raw.append(segment._asdict())
+        start = max(previous, round(segment.start * 1e6))
+        end = min(job["duration_us"], round(segment.end * 1e6))
+        text = segment.text.strip()
+        if text and end > start:
+            warning = "Listen: possible repetition" if re.search(r"(.{8,})\1", text) else ""
+            cue = Cue(start_us=start, end_us=end, text=text, warning=warning)
+            cues.append(cue.model_dump())
+            previous = end
+        progress(min(0.99, end / job["duration_us"]), f"Transcribed {end / 1e6:.0f}s")
+    raw_file = store.job_dir(job["id"]) / f"raw-asr-{job['transcript_revision'] + 1}.json"
+    raw_file.write_text(json.dumps({"model": info, "language": detected.language,
+                                   "segments": raw}, default=lambda o: o._asdict()), encoding="utf-8")
+    job["history"].append({"transcript_revision": job["transcript_revision"], "cues": job["cues"]})
+    job.update(cues=cues, stage="Editable", transcript_revision=job["transcript_revision"] + 1,
+               revision=job["revision"] + 1, asr={"model": info["revision"], "raw": raw_file.name,
+               "beam_size": 5, "compute_type": "int8", "vad_silence_ms": 2000})
+    store.save_pipeline(job)
