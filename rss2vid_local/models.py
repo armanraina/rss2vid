@@ -27,7 +27,7 @@ def file_hash(path) -> str:
 class Contract(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    @field_validator("text", "title", "show", "speaker", check_fields=False)
+    @field_validator("text", "title", "show", "speaker", "name", check_fields=False)
     @classmethod
     def printable(cls, value):
         if value is None:
@@ -45,6 +45,9 @@ class Cue(Contract):
     speaker: str = Field(default="", max_length=80)
     confirmed: bool = False
     warning: str = Field(default="", max_length=200)
+    speaker_id: str = Field(default="", pattern=r"^(|[a-f0-9]{32})$")
+    speaker_override: bool = False
+    speaker_warning: str = Field(default="", max_length=200)
 
     @model_validator(mode="after")
     def check(self):
@@ -56,6 +59,36 @@ class Cue(Contract):
             self.speaker = ""
         if self.speaker and not self.confirmed and not re.fullmatch(r"Speaker [0-9]+", self.speaker):
             raise ValueError("Listen and confirm a speaker name before assigning it")
+        return self
+
+
+class Speaker(Contract):
+    id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    label: str = Field(pattern=r"^Speaker [0-9]+$")
+    name: str = Field(default="", max_length=80)
+    confirmed: bool = False
+
+    @model_validator(mode="after")
+    def check(self):
+        if self.name.casefold() == "unknown":
+            self.name = ""
+        if self.name and not self.confirmed:
+            raise ValueError("Listen and confirm a speaker name once for this group")
+        if not self.name:
+            self.confirmed = False
+        return self
+
+
+class SpeakerTurn(Contract):
+    id: str = Field(default_factory=identifier, pattern=r"^[a-f0-9]{32}$")
+    start_us: int = Field(ge=0, strict=True)
+    end_us: int = Field(gt=0, strict=True)
+    speaker_id: str = Field(default="", pattern=r"^(|[a-f0-9]{32})$")
+
+    @model_validator(mode="after")
+    def check(self):
+        if self.end_us <= self.start_us:
+            raise ValueError("Speaker turn end must follow start")
         return self
 
 
@@ -98,6 +131,7 @@ class Edit(Contract):
     cues: list[Cue] | None = Field(default=None, max_length=20000)
     clips: list[Clip] | None = Field(default=None, max_length=100)
     brand: Brand | None = None
+    speakers: list[Speaker] | None = Field(default=None, max_length=100)
 
 
 def validate_edit(cues: list[Cue], clips: list[Clip], duration: int):

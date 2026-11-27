@@ -39,6 +39,7 @@ def run_task(root: Path, task_id: str):
     from .media import capabilities, probe, render
     from .models import file_hash
     from .pipeline import transcribe
+    from .speakers import diarize
     store = Store(root)
     with store.connection() as db:
         task = dict(db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone())
@@ -63,6 +64,8 @@ def run_task(root: Path, task_id: str):
             if not source.is_file() or file_hash(source) != job["source_hash"]:
                 raise ValueError("Source missing/corrupt; retry download explicitly")
             transcribe(store, job, progress)
+        elif task["kind"] == "diarize":
+            diarize(store, job, progress)
         elif task["kind"] == "render":
             render(store, job, inputs["snapshot"], progress)
         else:

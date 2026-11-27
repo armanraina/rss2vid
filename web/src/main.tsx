@@ -24,6 +24,9 @@ function App() {
   const [excerptEnd, setExcerptEnd] = useState(60);
   const [manualText, setManualText] = useState("");
   const [promptText, setPromptText] = useState("");
+  const [speakerFilter, setSpeakerFilter] = useState("all");
+  const [turnLimit, setTurnLimit] = useState(50);
+  const [mergeTargets, setMergeTargets] = useState<Record<string,string>>({});
   const audio = useRef<HTMLAudioElement>(null);
   const clipEnd = useRef<number | undefined>(undefined);
   const selectedJob = useRef<string | undefined>(undefined);
@@ -72,6 +75,7 @@ function App() {
     selectedJob.current = id;
     setJob(await api<Job>(`/jobs/${id}`));
     setTab("transcript"); setClock(0); clipEnd.current = undefined;
+    setSpeakerFilter("all");setTurnLimit(50);setMergeTargets({});
   }
 
   async function save() {
@@ -81,6 +85,7 @@ function App() {
       await api(`/jobs/${job.id}`, {method:"PATCH", body:JSON.stringify({
         revision:job.revision, title:job.title, language:job.language,
         cues:job.cues, clips:job.clips, brand:job.brand,
+        speakers:job.speakers,
       })});
       dirtyRef.current = false; setDirty(false);
       await refresh(); setNotice("Edits saved locally.");
@@ -118,6 +123,14 @@ function App() {
   const disabled = busy || saving || !!active;
   const needsSave = busy || dirty;
   const currentCue = job?.cues.find(c => c.start_us <= clock && c.end_us > clock);
+  const unconfirmedNames = job?.speakers?.some(s => s.name.trim() && !s.confirmed);
+  const uncertainTurn = (turn: {id:string;start_us:number;end_us:number;speaker_id:string}) =>
+    !turn.speaker_id || turn.end_us-turn.start_us<1e6 || !!job?.speaker_turns?.some(other=>
+      other.id!==turn.id && other.speaker_id!==turn.speaker_id &&
+      other.start_us<turn.end_us && other.end_us>turn.start_us);
+  const visibleTurns = job?.speaker_turns?.filter(t => speakerFilter === "all" ||
+    (speakerFilter === "unknown" ? !t.speaker_id : speakerFilter === "uncertain" ?
+      uncertainTurn(t) : t.speaker_id === speakerFilter)) || [];
 
   return <div className="studio">
     <header className="topbar">
@@ -174,8 +187,8 @@ function App() {
               })}>Download selected audio</button>}
               {job.source && <button disabled={disabled || !status?.model_ready || dirty} onClick={()=>void action(async()=>{
                 await post(`/jobs/${job.id}/prepare/transcribe`); await refresh();
-              })}>{job.cues.length ? "Transcribe again (preserves edit history)" : "Transcribe locally"}</button>}
-              <button disabled={!dirty || busy || saving} onClick={()=>void action(save)}>{saving?"Saving...":dirty?"Save edits":"Saved"}</button>
+              })}>{job.cues.length ? "Transcribe again (history kept; groups reset)" : "Transcribe locally"}</button>}
+              <button disabled={!dirty || busy || saving || unconfirmedNames} onClick={()=>void action(save)}>{saving?"Saving...":dirty?"Save edits":"Saved"}</button>
               <button className="quiet" disabled={busy} onClick={()=>void action(async()=>{
                 dirtyRef.current=false; setDirty(false); await refresh(); setNotice("Reloaded saved version.");
               })}>Reload saved version</button>
@@ -199,11 +212,97 @@ function App() {
               }} />
             <div className="live-caption"><small>Source playback / editable caption text</small><p>{currentCue?.speaker && <strong>{currentCue.speaker}: </strong>}{currentCue?.text || "Listen, then refine the transcript."}</p></div>
           </section>}
-          <div className="tabs" role="tablist">{["transcript","clips","brand","review"].map(name=>
+          <div className="tabs" role="tablist">{["transcript","speakers","clips","brand","review"].map(name=>
             <button role="tab" aria-selected={tab===name} key={name} onClick={()=>setTab(name)}>{name}</button>)}</div>
+          {tab==="speakers" && <section className="panel">
+            <h2>Name each voice once</h2>
+            <p className="muted">Local diarization groups recurring voices, not real-world identities.
+              Listen to samples, name the main speakers once, and correct only questionable groups or turns.
+              Ads can contain additional voices; they are not combined into one ad speaker.</p>
+            <p className="muted">Four CPU threads. An hour-long repeated-fixture resource check took about
+              5 minutes and 742 MiB here, not a podcast accuracy guarantee. Music, overlap and short turns
+              can split or confuse groups. Audio and caption timings are unchanged.</p>
+            {!status?.speaker_model_ready && <div className="resource">
+              <p>Install the public local speaker models once (~47 MB, no account or hosted inference):</p>
+              <code>rss2vid-local speaker-model-download --consent</code>
+              <p>Then reload this page. No episode is processed until you choose Detect speakers.</p>
+              {status?.speaker_model_error && <p className="error">{status.speaker_model_error}</p>}
+            </div>}
+            <button disabled={disabled || dirty || !job.cues.length || !status?.speaker_model_ready ||
+              !!job.speakers?.length} onClick={()=>void action(async()=>{
+                await post(`/jobs/${job.id}/speakers/detect`,{revision:job.revision});await refresh();
+              })}>{job.speakers?.length ? "Speakers detected" : "Detect speakers locally"}</button>
+            {!!job.speakers?.length && <button className="quiet" disabled={disabled || job.speakers.length>=100}
+              onClick={()=>{
+                const number=Math.max(0,...(job.speakers || []).map(s=>Number(s.label.replace("Speaker ",""))))+1;
+                change({speakers:[...(job.speakers || []),{id:newId(),label:`Speaker ${number}`,name:"",confirmed:false}]});
+              }}>Add anonymous speaker for a correction</button>}
+            {unconfirmedNames && <p className="warning">Confirm each entered name once before saving.
+              Leave a name empty to keep its anonymous label.</p>}
+            <div className="speaker-grid">{job.speaker_summaries?.map(summary=>{
+              const group=job.speakers?.find(s=>s.id===summary.id) || summary;
+              return <article className="speaker-card" key={group.id}>
+                <h3>{group.label}{group.name && group.confirmed ? ` / ${group.name}` : ""}</h3>
+                <p className="muted">{time(summary.total_us)} detected speaking time / {summary.turn_count} turns</p>
+                {summary.total_us<3e6 && <p className="warning">Brief group: listen before assigning an identity.</p>}
+                <div className="toolbar">{summary.samples.map((sample,i)=>
+                  <button className="quiet" key={sample.turn_id} onClick={()=>{
+                    setSpeakerFilter(group.id);setTurnLimit(50);seek(sample.start_us,sample.end_us);
+                  }}>Play {group.label} sample {i+1}{sample.overlap?" (overlap)":""}</button>)}</div>
+                {!summary.samples.length && <p className="warning">No turns currently assigned. Merge or reassign below.</p>}
+                <label>Name for {group.label}<input value={group.name} maxLength={80}
+                  placeholder="Leave unnamed, or enter the name after listening"
+                  onChange={e=>change({speakers:job.speakers?.map(s=>s.id===group.id?
+                    {...s,name:e.target.value,confirmed:false}:s)})} /></label>
+                <label className="check"><input type="checkbox" disabled={!group.name.trim()} checked={group.confirmed}
+                  onChange={e=>change({speakers:job.speakers?.map(s=>s.id===group.id?
+                    {...s,confirmed:e.target.checked}:s)})} />I listened and confirmed {group.label}'s name</label>
+                <p className="muted">Saving applies this name to all assigned captions. Inferred turns still need review.</p>
+                <label>Merge {group.label} into<select aria-label={`Merge ${group.label} into`} value={mergeTargets[group.id] || ""}
+                  onChange={e=>setMergeTargets({...mergeTargets,[group.id]:e.target.value})}>
+                  <option value="">Choose another group</option>
+                  {job.speakers?.filter(s=>s.id!==group.id).map(s=>
+                    <option key={s.id} value={s.id}>{s.label}{s.name?` / ${s.name}`:""}</option>)}</select></label>
+                <button className="quiet" disabled={disabled || dirty || !mergeTargets[group.id]}
+                  onClick={()=>void action(async()=>{
+                    const target=job.speakers?.find(s=>s.id===mergeTargets[group.id]);
+                    if (!target || !window.confirm(`Merge ${group.label} into ${target.label}? The target name stays and all source turns are reassigned.`)) return;
+                    await post(`/jobs/${job.id}/speakers/merge`,{revision:job.revision,source_id:group.id,target_id:target.id});
+                    await refresh();setSpeakerFilter("all");setNotice("Speaker groups merged locally.");
+                  })}>Merge {group.label}</button>
+              </article>;
+            })}</div>
+            {!!job.speaker_turns?.length && <>
+              <h3>Correct particular turns</h3><p className="muted">You do not need to label every turn.
+                If two voices were combined, add an anonymous speaker, save, and reassign the affected turns.
+                Reassignment changes speaker grouping, not source or transcript timings.</p>
+              <label>Show speaker turns<select aria-label="Show speaker turns" value={speakerFilter} onChange={e=>{
+                setSpeakerFilter(e.target.value);setTurnLimit(50);
+              }}><option value="all">All groups</option><option value="unknown">Unknown turns</option>
+                <option value="uncertain">Brief / overlapping / Unknown turns</option>
+                {job.speakers?.map(s=><option key={s.id} value={s.id}>{s.label}{s.name?` / ${s.name}`:""}</option>)}
+              </select></label>
+              <div className="cues">{visibleTurns.slice(0,turnLimit).map((turn,i)=>
+                <article className="cue" key={turn.id}>
+                  <button className="quiet" onClick={()=>seek(turn.start_us,turn.end_us)}>
+                    {time(turn.start_us)}-{time(turn.end_us)} Play turn</button>
+                  <p>{job.cues.filter(c=>c.start_us<turn.end_us && c.end_us>turn.start_us).map(c=>c.text).join(" ")}</p>
+                  {uncertainTurn(turn) && <p className="warning">Brief, overlapping or Unknown turn: listen and correct if needed.</p>}
+                  <label>Speaker for turn {i+1}<select aria-label={`Speaker for turn ${i+1}`} disabled={disabled || dirty} value={turn.speaker_id}
+                    onChange={e=>void action(async()=>{
+                      await post(`/jobs/${job.id}/speakers/assign`,{revision:job.revision,turn_id:turn.id,speaker_id:e.target.value});
+                      await refresh();setNotice("Turn reassigned locally.");
+                    })}><option value="">Unknown</option>{job.speakers?.map(s=>
+                      <option key={s.id} value={s.id}>{s.label}{s.name?` / ${s.name}`:""}</option>)}</select></label>
+                </article>)}</div>
+              {visibleTurns.length>turnLimit && <button className="quiet" onClick={()=>setTurnLimit(turnLimit+50)}>Show 50 more turns</button>}
+            </>}
+          </section>}
           {tab==="transcript" && <section className="panel">
             <div className="section-heading"><h2>Make every caption accurate</h2><span>{job.cues.length} cues / {dirty?"Unsaved changes":"Saved locally"}</span></div>
-            <p className="muted">Names require listening and explicit confirmation. Unknown remains unnamed. Text edits do not invent word alignment.</p>
+            <p className="muted">{job.speakers?.length ? "Name detected voices once in Speakers. Use caption reassignment only for corrections." :
+              "Use Speakers to detect recurring voices and name each group once; manual labels are also available."}
+              {" "}Unknown remains unnamed. Text edits do not invent word alignment.</p>
             {!job.cues.length && <p>Transcribe locally first, or add a manual cue after downloading audio.</p>}
             <button disabled={disabled || !job.source} onClick={()=>{
               const start=job.cues.at(-1)?.end_us || 0;
@@ -217,10 +316,15 @@ function App() {
               </div>
               <label>Caption {i+1}<textarea value={cue.text} onChange={e=>updateCue(i,{text:e.target.value})} /></label>
               {cue.warning && <p className="warning">{cue.warning}</p>}
-              <div className="cue-actions"><label>Speaker label<input placeholder="Unknown / Speaker 1 / confirmed name" value={cue.speaker}
-                onChange={e=>updateCue(i,{speaker:e.target.value,confirmed:false})} /></label>
+              {cue.speaker_warning && <p className="warning">{cue.speaker_warning}</p>}
+              {job.speakers?.length ? <label>Speaker for caption {i+1}<select aria-label={`Speaker for caption ${i+1}`} value={cue.speaker_id || ""}
+                onChange={e=>updateCue(i,{speaker_id:e.target.value,speaker_override:true,
+                  speaker:"",confirmed:false,speaker_warning:""})}><option value="">Unknown</option>
+                {job.speakers.map(s=><option value={s.id} key={s.id}>{s.label}{s.name?` / ${s.name}`:""}</option>)}
+              </select></label> : <div className="cue-actions"><label>Speaker label<input placeholder="Unknown / Speaker 1 / confirmed name" value={cue.speaker}
+                onChange={e=>updateCue(i,{speaker:e.target.value,confirmed:false,speaker_id:"",speaker_override:true})} /></label>
                 <label className="check"><input type="checkbox" checked={cue.confirmed} onChange={e=>updateCue(i,{confirmed:e.target.checked})} />I listened and confirmed this name</label>
-              </div>
+              </div>}
               <div className="toolbar">
                 <button className="quiet" onClick={()=>{
                   const middle=Math.round((cue.start_us+cue.end_us)/2);
@@ -231,7 +335,11 @@ function App() {
                 }}>Split midpoint</button>
                 <button className="quiet" disabled={i===job.cues.length-1} onClick={()=>{
                   const next=job.cues[i+1];
-                  change({cues:job.cues.flatMap((c,j)=>j===i?[{...c,end_us:next.end_us,text:c.text+" "+next.text}]:j===i+1?[]:[c])});
+                  const sameSpeaker=(cue.speaker_id || next.speaker_id) ? cue.speaker_id===next.speaker_id :
+                    cue.speaker===next.speaker && cue.confirmed===next.confirmed;
+                  change({cues:job.cues.flatMap((c,j)=>j===i?[{...c,end_us:next.end_us,text:c.text+" "+next.text,
+                    ...(!sameSpeaker ? {speaker_id:"",speaker:"",confirmed:false,speaker_override:true,
+                      speaker_warning:"Merged captions had different speakers; listen before assigning."} : {})}]:j===i+1?[]:[c])});
                 }}>Merge next</button>
                 <button className="quiet" onClick={()=>updateCue(i,{text:"[inaudible]"})}>Mark inaudible</button>
                 <button className="quiet danger" onClick={()=>change({cues:job.cues.filter((_,j)=>j!==i)})}>Delete cue</button>

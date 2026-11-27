@@ -54,8 +54,9 @@ The bundled Noto Sans font includes its OFL notice. FFmpeg itself is not redistr
 
 1. Load a public HTTPS RSS feed, inspect its audio enclosures, acknowledge recording/
    artwork rights, and choose one episode. Download is a separate explicit action.
-2. Transcribe locally. Correct cue text/times, split/merge cues and assign labels.
-   **Unknown** is the default; named speakers require explicit confirmation.
+2. Transcribe locally. In **Speakers**, detect recurring voices, listen to samples,
+   then name and confirm each group once. Correct captions or exceptional
+   assignments as needed. **Unknown** stays unnamed.
 3. Suggest heuristic sentence-boundary clips, or create/edit your own contiguous
    15-90-second clip. Heuristics are not semantic AI highlights. Select clips before
    rendering; rejected suggestions remain saved.
@@ -76,6 +77,40 @@ to copy into your existing chat. Doing that sends text to Copilot and may consum
 your allowance. Paste JSON back as unverified suggestions. There is no embedded
 Copilot SDK, undocumented endpoint, audio API, paid provider or automatic cloud call.
 
+### Name speakers once
+
+Install the public speaker models once, with explicit download consent:
+
+```powershell
+.\.venv\Scripts\python -m rss2vid_local speaker-model-download --consent
+```
+
+This downloads approximately 47 MB of verified pyannote segmentation ONNX and
+NVIDIA TitaNet-S embedding weights, with MIT/Apache-2.0 licenses. No additional
+account is needed; no audio or transcript leaves the computer.
+
+Open a transcribed episode's **Speakers** tab and click **Detect speakers locally**.
+Existing recordings are never reprocessed just by opening or upgrading the app.
+Progress and failures appear with the other local tasks. Anonymous cards are ranked
+by speaking time and offer up to three short original-audio samples. Listen, enter
+a name and confirm it, then **Save edits**: the name applies to every assigned cue,
+including later appearances. Without a name, a group remains `Speaker N`.
+
+Merge duplicate groups, or add an anonymous group and reassign selected turns when
+different voices were combined. Brief, overlapping and Unknown turns have a
+focused correction filter; caption-level overrides remain available. These actions
+preserve source audio, caption text and timings. Identity changes invalidate only
+affected rendered versions and their approvals. Legacy manual labels survive.
+Ad voices stay distinct; the app does not guess names or combine all ads into one
+speaker.
+
+This is learned local diarization, not guaranteed speaker recognition. Overlap,
+music and similar voices can cause incorrect or extra groups; ambiguous captions
+remain Unknown until corrected. A one-hour **repeated test fixture**, not a real
+podcast accuracy test, took 321.86 seconds and peaked at 742.1 MiB with four CPU
+threads. It produced three groups from two repeated voices, so sample review and
+corrections still matter. ASR runs separately; real-episode runtime/quality varies.
+
 ### Local data, limits and recovery
 
 Jobs, raw ASR/edit history, source audio, rendered versions and exports live in
@@ -91,7 +126,7 @@ servers omit or lie about length. The app preserves a 1 GiB disk reserve.
 
 Completed stages are reused. Downloads, ASR and an individual interrupted render
 restart at their stage boundaries; there is no unreliable partial HTTP/model resume.
-Worker errors and retry controls are visible. Source/ASR preparation blocks saves;
+Worker errors and retry controls are visible. Source/ASR/speaker preparation blocks saves;
 rendering permits editing, but an old snapshot completes as a stale version.
 Another browser tab's edit cannot silently overwrite a newer saved revision.
 
@@ -122,7 +157,7 @@ videos are not evidence of a real episode's editorial or transcription quality.
 Browser acceptance against a running fixture project:
 
 ```powershell
-$env:REVIEW_URL = '<private URL printed by the running launcher>'
+$env:REVIEW_URL = 'http://127.0.0.1:8765'
 $env:REVIEW_SCREENSHOT = '<absolute local screenshot path>'
 Set-Location web
 npx playwright install chromium
@@ -131,6 +166,22 @@ node smoke.mjs
 
 The smoke script verifies persisted editing, actual video playback and test-fixture
 review/export, then leaves the fixture rejected for real human review.
+
+Speaker acceptance uses three short public model-verification recordings, never
+an existing podcast. Run against an idle fixture app with installed local models:
+
+```powershell
+.\.venv\Scripts\python scripts\verify_speakers.py --consent-fixture-download --prepare-only
+$env:REVIEW_URL = 'http://127.0.0.1:8765'
+$env:SPEAKER_EVIDENCE = Join-Path (Get-Location).Path '.rss2vid\speaker-verification.json'
+$env:SPEAKER_SCREENSHOT = Join-Path (Get-Location).Path '.rss2vid\speaker-review-ui.png'
+Set-Location web
+node speakers-smoke.mjs
+```
+
+The browser test clicks actual detection and checks recurring groups, bounded
+sample playback, name-once propagation/reload, Unknown/reassignment and merge/add
+corrections. Omit `--prepare-only` for worker-only detection verification.
 
 ## Legacy batch GUI
 

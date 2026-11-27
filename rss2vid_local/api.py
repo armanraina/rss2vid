@@ -17,6 +17,7 @@ from .media import capabilities
 from .models import Brand, Contract, Edit, digest, file_hash, identifier
 from .pipeline import copilot_prompt, import_suggestions, snapshot, suggestions
 from .store import Conflict, Store
+from .speakers import local_models, merge_groups, reassign_turn, summaries
 from .worker import stop_owned
 
 
@@ -47,6 +48,16 @@ class ImportRequest(Revision):
 
 class UrlRequest(Contract):
     url: str = Field(max_length=8192)
+
+
+class MergeSpeakers(Revision):
+    source_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    target_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+
+
+class AssignSpeaker(Revision):
+    turn_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    speaker_id: str = Field(pattern=r"^(|[a-f0-9]{32})$")
 
 
 def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastAPI:
@@ -130,7 +141,15 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
             tools, error = {}, str(e)
         if processes and processes[0].poll() is not None:
             error = (error + " Local worker stopped; restart launcher and inspect worker.log").strip()
+        speaker_ready, speaker_error = False, ""
+        if (store.root / "speaker-model.json").is_file():
+            try:
+                local_models(store.root)
+                speaker_ready = True
+            except ValueError as e:
+                speaker_error = str(e)
         return {"model_ready": (store.root / "model.json").is_file(),
+                "speaker_model_ready": speaker_ready, "speaker_model_error": speaker_error,
                 "tools": tools, "error": error, "free_gib": round(shutil.disk_usage(store.root).free / 1024**3, 1),
                 "uploads": False}
 
@@ -158,7 +177,9 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
 
     @app.get("/api/jobs/{job_id}")
     def get_job(job_id: str):
-        return {**store.get(job_id), "tasks": store.tasks(job_id), "artifacts": store.artifacts(job_id)}
+        job = store.get(job_id)
+        return {**job, "speaker_summaries": summaries(job),
+                "tasks": store.tasks(job_id), "artifacts": store.artifacts(job_id)}
 
     @app.patch("/api/jobs/{job_id}")
     def edit(job_id: str, payload: Edit):
@@ -177,6 +198,28 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
         if kind == "transcribe" and not job["source"]:
             raise ValueError("Download the source first")
         return {"task_id": store.enqueue(job_id, kind, {})}
+
+    @app.post("/api/jobs/{job_id}/speakers/detect")
+    def detect_speakers(job_id: str, payload: Revision):
+        job = store.get(job_id)
+        if job["revision"] != payload.revision:
+            raise Conflict("Save/reload edits before detecting speakers")
+        if not job["source"] or not job["cues"]:
+            raise ValueError("Download and transcribe before detecting speakers")
+        if job.get("speakers"):
+            raise ValueError("Speakers already detected; merge or reassign groups instead")
+        local_models(store.root)
+        return {"task_id": store.enqueue(job_id, "diarize", {})}
+
+    @app.post("/api/jobs/{job_id}/speakers/merge")
+    def merge_speakers(job_id: str, payload: MergeSpeakers):
+        return store.edit(job_id, payload.revision,
+                          merge_groups(store.get(job_id), payload.source_id, payload.target_id))
+
+    @app.post("/api/jobs/{job_id}/speakers/assign")
+    def assign_speaker(job_id: str, payload: AssignSpeaker):
+        return store.edit(job_id, payload.revision,
+                          reassign_turn(store.get(job_id), payload.turn_id, payload.speaker_id))
 
     @app.post("/api/jobs/{job_id}/cancel")
     def cancel(job_id: str):

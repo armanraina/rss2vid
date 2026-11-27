@@ -162,8 +162,10 @@ def transcribe(store, job: dict, progress):
     raw_file = store.job_dir(job["id"]) / f"raw-asr-{job['transcript_revision'] + 1}.json"
     raw_file.write_text(json.dumps({"model": info, "language": detected.language,
                                    "segments": raw}, default=lambda o: o._asdict()), encoding="utf-8")
-    job["history"].append({"transcript_revision": job["transcript_revision"], "cues": job["cues"]})
+    job["history"].append({"transcript_revision": job["transcript_revision"], "cues": job["cues"],
+                           "speakers": job.get("speakers", []), "speaker_turns": job.get("speaker_turns", [])})
     job.update(cues=cues, stage="Editable", transcript_revision=job["transcript_revision"] + 1,
+               speakers=[], speaker_turns=[], diarization={},
                revision=job["revision"] + 1, asr={"model": info["revision"], "raw": raw_file.name,
                "beam_size": 5, "compute_type": "int8", "vad_silence_ms": 2000})
     store.save_pipeline(job)

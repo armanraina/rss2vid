@@ -52,20 +52,20 @@ html[data-theme="dark"] {
 }
 * { box-sizing:border-box; }
 body { margin:0; background:var(--cp-bg); color:var(--cp-text); font:15px/1.5 "Segoe UI", Aptos, Calibri, -apple-system, BlinkMacSystemFont, sans-serif; }
-button,input,textarea { font:inherit; }
+button,input,textarea,select { font:inherit; }
 button { background:var(--cp-accent); color:var(--cp-accent-fg); border:1px solid var(--cp-accent); border-radius:.625rem; padding:9px 14px; cursor:pointer; font-weight:600; }
 button:hover { background:var(--cp-accent-hover); }
 button:disabled { opacity:.45; cursor:not-allowed; }
 button.quiet { background:var(--cp-surface); color:var(--cp-text); border-color:var(--cp-border); }
 button.quiet:hover { background:var(--cp-surface-soft); }
 button.danger { color:var(--cp-danger); }
-input,textarea { width:100%; border:1px solid var(--cp-border); border-radius:.625rem; padding:9px 12px; color:var(--cp-text); background:var(--cp-surface); }
+input,textarea,select { width:100%; border:1px solid var(--cp-border); border-radius:.625rem; padding:9px 12px; color:var(--cp-text); background:var(--cp-surface); }
 input[type=checkbox] { width:16px; height:16px; accent-color:var(--cp-accent); }
 input[type=color] { width:96px; height:44px; }
 input[type=range] { padding:8px 0; accent-color:var(--cp-accent); }
 textarea { min-height:72px; resize:vertical; }
 label { display:block; font-size:13px; font-weight:600; margin:12px 0; }
-label input,label textarea { display:block; margin-top:6px; }
+label input,label textarea,label select { display:block; margin-top:6px; }
 label.check { display:flex; align-items:center; gap:8px; font-weight:400; }
 label.check input { margin:0; flex-shrink:0; }
 h1,h2,h3,p { margin:0 0 12px; }
@@ -118,6 +118,8 @@ audio { width:100%; }
 .tabs button { text-transform:capitalize; background:none; color:var(--cp-text-muted); border:none; border-radius:0; padding:12px 20px; }
 .tabs button[aria-selected=true] { color:var(--cp-accent); border-bottom:3px solid var(--cp-accent); }
 .panel { background:var(--cp-surface); border:1px solid var(--cp-border); border-radius:16px; padding:24px; }
+.speaker-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); gap:16px; margin:20px 0; }
+.speaker-card { border:1px solid var(--cp-border); border-radius:16px; padding:20px; background:var(--cp-surface-soft); }
 .section-heading { display:flex; justify-content:space-between; align-items:center; gap:12px; }
 .section-heading span { font-size:12px; color:var(--cp-text-muted); }
 .cues { margin-top:20px; }

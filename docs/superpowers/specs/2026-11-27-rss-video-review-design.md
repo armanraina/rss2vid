@@ -84,11 +84,11 @@ Allow a cue to be deleted or marked `[inaudible]`. Flag suspect silence/repetiti
 for listening, not as proven errors or trustworthy model confidence.
 
 Speaker defaults to **Unknown**. Users may create neutral labels such as Speaker 1
-and replace them with a name only after listening/confirmation. Labels are
-currently cue assignments, not automated diarization. Unknown cues have no rendered
-name; overlapping voices use one manually edited cue and no inferred identity.
+and replace them with a name only after listening/confirmation. Legacy manual cue
+assignments remain supported; the extension below supplies label-once diarization.
+Unknown cues have no rendered name; mixed voices remain unnamed unless corrected.
 
-### Proposed speaker-review extension (2026-11-27; design review pending)
+### Approved speaker-review extension (2026-11-27)
 
 The requested workflow is to **group recurring voices automatically, then name
 each detected person once**, rather than label hundreds of transcript cues.
@@ -127,8 +127,10 @@ turns. A clustering threshold of 0.5 incorrectly split a recurring voice; tested
 thresholds 0.65-0.9 consistently produced two recurring groups. Use 0.75 as an
 initial reviewable setting, not a universal accuracy guarantee. It took about
 2.4-2.8 seconds with four CPU threads; the initial probe peaked around 239 MiB.
-Hour-scale resource measurements and additional fixture checks are still needed.
-Do not extrapolate these numbers into a claim about a real podcast's accuracy.
+The one-hour repeated-fixture resource check took 321.86 seconds and peaked at
+742.1 MiB with four CPU threads. It produced three groups from repeated two-voice
+material, demonstrating that over-splitting remains possible. This is a resource
+check, not real-podcast accuracy evidence; extra groups need sample review/merge.
 
 **Review UI:** a Speakers tab shows anonymous groups, speaking-time totals, up to
 three short playable original-audio samples per group, one global name field and
@@ -139,12 +141,14 @@ Sparse groups and overlapping/unassigned material remain visible for targeted
 review. Do not fabricate calibrated model confidence.
 
 **Corrections:** offer merge-into-another-group and targeted turn/cue reassignment,
-including **Unknown**, without requiring every turn to be reviewed. Keep optional
-human-applied advertisement classification separate from speaker identity: the
+including **Unknown**, without requiring every turn to be reviewed. Allow a new
+anonymous group for correcting mistakenly combined voices. Keep
+advertisement classification separate from speaker identity: the
 same person can speak in both editorial content and an ad, and unrelated ad voices
 must not be collapsed into one "Ad speaker." Mixed-speaker cues remain unnamed
 unless a human supplies an explicit correction; do not silently change their
-timings or fabricate word alignment.
+timings or fabricate word alignment. No ad-classification UI is added in this
+extension.
 
 **Persistence/rendering:** store episode-local groups and diarization turns beside
 existing cues. Retain legacy manual labels. Resolve confirmed display names from

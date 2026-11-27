@@ -60,7 +60,7 @@ class Store:
                    "stage": "Selected", "source": "", "source_hash": "", "duration_us": 0,
                    "cues": [], "clips": [], "brand": Brand(show=episode.get("show", "Podcast")[:100]
                                                          or "Podcast").model_dump(),
-                   "created": time.time(), "history": []}
+                   "created": time.time(), "history": [], "speakers": [], "speaker_turns": []}
             db.execute("INSERT INTO jobs VALUES(?,?,?)",
                        (job["id"], identity, json.dumps(job)))
         self.job_dir(job["id"])
@@ -92,13 +92,23 @@ class Store:
             if job["revision"] != revision:
                 raise Conflict("Another edit changed this job. Reload before saving.")
             active = db.execute("SELECT 1 FROM tasks WHERE job_id=? AND kind IN "
-                                "('download','transcribe') AND status IN ('queued','running')",
+                                "('download','transcribe','diarize') AND status IN ('queued','running')",
                                 (job_id,)).fetchone()
             if active:
-                raise Conflict("Wait for source/transcription preparation before editing")
-            if "cues" in changes and changes["cues"] != job["cues"]:
-                job["transcript_revision"] += 1
+                raise Conflict("Wait for source/transcription/speaker preparation before editing")
+            old_cues = job["cues"]
+            if any(key in changes and changes[key] != job.get(key, []) for key in ("speakers", "speaker_turns")):
+                job["history"].append({"speaker_revision": job["revision"], "cues": old_cues,
+                                       "speakers": job.get("speakers", []),
+                                       "speaker_turns": job.get("speaker_turns", [])})
             job.update(changes)
+            if job.get("speakers") or job.get("speaker_turns") or any(c.get("speaker_id") for c in job["cues"]):
+                from .speakers import assign_cues, resolve_speakers
+                if "speaker_turns" in changes or "cues" in changes:
+                    job["cues"] = assign_cues(job["cues"], job.get("speaker_turns", []))
+                resolve_speakers(job)
+            if job["cues"] != old_cues:
+                job["transcript_revision"] += 1
             validate_edit([Cue(**c) for c in job["cues"]],
                           [Clip(**c) for c in job["clips"]], job["duration_us"])
             job["revision"] += 1

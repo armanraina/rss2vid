@@ -35,6 +35,8 @@ Pygments==2.21.0
 pytest==9.2.0
 python-multipart==0.0.34
 PyYAML==6.0.3
+sherpa-onnx==2.0.2
+sherpa-onnx-core==2.0.2
 starlette==1.10.0
 tokenizers==0.23.3
 tqdm==4.70.1

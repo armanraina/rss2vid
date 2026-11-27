@@ -166,7 +166,63 @@ the foundation is committed together after end-to-end validation.
 ## Self-review / coverage
 
 All approved spec sections map to Tasks 1-5. Deliberate exclusions are uploads,
-hosted AI, automatic diarization, binary FFmpeg redistribution and GPU installation.
+hosted AI, inferred real-world identities, binary FFmpeg redistribution and GPU installation.
 Stage-level resumption is explicit. Review decisions are bound to actual artifact
 hashes, not selected clips. Validation uses real encoded media and actual ASR where
 feasible; fixture tests do not claim real-episode editorial quality.
+
+## Task 6: Approved label-once speaker review
+
+**Files:** `rss2vid_local/models.py` (speaker/turn contracts), new
+`rss2vid_local/speakers.py` (verified model acquisition, native inference,
+assignment, samples and corrections), `store.py` (transactional resolution),
+`api.py`, `worker.py`, `__main__.py`, `pipeline.py`, `pyproject.toml`,
+`requirements-local.lock`, `web/src/types.ts`, `web/src/main.tsx`,
+`tests/test_speakers.py`, `tests/test_api.py`, and focused fixture/browser
+verification scripts. Update README and the approved existing spec.
+
+- [x] Add failing contract/store tests: a confirmed global name changes every
+  assigned cue, legacy labels survive detection, mixed cues stay Unknown, merge
+  and targeted reassignment preserve timings, dangling IDs and stale revisions
+  fail, and only intersecting outputs become stale. Use original microseconds.
+- [x] Implement episode-local group/turn contracts and server-authoritative
+  name resolution. `Cue.speaker_id` is optional for legacy compatibility;
+  `speaker_override` distinguishes a human correction from automatic assignment.
+  A group's unconfirmed display label is `Speaker N`; a real name requires one
+  group confirmation. Edit transactions validate group references and update
+  effective cues before computing transcript revisions.
+- [x] Implement `download_speaker_models(root)` using bounded HTTPS, exact
+  verified SHA-256 hashes, allowlisted archive members and retained licenses;
+  expose `speaker-model-download --consent`. Missing/corrupt models fail visibly.
+  Add pinned native `sherpa-onnx==2.0.2` dependency after model feasibility.
+- [x] Implement `diarize(store, job, progress)` with CPU/four threads,
+  segmentation window shift 0.1, global clustering threshold 0.75, unknown/mixed
+  handling and revisioned raw results. Reuse decoded 16 kHz audio, never change
+  source/caption times. Use the owned worker's cancellation/recovery mechanism.
+  An explicit Detect speakers action is required for every existing episode.
+- [x] Expose group-name edits and revision-guarded merge/reassignment endpoints.
+  Compute up to three non-overlapping representative sample intervals per group;
+  use the original source player rather than generated voices. Keep short,
+  overlapping and unassigned material visible and avoid invented confidence.
+- [x] Build a Speakers tab with speaking-time-ranked sample cards, one name and
+  confirmation per group, merge targets, and paged/filterable correction turns.
+  Replace per-cue name confirmation with group reassignment when groups exist.
+  Surface model setup, stage progress, failed/retry and quality caveats. Do not
+  add an ad-classification UI or automatically combine advertisement voices.
+- [x] Run `.\.venv\Scripts\python -m pytest tests -q` and
+  `Set-Location web; npm run build`. Verify actual native inference on a separate
+  public multi-speaker fixture, then exercise samples/global naming/persistence/
+  merge/reassignment in a fresh browser. Do not reprocess the real one-hour job.
+- [ ] Restart only the owned idle launcher, verify the ordinary URL and retained
+  Origin protections, commit passing changes and hand off results with measured
+  limitations. The 321.86s/742.1MiB repeated-fixture hour check is a resource
+  measurement only, not podcast accuracy evidence.
+
+Speaker acceptance evidence: 52 backend tests passed and the production frontend
+build passed. A separate 32.08-second public fixture produced two recurring voice
+groups and 15 actual ASR cues. Fresh-browser acceptance clicked Detect speakers,
+played/stopped bounded samples, saved global names, reloaded, corrected Unknown
+turns, merged/added groups, and checked mixed-caption merge handling. The source
+SHA-256 and restored caption text/timings remained identical. Fixture verification
+used a separate data directory/port while the user's existing full render ran;
+the main launcher has not been restarted or its user recording reprocessed.

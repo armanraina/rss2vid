@@ -1,6 +1,13 @@
 export interface Cue {
   id: string; start_us: number; end_us: number; text: string;
   speaker: string; confirmed: boolean; warning: string;
+  speaker_id?: string; speaker_override?: boolean; speaker_warning?: string;
+}
+export interface Speaker { id: string; label: string; name: string; confirmed: boolean }
+export interface SpeakerTurn { id: string; start_us: number; end_us: number; speaker_id: string }
+export interface SpeakerSummary extends Speaker {
+  total_us: number; turn_count: number;
+  samples: {turn_id: string; start_us: number; end_us: number; overlap: boolean}[];
 }
 export interface Clip {
   id: string; start_us: number; end_us: number; title: string;
@@ -23,8 +30,12 @@ export interface Job {
   id: string; title: string; revision: number; transcript_revision: number;
   language: string; stage: string; source: string; duration_us: number;
   cues: Cue[]; clips: Clip[]; brand: Brand; episode: Episode; tasks?: Task[]; artifacts?: Artifact[];
+  speakers?: Speaker[]; speaker_turns?: SpeakerTurn[]; speaker_summaries?: SpeakerSummary[];
 }
-export interface Status { model_ready: boolean; error: string; free_gib: number; tools: Record<string,string> }
+export interface Status {
+  model_ready: boolean; speaker_model_ready: boolean; speaker_model_error: string;
+  error: string; free_gib: number; tools: Record<string,string>;
+}
 
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(`/api${path}`, {

@@ -10,6 +10,9 @@ def main():
     model = sub.add_parser("model-download")
     model.add_argument("--consent", action="store_true",
                        help="Consent to a one-time public model download (~486 MB), not hosted inference")
+    speakers = sub.add_parser("speaker-model-download")
+    speakers.add_argument("--consent", action="store_true",
+                          help="Consent to public local speaker models (~47 MB); no account or hosted inference")
     serve = sub.add_parser("serve")
     serve.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
@@ -18,10 +21,13 @@ def main():
         from .media import capabilities
         import json
         print(json.dumps(capabilities(), indent=2))
-    elif args.action == "model-download":
+    elif args.action in ("model-download", "speaker-model-download"):
         if not args.consent:
             parser.error("Explicit --consent required for first-time model download")
-        from .pipeline import download_model
+        if args.action == "speaker-model-download":
+            from .speakers import download_speaker_models as download_model
+        else:
+            from .pipeline import download_model
         print("Downloading public local model; no audio or transcript is sent.")
         print(download_model(args.data.resolve()))
     else:
