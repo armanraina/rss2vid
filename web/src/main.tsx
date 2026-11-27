@@ -48,19 +48,11 @@ function App() {
   }
 
   useEffect(() => {
-    const initialize = () => void action(async () => {
-      const token = new URLSearchParams(location.hash.slice(1)).get("session");
-      if (token) {
-        await api("/session", {method:"POST", headers:{"X-Session":token}, body:"{}"});
-        history.replaceState(null, "", location.pathname + location.search);
-      }
+    void action(async () => {
       setStatus(await api<Status>("/status"));
       setJobs(await api<Job[]>("/jobs"));
       setReady(true);
     });
-    initialize();
-    window.addEventListener("hashchange", initialize);
-    return () => window.removeEventListener("hashchange", initialize);
   }, []);
 
   useEffect(() => {
@@ -135,7 +127,7 @@ function App() {
     <div className="banner" aria-live="polite">
       {error && <div role="alert" className="error">{error}</div>}
       {notice && <div className="success">{notice}</div>}
-      {!ready && !error && <p>Connecting to your private local session...</p>}
+      {!ready && !error && <p>Connecting to your local review studio...</p>}
     </div>
     {ready && <div className="shell">
       <aside className="sidebar">

@@ -5,8 +5,10 @@ const page = await browser.newPage({viewport:{width:1440,height:1000}});
 const errors = [];
 page.on("pageerror", e => errors.push(e.message));
 try {
-  await page.goto(process.env.REVIEW_URL);
+  await page.goto(process.env.REVIEW_URL || "http://127.0.0.1:8765/");
   await expect(page.getByText("Local speech model ready")).toBeVisible();
+  expect((await page.context().cookies()).filter(cookie => cookie.name === "review_session")).toEqual([]);
+  expect(new URL(page.url()).hash).toBe("");
   await page.getByRole("button", {name:/Local review workflow demonstration/}).click();
   const caption = page.locator(".cue textarea").first();
   const original = "Welcome to this local video review demonstration.";

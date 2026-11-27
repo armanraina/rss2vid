@@ -104,11 +104,11 @@ Legacy modules/dependencies/binary are untouched. Job data is excluded from Git.
 
 ## Task 4: Loopback API and review UI
 
-- [x] Add API tests for invalid Host/Origin/session token, revision conflicts,
+- [x] Add API tests for invalid Host/Origin/browser context, revision conflicts,
   unauthorized decision/export, bounded upload/import, and managed-ID media paths.
   Expose jobs, explicit feed fetch/episode select/download, editing, tasks,
   suggestions, brand asset intake, source/artifact playback and decisions.
-- [x] Implement token bootstrap to an HttpOnly SameSite cookie, exact origin checks,
+- [x] Implement direct local launch (user-requested revision), exact origin and browser-context checks,
   no broad CORS, bounded request bodies and byte-range media playback. Error paths
   return visible actionable messages without raw signed URLs or credentials.
 - [x] Build responsive React workspace with Clawpilot theme, episode list, rights
@@ -140,7 +140,10 @@ Legacy modules/dependencies/binary are untouched. Job data is excluded from Git.
 
 ## Execution evidence
 
-The final backend suite passes 33 tests. TypeScript and production Vite builds pass.
+The final backend suite passes 41 tests, including the user-requested direct-launch
+revision and hostile-origin/browser-context regressions. TypeScript and production
+Vite builds pass. A fresh browser opens the bare local URL without a token/cookie
+and completes caption editing, playback, approval, local export and rejection.
 Real local small/CPU INT8 ASR produced six editable cues from a 33.365-second
 self-created test recording. Final 1920x1080 landscape and a 20-second 1080x1920
 vertical MP4 passed stream/duration checks, caption/name checks, checksum-bound

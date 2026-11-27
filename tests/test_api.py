@@ -7,24 +7,52 @@ from rss2vid_local.pipeline import snapshot
 
 @pytest.fixture
 def client(tmp_path):
-    app = create_app(tmp_path, "private", start_worker=False)
+    app = create_app(tmp_path, start_worker=False)
     with TestClient(app, base_url="http://127.0.0.1:8765") as client:
-        client.headers.update({"X-Session": "private", "Origin": "http://127.0.0.1:8765"})
+        client.headers.update({"Origin": "http://127.0.0.1:8765"})
         yield client
 
 
-def test_origin_host_and_token_boundaries(client):
+def test_origin_and_host_boundaries(client):
     assert client.get("/api/jobs", headers={"Host": "evil.example"}).status_code == 403
     assert client.get("/api/jobs", headers={"Origin": "http://evil.example"}).status_code == 403
-    client.headers.pop("X-Session")
-    assert client.get("/api/jobs").status_code == 401
 
 
-def test_new_launcher_session_replaces_stale_cookie(client):
-    client.cookies.set("review_session", "old-session")
-    assert client.post("/api/session", json={}).status_code == 200
-    client.headers.pop("X-Session")
+def test_local_reads_need_no_launch_token_or_cookie(client):
+    client.headers.pop("Origin")
     assert client.get("/api/jobs").status_code == 200
+    client.cookies.set("review_session", "old-session")
+    assert client.get("/api/jobs").status_code == 200
+    assert "set-cookie" not in client.get("/api/jobs").headers
+
+
+@pytest.mark.parametrize("headers", [
+    {},
+    {"Origin": "null"},
+    {"Origin": "https://evil.example"},
+    {"Sec-Fetch-Site": "cross-site"},
+    {"Origin": "http://127.0.0.1:8765", "Sec-Fetch-Site": "same-site"},
+])
+def test_untrusted_mutations_are_blocked_without_auth(client, headers):
+    client.headers.pop("Origin")
+    episode = {"feed": "https://example.org/feed", "url": "https://example.org/a.mp3", "title": "Ep"}
+    response = client.post("/api/jobs", headers=headers, json={"episode": episode, "rights_confirmed": True})
+    assert response.status_code == 403
+    assert client.app.state.store.list() == []
+
+
+def test_browser_same_origin_mutation_without_origin_header(client):
+    client.headers.pop("Origin")
+    episode = {"feed": "https://example.org/feed", "url": "https://example.org/a.mp3", "title": "Ep"}
+    response = client.post("/api/jobs", headers={"Sec-Fetch-Site": "same-origin"},
+                           json={"episode": episode, "rights_confirmed": True})
+    assert response.status_code == 200
+
+
+@pytest.mark.parametrize("site", ["cross-site", "same-site"])
+def test_cross_site_media_reads_without_origin_are_blocked(client, site):
+    client.headers.pop("Origin")
+    assert client.get("/api/jobs", headers={"Sec-Fetch-Site": site}).status_code == 403
 
 
 def test_rights_and_revision_checks(client):

@@ -1,5 +1,4 @@
 import argparse
-import secrets
 from pathlib import Path
 
 
@@ -28,10 +27,9 @@ def main():
     else:
         import uvicorn
         from .api import create_app
-        token = secrets.token_urlsafe(32)
         port = getattr(args, "port", 8765)
-        print(f"Open private review session: http://127.0.0.1:{port}/#session={token}", flush=True)
-        uvicorn.run(create_app(args.data, token, port), host="127.0.0.1", port=port, log_level="warning")
+        print(f"Open review studio: http://127.0.0.1:{port}/", flush=True)
+        uvicorn.run(create_app(args.data, port), host="127.0.0.1", port=port, log_level="warning")
 
 
 if __name__ == "__main__":

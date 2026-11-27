@@ -33,9 +33,14 @@ This downloads weights, **not** hosted inference; no audio or transcript is sent
 .\.venv\Scripts\python -m rss2vid_local serve
 ```
 
-Open the private URL printed by the launcher. It establishes an HttpOnly local
-session and removes the token from the address bar. Do not share that URL. The app
-binds only to `127.0.0.1`, validates Host/Origin and does not support remote hosting.
+Open **http://127.0.0.1:8765/** in your normal browser. No private launch URL,
+token or sign-in cookie is required. The app binds only to `127.0.0.1`, validates
+Host/Origin and browser Fetch Metadata, and does not support remote hosting.
+Other local users/programs can access the app; use it on a trusted computer.
+Mutations require the exact local Origin or browser-provided `Sec-Fetch-Site:
+same-origin`; requests from other websites are rejected, including media reads
+identified as cross-site. Ordinary browser navigation and local reads without
+an Origin header work normally.
 Closing the launcher stops its worker and owned child processes; restart it to
 retry an interrupted stage. Only one launcher can use a data directory.
 

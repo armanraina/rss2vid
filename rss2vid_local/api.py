@@ -1,6 +1,5 @@
 import json
 import os
-import secrets
 import subprocess
 import sys
 from contextlib import asynccontextmanager
@@ -50,7 +49,7 @@ class UrlRequest(Contract):
     url: str = Field(max_length=8192)
 
 
-def create_app(root: Path, token: str, port: int = 8765, start_worker: bool = True) -> FastAPI:
+def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastAPI:
     store = Store(root)
     origin = f"http://127.0.0.1:{port}"
     processes = []
@@ -93,11 +92,12 @@ def create_app(root: Path, token: str, port: int = 8765, start_worker: bool = Tr
         if supplied_origin and supplied_origin != origin:
             return JSONResponse({"detail": "Unexpected Origin"}, status_code=403)
         if request.url.path.startswith("/api"):
-            supplied = request.headers.get("x-session", "") or request.cookies.get("review_session", "")
-            if not supplied.isascii() or not secrets.compare_digest(supplied, token):
-                return JSONResponse({"detail": "Open the launcher's private session URL"}, status_code=401)
-            if request.method not in ("GET", "HEAD") and supplied_origin != origin:
-                return JSONResponse({"detail": "Local Origin required for changes"}, status_code=403)
+            fetch_site = request.headers.get("sec-fetch-site")
+            if fetch_site is not None and fetch_site not in ("same-origin", "none"):
+                return JSONResponse({"detail": "Same-origin browser request required"}, status_code=403)
+            if request.method not in ("GET", "HEAD") and supplied_origin != origin and fetch_site != "same-origin":
+                return JSONResponse({"detail": "Local Origin or same-origin browser request required for changes"},
+                                    status_code=403)
             size = 0
             body = []
             async for block in request.stream():
@@ -119,12 +119,6 @@ def create_app(root: Path, token: str, port: int = 8765, start_worker: bool = Tr
     @app.exception_handler(KeyError)
     async def missing(request, error):
         return JSONResponse({"detail": str(error)}, status_code=404)
-
-    @app.post("/api/session")
-    def session():
-        response = JSONResponse({"ready": True})
-        response.set_cookie("review_session", token, httponly=True, samesite="strict")
-        return response
 
     @app.get("/api/status")
     def status():

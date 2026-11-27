@@ -51,9 +51,12 @@ The worker reads immutable task inputs, writes progress and responds to cancella
 Do not execute long work inside an HTTP request or rely on in-memory background
 tasks as the durable queue.
 
-Bind only to `127.0.0.1`. Require a per-launch session token, validate Host and Origin,
-and reject unexpected origins/state-changing requests; loopback alone is not access
-control. Serve only managed job/artifact IDs, never arbitrary filesystem paths.
+Bind only to `127.0.0.1`. Per the user's 2026-11-27 launch-access revision, opening
+the ordinary local URL requires no token or cookie. Other local users/programs
+can access the app. Validate Host, Origin and browser Fetch Metadata; reject
+cross-site API access and mutations without a local Origin or browser-provided
+same-origin context. Loopback alone is not access control. Serve only managed
+job/artifact IDs, never arbitrary filesystem paths.
 No telemetry or automatic outbound requests beyond explicit feed/media retrieval
 and consented first-time model acquisition. Manual Copilot use is a separately
 disclosed cloud action, not local processing.
