@@ -3,8 +3,17 @@ export interface Cue {
   speaker: string; confirmed: boolean; warning: string;
   speaker_id?: string; speaker_override?: boolean; speaker_warning?: string;
 }
-export interface Speaker { id: string; label: string; name: string; confirmed: boolean }
-export interface SpeakerTurn { id: string; start_us: number; end_us: number; speaker_id: string }
+export interface Crop {x:number;y:number;zoom:number}
+export interface Speaker {
+  id:string;label:string;name:string;confirmed:boolean;portrait?:string;portrait_confirmed?:boolean;crop?:Crop;
+}
+export interface SpeakerTurn { id: string; start_us: number; end_us: number; speaker_id: string; confirmed?:boolean }
+export interface Visual {
+  preset:"classic"|"studio_ring"|"margin_notes";background:string;accent:string;
+  caption_size:"standard"|"large";effect:"soft_rim"|"outline";waveform:boolean;featured:string[];
+}
+export const classicVisual:Visual={preset:"classic",background:"#101d27",accent:"#83e6c2",
+  caption_size:"standard",effect:"soft_rim",waveform:true,featured:[]};
 export interface SpeakerSummary extends Speaker {
   total_us: number; turn_count: number;
   samples: {turn_id: string; start_us: number; end_us: number; overlap: boolean}[];
@@ -31,6 +40,7 @@ export interface Job {
   language: string; stage: string; source: string; duration_us: number;
   cues: Cue[]; clips: Clip[]; brand: Brand; episode: Episode; tasks?: Task[]; artifacts?: Artifact[];
   speakers?: Speaker[]; speaker_turns?: SpeakerTurn[]; speaker_summaries?: SpeakerSummary[];
+  visual?:Visual;
 }
 export interface Status {
   model_ready: boolean; speaker_model_ready: boolean; speaker_model_error: string;

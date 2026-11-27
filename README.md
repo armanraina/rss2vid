@@ -48,7 +48,7 @@ Windows CTranslate2 needs the Visual C++ runtime. Budget about 8 GB RAM and at l
 10 GB working disk space; actual episode/model/render requirements vary. CPU INT8
 is the baseline; no GPU setup or extra AI account is required. Dependencies are
 isolated from the old application; the lock records the verified Python environment.
-The bundled Noto Sans font includes its OFL notice. FFmpeg itself is not redistributed.
+The bundled Noto Sans and Noto Serif fonts include their OFL notices. FFmpeg itself is not redistributed.
 
 ### Review workflow
 
@@ -111,6 +111,38 @@ podcast accuracy test, took 321.86 seconds and peaked at 742.1 MiB with four CPU
 threads. It produced three groups from two repeated voices, so sample review and
 corrections still matter. ASR runs separately; real-episode runtime/quality varies.
 
+### Speaker portraits and selectable looks
+
+In **Brand**, choose **Studio Ring** (fixed circles, turn-lit rims and a quiet line
+waveform) or **Margin Notes** (square portrait rail, larger left-aligned serif
+captions and low waveform bars). Vertical output is recomposed, not cropped.
+Existing jobs keep **Classic waveform** until you explicitly choose another look;
+upgrading does not invalidate their classic renders or approvals.
+
+Choose two featured, confirmed speakers. In **Speakers**, save each confirmed name
+first, then open **Local portrait / shared crop**, acknowledge image rights/ownership
+and attach a local PNG/JPEG. One focal point and zoom are shared by both formats.
+Photos are never fetched or generated. Missing/unconfirmed photos use initials;
+changing a name hides its photo until you explicitly reconfirm ownership.
+Merging conflicting groups never copies the losing group's portrait.
+
+Customize the solid background, shared accent, Standard/Large captions,
+Soft rim/Outline and waveform on/off. Low-contrast palettes are rejected.
+**Preview look at playhead** shows both draft styles using saved title/captions/photos/crops,
+without processing episode audio. Save before rendering; encoded samples are
+authoritative for the actual waveform, glow and caption transitions.
+
+Lighting follows corrected speaker turns, not loudness. Pauses, Unknown and
+unresolved mixed speech light neither named portrait. Only explicitly attributable
+overlapping turns light both; use the overlap confirmation controls after listening.
+Other confirmed guests get a speaking label, not a borrowed face. All ad voices
+retain their own identities. Caption corrections/Unknown overrides win.
+
+Visible style, name, photo, crop and activity changes make relevant renders and
+approvals stale. An always-visible featured photo affects even silent portions;
+an invisible guest photo does not. No files upload, and existing recordings are
+not reprocessed or rendered merely by changing a setting.
+
 ### Local data, limits and recovery
 
 Jobs, raw ASR/edit history, source audio, rendered versions and exports live in
@@ -120,7 +152,7 @@ No media is placed in source control.
 
 Intake supports public HTTPS/443 only, validated redirects and pinned public IPs.
 Feeds are capped at 10 MiB/5,000 items, media at 1 GiB/four decoded hours, logos at
-10 MiB/16 megapixels. XML DTD/entities, playlists, network media references and
+10 MiB/16 megapixels (the same limits apply to portraits). XML DTD/entities, playlists, network media references and
 unsupported containers are refused. Network timeouts and byte caps also apply when
 servers omit or lie about length. The app preserves a 1 GiB disk reserve.
 
@@ -182,6 +214,30 @@ node speakers-smoke.mjs
 The browser test clicks actual detection and checks recurring groups, bounded
 sample playback, name-once propagation/reload, Unknown/reassignment and merge/add
 corrections. Omit `--prepare-only` for worker-only detection verification.
+
+Portrait acceptance uses only self-created synthetic test speech and geometric
+portrait tiles, not user recordings or real people:
+
+```powershell
+.\.venv\Scripts\python scripts\verify_visuals.py --data .rss2vid\visual-check
+.\.venv\Scripts\python -m rss2vid_local --data .rss2vid\visual-check serve --port 8766
+```
+
+In another terminal, run the fresh-browser workflow against that isolated app:
+
+```powershell
+$env:REVIEW_URL = 'http://127.0.0.1:8766'
+$env:VISUAL_DATA = Join-Path (Get-Location).Path '.rss2vid\visual-check'
+$env:VISUAL_SCREENSHOT = Join-Path (Get-Location).Path '.rss2vid\visual-review-ui.png'
+Set-Location web
+node visuals-smoke.mjs
+```
+
+The fixture verifies both full-resolution formats, nine encoded activity states,
+stable portraits and waveform colors, plus preset/crop persistence, ownership,
+selective stale approvals, actual playback and checksum-bound local export.
+Final video quality still depends on human-corrected transcription/turn attribution
+and supplied photos; the fixtures do not establish real-podcast diarization accuracy.
 
 ## Legacy batch GUI
 

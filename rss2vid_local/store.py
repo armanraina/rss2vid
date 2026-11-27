@@ -97,16 +97,23 @@ class Store:
             if active:
                 raise Conflict("Wait for source/transcription/speaker preparation before editing")
             old_cues = job["cues"]
+            previous_groups = {group["id"]: group for group in job.get("speakers", [])}
             if any(key in changes and changes[key] != job.get(key, []) for key in ("speakers", "speaker_turns")):
                 job["history"].append({"speaker_revision": job["revision"], "cues": old_cues,
                                        "speakers": job.get("speakers", []),
                                        "speaker_turns": job.get("speaker_turns", [])})
             job.update(changes)
+            for group in job.get("speakers", []):
+                previous = previous_groups.get(group["id"])
+                if previous and (group["name"] != previous["name"] or not group["confirmed"]):
+                    group["portrait_confirmed"] = False
             if job.get("speakers") or job.get("speaker_turns") or any(c.get("speaker_id") for c in job["cues"]):
                 from .speakers import assign_cues, resolve_speakers
                 if "speaker_turns" in changes or "cues" in changes:
                     job["cues"] = assign_cues(job["cues"], job.get("speaker_turns", []))
                 resolve_speakers(job)
+            from .visuals import validate_assets
+            validate_assets(job, self.job_dir(job_id))
             if job["cues"] != old_cues:
                 job["transcript_revision"] += 1
             validate_edit([Cue(**c) for c in job["cues"]],

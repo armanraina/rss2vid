@@ -2,6 +2,7 @@ import React, {useEffect, useRef, useState} from "react";
 import {createRoot} from "react-dom/client";
 import {api, post, time, seconds, newId, Job, Feed, Episode, Status, Cue, Clip, Artifact} from "./types";
 import "./style.css";
+import VisualControls from "./VisualControls";
 
 function App() {
   const [ready, setReady] = useState(false);
@@ -27,6 +28,7 @@ function App() {
   const [speakerFilter, setSpeakerFilter] = useState("all");
   const [turnLimit, setTurnLimit] = useState(50);
   const [mergeTargets, setMergeTargets] = useState<Record<string,string>>({});
+  const [portraitRights,setPortraitRights]=useState<Record<string,boolean>>({});
   const audio = useRef<HTMLAudioElement>(null);
   const clipEnd = useRef<number | undefined>(undefined);
   const selectedJob = useRef<string | undefined>(undefined);
@@ -76,6 +78,7 @@ function App() {
     setJob(await api<Job>(`/jobs/${id}`));
     setTab("transcript"); setClock(0); clipEnd.current = undefined;
     setSpeakerFilter("all");setTurnLimit(50);setMergeTargets({});
+    setPortraitRights({});
   }
 
   async function save() {
@@ -86,6 +89,7 @@ function App() {
         revision:job.revision, title:job.title, language:job.language,
         cues:job.cues, clips:job.clips, brand:job.brand,
         speakers:job.speakers,
+        visual:job.visual,
       })});
       dirtyRef.current = false; setDirty(false);
       await refresh(); setNotice("Edits saved locally.");
@@ -252,12 +256,55 @@ function App() {
                 {!summary.samples.length && <p className="warning">No turns currently assigned. Merge or reassign below.</p>}
                 <label>Name for {group.label}<input value={group.name} maxLength={80}
                   placeholder="Leave unnamed, or enter the name after listening"
-                  onChange={e=>change({speakers:job.speakers?.map(s=>s.id===group.id?
-                    {...s,name:e.target.value,confirmed:false}:s)})} /></label>
+                  onChange={e=>{
+                    setPortraitRights({...portraitRights,[group.id]:false});
+                    change({speakers:job.speakers?.map(s=>s.id===group.id?
+                      {...s,name:e.target.value,confirmed:false,portrait_confirmed:false}:s)});
+                  }} /></label>
                 <label className="check"><input type="checkbox" disabled={!group.name.trim()} checked={group.confirmed}
                   onChange={e=>change({speakers:job.speakers?.map(s=>s.id===group.id?
-                    {...s,confirmed:e.target.checked}:s)})} />I listened and confirmed {group.label}'s name</label>
+                    {...s,confirmed:e.target.checked,portrait_confirmed:e.target.checked?s.portrait_confirmed:false}:s)})} />I listened and confirmed {group.label}'s name</label>
                 <p className="muted">Saving applies this name to all assigned captions. Inferred turns still need review.</p>
+                <details className="portrait-review"><summary>Local portrait / shared crop</summary>
+                  <p className="muted">Confirm the name and save first. Photos are local, rights-cleared and supplied by you.
+                    No photo: the output uses initials, never an invented or borrowed face.</p>
+                  <label className="check"><input type="checkbox" aria-label={`Portrait rights for ${group.label}`}
+                    checked={portraitRights[group.id] || false} onChange={e=>
+                      setPortraitRights({...portraitRights,[group.id]:e.target.checked})} />
+                    I have image rights and the next photo I choose belongs to {group.name || group.label}.</label>
+                  <label>Attach portrait<input type="file" aria-label={`Attach portrait for ${group.label}`}
+                    accept="image/png,image/jpeg" disabled={disabled || dirty || !group.confirmed ||
+                      !group.name || !portraitRights[group.id]} onChange={e=>{
+                      const file=e.target.files?.[0];if(!file)return;e.currentTarget.value="";
+                      void action(async()=>{
+                        const form=new FormData();form.append("file",file);form.append("revision",String(job.revision));
+                        form.append("rights_confirmed","true");form.append("portrait_confirmed","true");
+                        await api(`/jobs/${job.id}/speakers/${group.id}/portrait`,{method:"POST",body:form});
+                        await refresh();setPortraitRights({...portraitRights,[group.id]:false});
+                        setNotice("Local portrait attached. Only visible changes make previous versions stale.");
+                      });
+                    }} /></label>
+                  {group.portrait && <>
+                    <img className="portrait-thumb" alt={`Local portrait crop for ${group.label}`}
+                      src={`/api/jobs/${job.id}/speakers/${group.id}/portrait?x=${group.crop?.x??.5}&y=${group.crop?.y??.5}&zoom=${group.crop?.zoom??1}`}
+                      onError={()=>setError("Portrait unavailable or changed. Replace it explicitly.")} />
+                    {!group.portrait_confirmed && <p className="warning">Output uses initials until you reconfirm portrait ownership.</p>}
+                    <label className="check"><input type="checkbox" aria-label={`Confirm portrait for ${group.label}`}
+                      disabled={!group.confirmed || !group.name} checked={!!group.portrait_confirmed}
+                      onChange={e=>change({speakers:job.speakers?.map(s=>s.id===group.id?
+                        {...s,portrait_confirmed:e.target.checked}:s)})} />This portrait belongs to the confirmed speaker.</label>
+                    {(["x","y","zoom"] as const).map(field=><label key={field}>
+                      {field==="zoom"?"Zoom":field==="x"?"Focal point left / right":"Focal point top / bottom"}
+                      <input aria-label={`Portrait ${field} for ${group.label}`} type="range"
+                        min={field==="zoom"?1:0} max={field==="zoom"?3:1} step=".01"
+                        value={group.crop?.[field]??(field==="zoom"?1:.5)}
+                        onChange={e=>change({speakers:job.speakers?.map(s=>s.id===group.id?
+                          {...s,crop:{x:.5,y:.5,zoom:1,...s.crop,[field]:Number(e.target.value)}}:s)})} /></label>)}
+                    <p className="muted">Save one crop for both formats. The featured slots are chosen in Brand.</p>
+                    <button className="quiet" onClick={()=>change({speakers:job.speakers?.map(s=>s.id===group.id?
+                      {...s,portrait:"",portrait_confirmed:false,crop:{x:.5,y:.5,zoom:1}}:s)})}>Remove portrait for {group.label}</button>
+                  </>}
+                </details>
                 <label>Merge {group.label} into<select aria-label={`Merge ${group.label} into`} value={mergeTargets[group.id] || ""}
                   onChange={e=>setMergeTargets({...mergeTargets,[group.id]:e.target.value})}>
                   <option value="">Choose another group</option>
@@ -294,6 +341,15 @@ function App() {
                       await refresh();setNotice("Turn reassigned locally.");
                     })}><option value="">Unknown</option>{job.speakers?.map(s=>
                       <option key={s.id} value={s.id}>{s.label}{s.name?` / ${s.name}`:""}</option>)}</select></label>
+                  {job.speaker_turns?.some(other=>other.id!==turn.id && other.speaker_id!==turn.speaker_id &&
+                    other.start_us<turn.end_us && other.end_us>turn.start_us) && <label className="check">
+                    <input type="checkbox" aria-label={`Confirm overlap attribution for turn ${i+1}`}
+                      disabled={disabled || dirty || !turn.speaker_id} checked={!!turn.confirmed}
+                      onChange={e=>void action(async()=>{
+                        await post(`/jobs/${job.id}/speakers/assign`,{revision:job.revision,turn_id:turn.id,
+                          speaker_id:turn.speaker_id,confirmed:e.target.checked});
+                        await refresh();setNotice("Overlap attribution updated.");
+                      })} />I can attribute this overlapping turn. Otherwise both named portraits stay unlit.</label>}
                 </article>)}</div>
               {visibleTurns.length>turnLimit && <button className="quiet" onClick={()=>setTurnLimit(turnLimit+50)}>Show 50 more turns</button>}
             </>}
@@ -394,9 +450,12 @@ function App() {
           </section>}
           {tab==="brand" && <section className="panel brand">
             <h2>A restrained, recognizable identity</h2><p className="muted">Original recording, motion accents, waveform and timed captions. No synthetic hosts or generated imagery.</p>
+            <VisualControls job={job} clock={clock} disabled={busy || saving || (!!active && active.kind!=="render")}
+              change={change} action={action} />
             <label>Episode title<input value={job.title} maxLength={200} onChange={e=>change({title:e.target.value})} /></label>
             <label>Show name<input value={job.brand.show} maxLength={100} onChange={e=>change({brand:{...job.brand,show:e.target.value}})} /></label>
-            <label>Accent color<input type="color" value={job.brand.accent} onChange={e=>change({brand:{...job.brand,accent:e.target.value}})} /></label>
+            {(!job.visual || job.visual.preset==="classic") && <label>Accent color<input type="color" value={job.brand.accent}
+              onChange={e=>change({brand:{...job.brand,accent:e.target.value}})} /></label>}
             <label>Local logo (PNG/JPEG, up to 10 MiB)<input type="file" accept="image/png,image/jpeg" disabled={busy} onChange={e=>{
               const file=e.target.files?.[0]; if(!file)return;
               void action(async()=>{

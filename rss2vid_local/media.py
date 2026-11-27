@@ -103,13 +103,15 @@ def wrapped(text: str, font, max_width: int) -> list[str]:
     return lines
 
 
-def display_cues(cues: list[dict], width: int, size: int) -> list[dict]:
-    font = ImageFont.truetype(str(FONT), size)
+def display_cues(cues: list[dict], width: int, size: int, max_width: int | None = None,
+                 font_path: Path = FONT, show_names: bool = True) -> list[dict]:
+    font = ImageFont.truetype(str(font_path), size)
     result = []
     for cue in cues:
-        name = cue["speaker"] if cue.get("confirmed") or re.fullmatch(r"Speaker [0-9]+", cue["speaker"]) else ""
+        speaker = cue.get("speaker", "")
+        name = speaker if show_names and (cue.get("confirmed") or re.fullmatch(r"Speaker [0-9]+", speaker)) else ""
         text = f"{name}: {cue['text']}" if name else cue["text"]
-        lines = wrapped(text, font, round(width * .78))
+        lines = wrapped(text, font, max_width if max_width is not None else round(width * .78))
         pairs = ["\n".join(lines[i:i + 2]) for i in range(0, len(lines), 2)]
         total = sum(len(pair) for pair in pairs)
         elapsed = 0
@@ -133,7 +135,8 @@ def ass_time(value: int) -> str:
     return f"{cs // 360000}:{cs // 6000 % 60:02}:{cs // 100 % 60:02}.{cs % 100:02}"
 
 
-def write_captions(directory: Path, cues: list[dict], width: int, height: int, size: int):
+def write_captions(directory: Path, cues: list[dict], width: int, height: int, size: int,
+                   style: dict | None = None, extra_events: list[str] | None = None):
     header = (f"[Script Info]\nScriptType: v4.00+\nPlayResX: {width}\nPlayResY: {height}\n"
               "WrapStyle: 2\n\n[V4+ Styles]\n"
               "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
@@ -143,6 +146,14 @@ def write_captions(directory: Path, cues: list[dict], width: int, height: int, s
               f"0,0,0,0,100,100,0,0,1,2,1,2,{round(width*.1)},{round(width*.1)},"
               f"{round(height * (.20 if height > width else .10))},1\n\n[Events]\n"
               "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
+    if style:
+        from .visuals import ass_color
+        color = ass_color(style["foreground"])
+        default = next(line for line in header.splitlines() if line.startswith("Style: Default"))
+        replacement = (f"Style: Default,{style['font']},{size},&H00{color},&H00{color},&HFF000000,&HFF000000,"
+                       f"0,0,0,0,100,100,0,0,1,0,0,{style['alignment']},{style['left']},"
+                       f"{style['right']},{style['top']},1")
+        header = header.replace(default, replacement)
     events, srt, vtt = [], [], ["WEBVTT\n"]
     for i, cue in enumerate(cues, 1):
         text = cue["text"]
@@ -151,7 +162,7 @@ def write_captions(directory: Path, cues: list[dict], width: int, height: int, s
                       f"Default,,0,0,0,,{escaped}")
         srt.append(f"{i}\n{timestamp(cue['start_us'])} --> {timestamp(cue['end_us'])}\n{text}\n")
         vtt.append(f"{timestamp(cue['start_us'], '.')} --> {timestamp(cue['end_us'], '.')}\n{text}\n")
-    (directory / "captions.ass").write_text(header + "\n".join(events), encoding="utf-8")
+    (directory / "captions.ass").write_text(header + "\n".join(events + (extra_events or [])), encoding="utf-8")
     (directory / "captions.srt").write_text("\n".join(srt), encoding="utf-8")
     (directory / "captions.vtt").write_text("\n".join(vtt), encoding="utf-8")
     (directory / "transcript.json").write_text(json.dumps(cues, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -217,24 +228,54 @@ def render(store, job: dict, snap: dict, progress) -> dict:
     font_dir.mkdir()
     shutil.copyfile(FONT, font_dir / FONT.name)
     size = round((54 if vertical else 48) * (.5 if snap["sample"] else 1))
-    cues = display_cues(snap["cues"], width, size)
+    geometry = None
+    if "scene" in snap:
+        from .visuals import SERIF, SANS, layout, plate_image, speaking_events
+        geometry = layout(snap["scene"], width, height)
+        selected_font = SERIF if geometry["notes"] else SANS
+        if file_hash(selected_font) != snap["scene"]["font"]:
+            raise ValueError("Selected preset font changed; render from current settings")
+        if file_hash(SANS if geometry["notes"] else SERIF) != snap["scene"]["title_font"]:
+            raise ValueError("Selected title font changed; render from current settings")
+        if selected_font != FONT:
+            shutil.copyfile(selected_font, font_dir / selected_font.name)
+        size = geometry["caption_size"]
+        cues = display_cues(snap["cues"], width, size, geometry["caption_width"], selected_font, False)
+    else:
+        cues = display_cues(snap["cues"], width, size)
     logo = store.job_dir(job["id"]) / "assets" / snap["brand"]["logo"] if snap["brand"]["logo"] else None
     if logo and (not logo.is_file() or file_hash(logo) + ".png" != snap["brand"]["logo"]):
         raise ValueError("Brand artwork is missing or changed")
-    plate(temp, snap, width, height, logo)
-    write_captions(temp, cues, width, height, size)
-    wave_w, wave_h = round(width * .8), round(height * .18)
-    wave_y = round(height * .46)
-    accent = snap["brand"]["accent"].replace("#", "0x")
+    if geometry:
+        plate_image(snap, geometry, store.job_dir(job["id"]) / "assets", logo).save(temp / "plate.png")
+        write_captions(temp, cues, width, height, size,
+                       {"foreground": geometry["foreground"], "font": "Noto Serif" if geometry["notes"] else "Noto Sans",
+                        "alignment": 7 if geometry["notes"] else 8, "left": geometry["caption_x"],
+                        "right": width-geometry["caption_x"]-geometry["caption_width"], "top": geometry["caption_y"]},
+                       speaking_events(snap, geometry))
+        wave_x, wave_y, wave_w, wave_h = geometry["wave"]
+        accent = snap["scene"]["settings"]["accent"].replace("#", "0x")
+    else:
+        plate(temp, snap, width, height, logo)
+        write_captions(temp, cues, width, height, size)
+        wave_x, wave_w, wave_h, wave_y = round(width*.1), round(width*.8), round(height*.18), round(height*.46)
+        accent = snap["brand"]["accent"].replace("#", "0x")
+    wave_enabled = not geometry or snap["scene"]["settings"]["waveform"]
     progress(0, "Preparing audio-driven waveform")
     wave_filter = (f"atrim=start={snap['start_us']/1e6}:end={snap['end_us']/1e6},"
                    f"asetpts=PTS-STARTPTS,aresample=48000,"
-                   f"showwaves=s={wave_w}x{wave_h}:mode=cline:colors={accent}:r=30,fps=30")
+                   f"showwaves=s={max(1,wave_w//12) if geometry and geometry['notes'] else wave_w}x{wave_h}:"
+                   f"mode={'cline' if geometry and geometry['notes'] else 'p2p' if geometry else 'cline'}:"
+                   f"colors={accent}:r=30{':draw=full' if geometry else ''},fps=30")
+    if geometry and geometry["notes"]:
+        wave_filter += (f",scale={wave_w}:{wave_h}:flags=neighbor,format=rgba,"
+                        "geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(lt(mod(X,12),2),alpha(X,Y),0)'")
     # Separate waveform decoding avoids shared audio/video framesync stalls at EOF.
-    command(["ffmpeg", "-nostdin", "-v", "error", "-y", "-protocol_whitelist", "file,pipe",
-             "-i", str(source), "-filter_complex", f"[0:a:0]{wave_filter}[wave]",
-             "-map", "[wave]", "-an", "-c:v", "ffv1", "-t", str(duration), "wave.mkv"],
-            timeout=3600, cwd=temp, guard_path=temp)
+    if wave_enabled:
+        command(["ffmpeg", "-nostdin", "-v", "error", "-y", "-protocol_whitelist", "file,pipe",
+                 "-i", str(source), "-filter_complex", f"[0:a:0]{wave_filter}[wave]",
+                 "-map", "[wave]", "-an", "-c:v", "ffv1", "-t", str(duration), "wave.mkv"],
+                timeout=3600, cwd=temp, guard_path=temp)
     filters = (
         f"[0:a:0]atrim=start={snap['start_us']/1e6}:end={snap['end_us']/1e6},"
         "asetpts=PTS-STARTPTS,aresample=48000[aout];"
@@ -245,9 +286,16 @@ def render(store, job: dict, snap: dict, progress) -> dict:
         ":eof_action=repeat[bar];[bar]subtitles=captions.ass:fontsdir=fonts[vout]")
     args = [executable("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", "-y",
             "-protocol_whitelist", "file,pipe", "-i", str(source)]
-    for name in ("plate.png", "accent.png", "progress.png"):
+    if geometry:
+        filters = (f"[0:a:0]atrim=start={snap['start_us']/1e6}:end={snap['end_us']/1e6},"
+                   "asetpts=PTS-STARTPTS,aresample=48000[aout];")
+        filters += (f"[1:v][2:v]overlay=x={wave_x}:y={wave_y}:eof_action=repeat[base];"
+                    if wave_enabled else "[1:v]null[base];")
+        filters += "[base]subtitles=captions.ass:fontsdir=fonts[vout]"
+    for name in (("plate.png",) if geometry else ("plate.png", "accent.png", "progress.png")):
         args += ["-loop", "1", "-framerate", "30", "-t", str(duration), "-i", name]
-    args += ["-i", "wave.mkv"]
+    if wave_enabled:
+        args += ["-i", "wave.mkv"]
     args += ["-filter_complex", filters, "-map", "[vout]", "-map", "[aout]",
              "-t", str(duration), "-r", "30", "-c:v", "libx264", "-crf", "20",
              "-preset", "medium", "-threads", "4", "-pix_fmt", "yuv420p",

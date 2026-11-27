@@ -62,11 +62,57 @@ class Cue(Contract):
         return self
 
 
+class Crop(Contract):
+    x: float = Field(default=.5, ge=0, le=1)
+    y: float = Field(default=.5, ge=0, le=1)
+    zoom: float = Field(default=1, ge=1, le=3)
+
+
+def luminance(color: str) -> float:
+    values = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    linear = [v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4 for v in values]
+    return sum(v * weight for v, weight in zip(linear, (.2126, .7152, .0722)))
+
+
+def contrast(first: str, second: str) -> float:
+    a, b = sorted([luminance(first), luminance(second)])
+    return (b + .05) / (a + .05)
+
+
+class Visual(Contract):
+    preset: Literal["classic", "studio_ring", "margin_notes"] = "classic"
+    background: str = Field(default="#101d27", pattern=r"^#[a-fA-F0-9]{6}$")
+    accent: str = Field(default="#83e6c2", pattern=r"^#[a-fA-F0-9]{6}$")
+    caption_size: Literal["standard", "large"] = "standard"
+    effect: Literal["soft_rim", "outline"] = "soft_rim"
+    waveform: bool = True
+    featured: list[str] = Field(default_factory=list, max_length=2)
+
+    @field_validator("background", "accent")
+    @classmethod
+    def normalized_color(cls, value):
+        return value.lower()
+
+    @model_validator(mode="after")
+    def check(self):
+        if self.preset != "classic" and contrast(self.background, self.accent) < 4.5:
+            raise ValueError("Accent/background contrast must be at least 4.5:1; choose a contrasting palette")
+        if any(not re.fullmatch(r"(|[a-f0-9]{32})", value) for value in self.featured):
+            raise ValueError("Invalid featured speaker ID")
+        selected = [value for value in self.featured if value]
+        if len(set(selected)) != len(selected):
+            raise ValueError("Choose different speakers for the fixed portrait slots")
+        return self
+
+
 class Speaker(Contract):
     id: str = Field(pattern=r"^[a-f0-9]{32}$")
     label: str = Field(pattern=r"^Speaker [0-9]+$")
     name: str = Field(default="", max_length=80)
     confirmed: bool = False
+    portrait: str = Field(default="", pattern=r"^(|[a-f0-9]{64}\.png)$")
+    portrait_confirmed: bool = False
+    crop: Crop = Field(default_factory=Crop)
 
     @model_validator(mode="after")
     def check(self):
@@ -76,6 +122,10 @@ class Speaker(Contract):
             raise ValueError("Listen and confirm a speaker name once for this group")
         if not self.name:
             self.confirmed = False
+        if not self.portrait:
+            self.portrait_confirmed = False
+        if self.portrait_confirmed and not (self.name and self.confirmed):
+            raise ValueError("Confirm this speaker's name before confirming portrait ownership")
         return self
 
 
@@ -84,6 +134,7 @@ class SpeakerTurn(Contract):
     start_us: int = Field(ge=0, strict=True)
     end_us: int = Field(gt=0, strict=True)
     speaker_id: str = Field(default="", pattern=r"^(|[a-f0-9]{32})$")
+    confirmed: bool = False
 
     @model_validator(mode="after")
     def check(self):
@@ -132,6 +183,7 @@ class Edit(Contract):
     clips: list[Clip] | None = Field(default=None, max_length=100)
     brand: Brand | None = None
     speakers: list[Speaker] | None = Field(default=None, max_length=100)
+    visual: Visual | None = None
 
 
 def validate_edit(cues: list[Cue], clips: list[Clip], duration: int):

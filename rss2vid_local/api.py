@@ -6,15 +6,16 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Request, UploadFile
+from fastapi import FastAPI, HTTPException, Request, UploadFile, Form, Query
+from fastapi.responses import Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import Field
 
 from .intake import load_feed, stream_download, validate_url
 from .media import capabilities
-from .models import Brand, Contract, Edit, digest, file_hash, identifier
+from .models import Brand, Contract, Edit, Visual, digest, file_hash, identifier
 from .pipeline import copilot_prompt, import_suggestions, snapshot, suggestions
 from .store import Conflict, Store
 from .speakers import local_models, merge_groups, reassign_turn, summaries
@@ -58,6 +59,14 @@ class MergeSpeakers(Revision):
 class AssignSpeaker(Revision):
     turn_id: str = Field(pattern=r"^[a-f0-9]{32}$")
     speaker_id: str = Field(pattern=r"^(|[a-f0-9]{32})$")
+    confirmed: bool = True
+
+
+class VisualPreview(Revision):
+    visual: Visual
+    at_us: int = Field(default=0, ge=0, strict=True)
+    format: Literal["landscape", "vertical"] = "landscape"
+    brand: Brand | None = None
 
 
 def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastAPI:
@@ -219,7 +228,81 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
     @app.post("/api/jobs/{job_id}/speakers/assign")
     def assign_speaker(job_id: str, payload: AssignSpeaker):
         return store.edit(job_id, payload.revision,
-                          reassign_turn(store.get(job_id), payload.turn_id, payload.speaker_id))
+                          reassign_turn(store.get(job_id), payload.turn_id, payload.speaker_id, payload.confirmed))
+
+    @app.post("/api/jobs/{job_id}/visual-preview")
+    def visual_preview(job_id: str, payload: VisualPreview):
+        import base64
+        import io
+        import copy
+        from .media import display_cues
+        from .visuals import SERIF, SANS, layout, plate_image, draw_lines
+        job = copy.deepcopy(store.get(job_id))
+        if job["revision"] != payload.revision:
+            raise Conflict("Reload current edits before previewing")
+        if payload.visual.preset == "classic":
+            raise ValueError("Classic preview uses its encoded landscape/vertical sample")
+        if payload.at_us >= job["duration_us"]:
+            raise ValueError("Choose a playhead inside the recording")
+        job["visual"] = payload.visual.model_dump()
+        if payload.brand:
+            job["brand"] = payload.brand.model_dump()
+        from .visuals import validate_assets
+        validate_assets(job, store.job_dir(job_id))
+        snap = snapshot(job, "episode", False)
+        width, height = (540, 960) if payload.format == "vertical" else (960, 540)
+        geometry = layout(snap["scene"], width, height)
+        logo = store.job_dir(job_id) / "assets" / job["brand"]["logo"] if job["brand"]["logo"] else None
+        if logo and (not logo.is_file() or file_hash(logo) + ".png" != job["brand"]["logo"]):
+            raise ValueError("Logo is missing or changed")
+        image = plate_image(snap, geometry, store.job_dir(job_id) / "assets", logo, payload.at_us)
+        captions = display_cues(snap["cues"], width, geometry["caption_size"], geometry["caption_width"],
+                                SERIF if geometry["notes"] else SANS, False)
+        current = next((cue for cue in captions if cue["start_us"] <= payload.at_us < cue["end_us"]), None)
+        if current:
+            from PIL import ImageDraw, ImageFont
+            font = ImageFont.truetype(str(SERIF if geometry["notes"] else SANS), geometry["caption_size"])
+            draw_lines(ImageDraw.Draw(image), current["text"].split("\n"),
+                       geometry["caption_x"] if geometry["notes"] else width // 2,
+                       geometry["caption_y"], font, geometry["foreground"], not geometry["notes"])
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
+        return {"image": "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode(),
+                "message": "Layout/turn preview only; the actual mixed-track waveform appears in encoded samples."}
+
+    @app.post("/api/jobs/{job_id}/speakers/{speaker_id}/portrait")
+    async def upload_portrait(job_id: str, speaker_id: str, file: UploadFile,
+                              revision: int = Form(ge=0), rights_confirmed: bool = Form(),
+                              portrait_confirmed: bool = Form()):
+        job = store.get(job_id)
+        if job["revision"] != revision:
+            raise Conflict("Reload before attaching a portrait")
+        group = next((group for group in job.get("speakers", []) if group["id"] == speaker_id), None)
+        if not group or not group["name"] or not group["confirmed"]:
+            raise ValueError("Listen and confirm this speaker's name before attaching a portrait")
+        if not rights_confirmed or not portrait_confirmed:
+            raise ValueError("Confirm image rights and that this photo belongs to this speaker")
+        filename = save_image(job_id, await file.read(10 * 1024 * 1024 + 1), portrait=True)
+        groups = [{**speaker, "portrait": filename, "portrait_confirmed": True,
+                   "crop": {"x": .5, "y": .5, "zoom": 1}} if speaker["id"] == speaker_id else speaker
+                  for speaker in job["speakers"]]
+        return store.edit(job_id, revision, {"speakers": groups})
+
+    @app.get("/api/jobs/{job_id}/speakers/{speaker_id}/portrait")
+    def portrait_thumbnail(job_id: str, speaker_id: str, x: float = Query(.5, ge=0, le=1),
+                           y: float = Query(.5, ge=0, le=1), zoom: float = Query(1, ge=1, le=3)):
+        import io
+        from .visuals import crop_portrait
+        job = store.get(job_id)
+        group = next((group for group in job.get("speakers", []) if group["id"] == speaker_id), None)
+        if not group or not group.get("portrait"):
+            raise ValueError("No local portrait attached")
+        path = store.job_dir(job_id) / "assets" / group["portrait"]
+        if not path.is_file() or file_hash(path) + ".png" != group["portrait"]:
+            raise ValueError("Portrait is missing or changed; replace it explicitly")
+        buffer = io.BytesIO()
+        crop_portrait(path, {"x": x, "y": y, "zoom": zoom}, 320).save(buffer, format="PNG")
+        return Response(buffer.getvalue(), media_type="image/png")
 
     @app.post("/api/jobs/{job_id}/cancel")
     def cancel(job_id: str):
@@ -266,7 +349,7 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
     def prompt(job_id: str, start_us: int, end_us: int):
         return {"prompt": copilot_prompt(store.get(job_id), start_us, end_us)}
 
-    def save_image(job_id: str, data: bytes) -> str:
+    def save_image(job_id: str, data: bytes, portrait: bool = False) -> str:
         import io
         if len(data) > 10 * 1024 * 1024:
             raise ValueError("Artwork exceeds 10 MiB")
@@ -278,9 +361,17 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
                 directory = store.job_dir(job_id) / "assets"
                 directory.mkdir(exist_ok=True)
                 temp = directory / f"{identifier()}.png"
-                image.convert("RGB").save(temp)
+                normalized = ImageOps.exif_transpose(image).convert("RGB") if portrait else image.convert("RGB")
+                if portrait:
+                    normalized.thumbnail((1600, 1600))
+                normalized.save(temp)
                 name = file_hash(temp) + ".png"
-                temp.replace(directory / name)
+                destination = directory / name
+                try:
+                    if not destination.is_file() or file_hash(destination) + ".png" != name:
+                        temp.replace(destination)
+                finally:
+                    temp.unlink(missing_ok=True)
                 return name
         except (UnidentifiedImageError, Image.DecompressionBombError, OSError) as error:
             raise ValueError("Artwork is not a valid bounded PNG/JPEG") from error

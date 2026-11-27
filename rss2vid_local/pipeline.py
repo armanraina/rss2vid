@@ -27,12 +27,20 @@ def snapshot(job: dict, output_id: str, sample: bool) -> dict:
     if sample:
         end = min(end, start + 10_000_000)
     cues = relative_cues([Cue(**c) for c in job["cues"]], start, end)
-    return {"job_id": job["id"], "output_id": output_id, "sample": sample,
+    result = {"job_id": job["id"], "output_id": output_id, "sample": sample,
             "source_hash": job["source_hash"], "start_us": start, "end_us": end,
             "title": title, "brand": job["brand"], "tools": job.get("tool_signature", ""),
             "cues": [{k: c.model_dump()[k] for k in
                       ("start_us", "end_us", "text", "speaker", "confirmed")} for c in cues],
             "profile": "h264-crf20-medium-aac192k-48k-30fps-v2"}
+    if job.get("visual", {}).get("preset", "classic") != "classic":
+        from .visuals import scene
+        result["scene"] = scene(job, start, end)
+        result["cues"] = [{key: cue[key] for key in ("start_us", "end_us", "text")}
+                          for cue in result["cues"]]
+        result["brand"] = {key: job["brand"][key] for key in ("show", "logo")}
+        result["profile"] = "h264-crf20-medium-aac192k-48k-30fps-portraits-v2"
+    return result
 
 
 def render_key(snap: dict) -> str:
@@ -164,6 +172,8 @@ def transcribe(store, job: dict, progress):
                                    "segments": raw}, default=lambda o: o._asdict()), encoding="utf-8")
     job["history"].append({"transcript_revision": job["transcript_revision"], "cues": job["cues"],
                            "speakers": job.get("speakers", []), "speaker_turns": job.get("speaker_turns", [])})
+    if job.get("visual"):
+        job["visual"] = {**job["visual"], "featured": []}
     job.update(cues=cues, stage="Editable", transcript_revision=job["transcript_revision"] + 1,
                speakers=[], speaker_turns=[], diarization={},
                revision=job["revision"] + 1, asr={"model": info["revision"], "raw": raw_file.name,

@@ -137,11 +137,22 @@ def merge_groups(job: dict, source_id: str, target_id: str) -> dict:
     for item in turns + cues:
         if item.get("speaker_id") == source_id:
             item["speaker_id"] = target_id
-    return {"speakers": [group for group in groups if group["id"] != source_id],
-            "speaker_turns": turns, "cues": cues}
+    surviving = copy.deepcopy([group for group in groups if group["id"] != source_id])
+    source = next(group for group in groups if group["id"] == source_id)
+    target = next(group for group in surviving if group["id"] == target_id)
+    if source.get("portrait") and target.get("portrait") and (
+            source["portrait"] != target["portrait"] or source["name"] != target["name"]):
+        target["portrait_confirmed"] = False
+    result = {"speakers": surviving, "speaker_turns": turns, "cues": cues}
+    if job.get("visual"):
+        featured = job["visual"].get("featured", [])
+        result["visual"] = {**job["visual"], "featured": [
+            ("" if target_id in featured else target_id) if identity == source_id else identity
+            for identity in featured]}
+    return result
 
 
-def reassign_turn(job: dict, turn_id: str, target_id: str) -> dict:
+def reassign_turn(job: dict, turn_id: str, target_id: str, confirmed: bool = True) -> dict:
     if target_id and not any(g["id"] == target_id for g in job.get("speakers", [])):
         raise ValueError("Speaker group does not exist")
     turns = copy.deepcopy(job.get("speaker_turns", []))
@@ -149,6 +160,7 @@ def reassign_turn(job: dict, turn_id: str, target_id: str) -> dict:
     if not turn:
         raise ValueError("Speaker turn does not exist")
     turn["speaker_id"] = target_id
+    turn["confirmed"] = bool(target_id and confirmed)
     return {"speaker_turns": turns}
 
 
