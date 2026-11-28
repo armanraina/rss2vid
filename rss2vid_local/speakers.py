@@ -11,7 +11,10 @@ MODEL_HASHES = {
     "model.onnx": "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
     "embedding.onnx": "ad4a1802485d8b34c722d2a9d04249662f2ece5d28a7a039063ca22f515a789e",
 }
-PROFILE = {"runtime": "sherpa-onnx-2.0.2", "threshold": .75, "window_shift_ratio": .1,
+# Sherpa uses complete-link cosine distance: larger thresholds merge more voices.
+# .93 reduces recurring-voice fragmentation in the allowlisted channel-variation
+# benchmark without increasing measured cross-voice merges. See verify_speaker_tuning.py.
+PROFILE = {"runtime": "sherpa-onnx-2.0.2", "threshold": .93, "window_shift_ratio": .1,
            "threads": 4, "min_duration_on": .3, "min_duration_off": .5}
 
 
@@ -250,7 +253,7 @@ def diarize(store, job: dict, progress):
     if not turns or len(labels) > 100:
         raise ValueError("No usable speaker grouping, or too many groups; inspect audio before retrying")
     raw = directory / f"diarization-{job['transcript_revision'] + 1}.json"
-    raw.write_text(json.dumps({"source_hash": job["source_hash"], "model": info,
+    raw.write_text(json.dumps({"source_hash": job["source_hash"], "model": info, "profile": PROFILE,
                                "turns": turns}, indent=2), encoding="utf-8")
     previous = {"speaker_revision": job["revision"], "speakers": job.get("speakers", []),
                 "speaker_turns": job.get("speaker_turns", []), "cues": job["cues"]}

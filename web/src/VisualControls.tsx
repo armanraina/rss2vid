@@ -21,7 +21,7 @@ export default function VisualControls({job,clock,disabled,change,action,flush}:
     <div className="preset-grid">
       <button className="preset" aria-label="Choose Studio Ring" aria-pressed={visual.preset==="studio_ring"}
         disabled={disabled} onClick={()=>choose("studio_ring")}>
-        <strong>Studio Ring</strong><span>Stable circles, turn-lit rims, quiet line waveform.</span></button>
+        <strong>Studio Ring</strong><span>Stable circles, turn-lit rims, speech-peaked waveform.</span></button>
       <button className="preset" aria-label="Choose Margin Notes" aria-pressed={visual.preset==="margin_notes"}
         disabled={disabled} onClick={()=>choose("margin_notes")}>
         <strong>Margin Notes</strong><span>Square portrait rail, warm paper, more room for words.</span></button>
@@ -29,8 +29,9 @@ export default function VisualControls({job,clock,disabled,change,action,flush}:
     <button className="quiet" disabled={disabled} aria-pressed={visual.preset==="classic"}
       onClick={()=>choose("classic")}>Classic waveform (existing look)</button>
     {visual.preset!=="classic" && <>
-      <p className="muted">Up to three main people stay in fixed slots, selected once in speaker management. Other confirmed guests get a speaking label,
-        not a borrowed face. Unknown and unresolved overlap leave named portraits unlit.</p>
+      <p className="muted">Only selected main people with confirmed local photos appear, up to three.
+        Missing photos leave no empty slots or guest labels. With no photos, the composition stays caption-first.
+        Unknown and unresolved overlap leave existing portraits unlit.</p>
       <div className="boundary">
         <label>Solid background<input aria-label="Visual background" type="color" value={visual.background}
           disabled={disabled} onChange={e=>update({background:e.target.value})} /></label>

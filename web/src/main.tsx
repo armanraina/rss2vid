@@ -4,6 +4,7 @@ import {api, post, time, seconds, newId, Job, Feed, Episode, Status, Cue, Clip, 
 import "./style.css";
 import VisualControls from "./VisualControls";
 import {useJobEditor} from "./useJobEditor";
+import {useSpeakerAudition} from "./useSpeakerAudition";
 
 function App() {
   const [ready, setReady] = useState(false);
@@ -30,6 +31,7 @@ function App() {
   const [cueLimit,setCueLimit]=useState(50);
   const [mergeTargets, setMergeTargets] = useState<Record<string,string>>({});
   const [portraitRights,setPortraitRights]=useState<Record<string,boolean>>({});
+  const [portraitErrors,setPortraitErrors]=useState<Record<string,string>>({});
   const [otherVoices,setOtherVoices]=useState(false);
   const [corrections,setCorrections]=useState(false);
   const [sampleStart,setSampleStart]=useState(0);
@@ -39,6 +41,7 @@ function App() {
   const sampleStartRef=useRef(0);sampleStartRef.current=sampleStart;
   const programmedSeek=useRef(false);
   const audio = useRef<HTMLAudioElement>(null);
+  const audition=useSpeakerAudition();
   const clipEnd = useRef<number | undefined>(undefined);
   const selectedJob = useRef<string | undefined>(undefined);
 
@@ -80,12 +83,14 @@ function App() {
 
   async function open(id: string) {
     await editor.flush();
+    audition.stop();
     selectedJob.current = id;
     editor.load(await api<Job>(`/jobs/${id}`));
     setTab("studio"); setClock(0); clipEnd.current = undefined;
     setSpeakerFilter("all");setTurnLimit(50);setMergeTargets({});
     setCueLimit(50);
     setPortraitRights({});
+    setPortraitErrors({});
     setOtherVoices(false);setCorrections(false);sampleCustomized.current=false;
     try {
       const window=await api<{start_us:number;end_us:number}>(`/jobs/${id}/sample-window`);
@@ -228,8 +233,10 @@ function App() {
             </> : ["failed","interrupted","cancelled"].includes(task.status) &&
               <button disabled={disabled || dirty} onClick={()=>void action(async()=>{await post(`/jobs/${job.id}/retry/${task.id}`);await refresh();})}>Retry stage</button>}
           </div>)}
+          <audio data-speaker-audition ref={audition.audio} hidden preload="none" />
           {job.source && <section className="source-player">
             <audio key={job.id} ref={audio} controls preload="metadata" src={`/api/jobs/${job.id}/source`}
+              onPlay={()=>audition.stop()}
               onLoadedMetadata={e=>{programmedSeek.current=true;e.currentTarget.currentTime=sampleStartRef.current/1e6;}}
               onSeeked={e=>{
                 if(programmedSeek.current){programmedSeek.current=false;return;}
@@ -293,8 +300,19 @@ function App() {
                 {summary.total_us<3e6 && <p className="warning">Brief group: listen before assigning an identity.</p>}
                 <div className="toolbar">{summary.samples.map((sample,i)=>
                   <button className="quiet" key={sample.turn_id} onClick={()=>{
-                    setSpeakerFilter(group.id);setTurnLimit(50);seek(sample.start_us,sample.end_us);
+                    audio.current?.pause();
+                    audition.play(job.id,group.id,`${group.id}:${sample.turn_id}`,sample.start_us,sample.end_us);
                   }}>Play {group.label} sample {i+1}{sample.overlap?" (overlap)":""}</button>)}</div>
+                <div className="audition-status" role={audition.state?.group===group.id&&audition.state.phase==="error"?"alert":"status"}>
+                  {audition.state?.group===group.id && <>
+                    {audition.state.phase==="loading"&&audition.state.showLoading?"Preparing local audio...":
+                      audition.state.phase==="playing"?"Playing speaker sample":
+                      audition.state.phase==="ended"?"Sample finished":
+                      audition.state.phase==="error"?audition.state.error:""}
+                    {["loading","playing"].includes(audition.state.phase)&&
+                      <button className="quiet" onClick={audition.stop}>Stop speaker sample</button>}
+                  </>}
+                </div>
                 {!summary.samples.length && <p className="warning">No turns currently assigned. Merge or reassign below.</p>}
                 <label>Name for {group.label}<input value={group.name} maxLength={80}
                   placeholder="Leave unnamed, or enter the name after listening"
@@ -313,6 +331,9 @@ function App() {
                     change({visual:{...visual,featured:e.target.checked?
                       [...visual.featured.filter(Boolean),group.id]:visual.featured.filter(id=>id!==group.id)}});
                   }} />Main speaker in video</label>
+                {job.visual?.featured.includes(group.id)&&(!group.portrait||!group.portrait_confirmed||
+                  !group.confirmed||!group.name)&&<p className="muted">
+                  Selected, but no graphic appears until this voice has a named, confirmed local photo.</p>}
                 <label className="check"><input type="checkbox" aria-label={`Not a main speaker: ${group.label}`}
                   checked={!!group.not_main} onChange={e=>change({
                     speakers:job.speakers?.map(s=>s.id===group.id?{...s,not_main:e.target.checked}:s),
@@ -320,7 +341,7 @@ function App() {
                   })} />Not a main speaker</label>
                 <details className="portrait-review"><summary>Local portrait / shared crop</summary>
                   <p className="muted">Name the voice after listening; naming saves automatically. Photos are local, rights-cleared and supplied by you.
-                    No photo: the output uses initials, never an invented or borrowed face.</p>
+                    No confirmed photo: this person has no graphic, not even initials or an empty slot.</p>
                   <label className="check"><input type="checkbox" aria-label={`Portrait rights for ${group.label}`}
                     checked={portraitRights[group.id] || false} onChange={e=>
                       setPortraitRights({...portraitRights,[group.id]:e.target.checked})} />
@@ -335,14 +356,18 @@ function App() {
                         form.append("rights_confirmed","true");form.append("portrait_confirmed","true");
                         await api(`/jobs/${job.id}/speakers/${group.id}/portrait`,{method:"POST",body:form});
                         await refresh();setPortraitRights({...portraitRights,[group.id]:false});
+                        setPortraitErrors(previous=>({...previous,[group.id]:""}));
                         setNotice("Local portrait attached. Only visible changes make previous versions stale.");
                       });
                     }} /></label>
                   {group.portrait && <>
                     <img className="portrait-thumb" alt={`Local portrait crop for ${group.label}`}
                       src={`/api/jobs/${job.id}/speakers/${group.id}/portrait?x=${group.crop?.x??.5}&y=${group.crop?.y??.5}&zoom=${group.crop?.zoom??1}`}
-                      onError={()=>setError("Portrait unavailable or changed. Replace it explicitly.")} />
-                    {!group.portrait_confirmed && <p className="warning">Output uses initials until you reconfirm portrait ownership.</p>}
+                      onLoad={()=>setPortraitErrors(previous=>previous[group.id]?{...previous,[group.id]:""}:previous)}
+                      onError={()=>setPortraitErrors(previous=>({...previous,[group.id]:
+                        "This photo cannot be read. Attach a replacement above, or use Remove portrait below before rendering."}))} />
+                    {portraitErrors[group.id]&&<p className="error" role="alert">{portraitErrors[group.id]}</p>}
+                    {!group.portrait_confirmed && <p className="warning">Photo omitted until you reconfirm portrait ownership.</p>}
                     <label className="check"><input type="checkbox" aria-label={`Confirm portrait for ${group.label}`}
                       disabled={!group.confirmed || !group.name} checked={!!group.portrait_confirmed}
                       onChange={e=>change({speakers:job.speakers?.map(s=>s.id===group.id?

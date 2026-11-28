@@ -73,7 +73,7 @@ try {
   await expect(page.locator(".main-speakers .speaker-card")).toHaveCount(3);
   expect(await page.locator(".transcript-editor select").count()).toBe(0);
   expect(await page.getByLabel(/Featured speaker/).count()).toBe(0);
-  await expect.poll(()=>page.locator("audio").evaluate(a=>a.currentTime)).toBe(20);
+  await expect.poll(()=>page.locator(".source-player audio").evaluate(a=>a.currentTime)).toBe(20);
   expect((await get()).speaker_summaries.find(s=>s.id===evidence.ids[0]).total_us).toBe(62e6);
   await name(3).fill("Casey");
   await saved();

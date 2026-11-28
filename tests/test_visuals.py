@@ -33,8 +33,15 @@ def at(value, time):
     return next(part for part in value["activity"] if part["start_us"] <= time < part["end_us"])
 
 
+def photo_job():
+    value = job()
+    for index in (0,1):
+        value["speakers"][index].update(portrait=str(index+1)*64+".png",portrait_confirmed=True)
+    return value
+
+
 def test_turn_lighting_is_honest_and_does_not_hold_through_gaps():
-    value = scene(job(), 0, 16_000_000)
+    value = scene(photo_job(), 0, 16_000_000)
     assert at(value, 500_000)["active"] == []
     assert at(value, 2_000_000)["active"] == [0]
     assert at(value, 4_000_000)["active"] == []
@@ -42,12 +49,12 @@ def test_turn_lighting_is_honest_and_does_not_hold_through_gaps():
     assert at(value, 8_000_000)["active"] == []
     assert at(value, 10_000_000)["active"] == [0, 1]
     assert at(value, 12_000_000)["active"] == []
-    assert at(value, 12_000_000)["guests"] == ["Guest"]
+    assert at(value, 12_000_000)["guests"] == []
     assert at(value, 15_500_000)["active"] == []
 
 
 def test_unknown_cue_override_wins_over_a_detected_known_voice():
-    value = job()
+    value = photo_job()
     value["cues"] = [Cue(start_us=13_000_000, end_us=15_000_000, text="Unknown.",
                         speaker_override=True).model_dump()]
     assert at(scene(value, 0, 16_000_000), 14_000_000)["active"] == []
@@ -56,7 +63,7 @@ def test_unknown_cue_override_wins_over_a_detected_known_voice():
 
 
 def test_explicit_overlap_can_light_both_while_its_caption_remains_unnamed():
-    value = job()
+    value = photo_job()
     value["cues"] = [Cue(start_us=7_000_000, end_us=11_000_000, text="Both voices.",
                         speaker_warning="Mixed speech").model_dump()]
     result = scene(value, 0, 16_000_000)
@@ -72,7 +79,7 @@ def test_unconfirmed_identity_never_lights_or_borrows_a_photo():
                                 portrait_confirmed=False)
     result = scene(value, 0, 16_000_000)
     assert at(result, 2_000_000)["active"] == []
-    assert result["slots"][0]["portrait"] == ""
+    assert result["slots"] == []
 
 
 def test_classic_snapshots_keep_their_exact_shape():
@@ -86,7 +93,7 @@ def test_classic_snapshots_keep_their_exact_shape():
 
 
 def test_turn_edits_invalidate_only_intersecting_outputs():
-    value = job()
+    value = photo_job()
     clip = Clip(start_us=0, end_us=15_000_000, title="Clip").model_dump()
     value["clips"] = [clip]
     before = render_key(snapshot(value, clip["id"], False))

@@ -182,3 +182,141 @@ def test_detect_missing_models_does_not_enqueue_work(tmp_path):
         assert response.status_code == 400
         assert "Speaker models missing" in response.json()["detail"]
         assert store.tasks(job["id"]) == []
+
+
+def test_grouping_profile_relaxes_distance_only():
+    from rss2vid_local.speakers import PROFILE
+    assert PROFILE == {"runtime": "sherpa-onnx-2.0.2", "threshold": .93,
+                       "window_shift_ratio": .1, "threads": 4,
+                       "min_duration_on": .3, "min_duration_off": .5}
+
+
+@pytest.fixture
+def detection_fixture(tmp_path, monkeypatch):
+    """Native inference is stubbed; all persisted data is a disposable test job."""
+    import sys
+    import wave
+    from types import SimpleNamespace
+    from rss2vid_local import media, speakers
+    from rss2vid_local.models import file_hash
+
+    store = Store(tmp_path)
+    job = store.create({"feed": "unit-fixture", "url": "unit-fixture", "title": "Detection unit test"})
+    source = store.job_dir(job["id"]) / "source.audio"
+    source.write_bytes(b"synthetic test source, not user media")
+    job.update(source=source.name, source_hash=file_hash(source), duration_us=4_000_000,
+               cues=[Cue(start_us=i * 1_000_000, end_us=(i + 1) * 1_000_000,
+                         text=f"Fixture {i}").model_dump() for i in range(4)])
+    old_manifest = {"profile": {**speakers.PROFILE, "threshold": .75}}
+    monkeypatch.setattr(speakers, "local_models", lambda root: (tmp_path, old_manifest))
+    state = SimpleNamespace(valid=True, error=None, config=None, callbacks=[])
+
+    def prepare_audio(args, **kwargs):
+        with wave.open(args[-1], "wb") as audio:
+            audio.setnchannels(1)
+            audio.setsampwidth(2)
+            audio.setframerate(16000)
+            audio.writeframes(b"\0\0" * 64000)
+    monkeypatch.setattr(media, "command", prepare_audio)
+
+    def config(**kwargs):
+        state.config = SimpleNamespace(**kwargs, validate=lambda: state.valid)
+        return state.config
+
+    class Native:
+        def __init__(self, config):
+            pass
+
+        def process(self, samples, callback):
+            state.callbacks.append(callback(1, 1))
+            if state.error:
+                raise state.error
+            turns = [SimpleNamespace(start=0, end=1, speaker=0),
+                     SimpleNamespace(start=1, end=2, speaker=1),
+                     SimpleNamespace(start=2, end=3, speaker=0)]
+            return SimpleNamespace(sort_by_start_time=lambda: turns)
+
+    monkeypatch.setitem(sys.modules, "sherpa_onnx", SimpleNamespace(
+        OfflineSpeakerDiarizationConfig=config, OfflineSpeakerDiarization=Native,
+        OfflineSpeakerSegmentationModelConfig=SimpleNamespace,
+        OfflineSpeakerSegmentationPyannoteModelConfig=SimpleNamespace,
+        SpeakerEmbeddingExtractorConfig=SimpleNamespace, FastClusteringConfig=SimpleNamespace))
+    return store, job, state, old_manifest
+
+
+def test_explicit_detection_uses_current_profile_not_download_manifest(detection_fixture):
+    import json
+    from rss2vid_local.models import file_hash
+    from rss2vid_local.speakers import diarize, PROFILE
+    store, job, state, manifest = detection_fixture
+    original_cues = copy.deepcopy(job["cues"])
+    diarize(store, job, lambda fraction, message: None)
+    assert state.config.clustering.num_clusters == -1
+    assert state.config.clustering.threshold == .93
+    assert state.config.segmentation.num_threads == state.config.embedding.num_threads == 4
+    assert state.callbacks == [0]  # Preserve native callback continuation behavior.
+    assert len(job["speakers"]) == 2
+    assert [s["label"] for s in job["speakers"]] == ["Speaker 1", "Speaker 2"]
+    assert job["cues"][0]["speaker_id"] == job["cues"][2]["speaker_id"]
+    assert job["cues"][0]["speaker_id"] != job["cues"][1]["speaker_id"]
+    assert job["cues"][3]["speaker_id"] == "" and job["cues"][3]["speaker_warning"]
+    assert [(c["start_us"], c["end_us"], c["text"]) for c in job["cues"]] == [
+        (c["start_us"], c["end_us"], c["text"]) for c in original_cues]
+    assert file_hash(store.job_dir(job["id"]) / job["source"]) == job["source_hash"]
+    assert manifest["profile"]["threshold"] == .75  # Do not mutate installed model manifests.
+    raw = json.loads((store.job_dir(job["id"]) / job["diarization"]["raw"]).read_text())
+    assert raw["profile"] == job["diarization"]["profile"] == PROFILE
+    assert raw["model"]["profile"]["threshold"] == .75
+    assert job["history"][-1]["cues"] == original_cues
+
+
+@pytest.mark.parametrize("failure", ["validation", "inference"])
+def test_tuned_detection_failures_do_not_save_job(detection_fixture, failure):
+    from rss2vid_local.speakers import diarize
+    store, job, state, _ = detection_fixture
+    if failure == "validation":
+        state.valid = False
+    else:
+        state.error = ValueError("native inference failed")
+    before = copy.deepcopy(job)
+    persisted = store.get(job["id"])
+    with pytest.raises(ValueError, match="validation|inference"):
+        diarize(store, job, lambda fraction, message: None)
+    assert job == before
+    assert store.get(job["id"]) == persisted
+    assert not list(store.job_dir(job["id"]).glob("diarization-*.json"))
+
+
+def test_new_default_does_not_redetect_existing_groups(grouped, monkeypatch):
+    from rss2vid_local import speakers
+    store, job = grouped
+    before = copy.deepcopy(job)
+    monkeypatch.setattr(speakers, "local_models", lambda root: (store.root, {}))
+    with pytest.raises(ValueError, match="already detected"):
+        speakers.diarize(store, job, lambda fraction, message: None)
+    assert job == before
+    assert store.get(job["id"]) == before
+
+
+def test_tuning_benchmark_rejects_merging_every_voice():
+    pytest.importorskip("sherpa_onnx")
+    from scripts.verify_speaker_tuning import score
+    spans = [{"start": i, "end": i + 1, "identity": voice}
+             for i, voice in enumerate(["host", "guest", "host", "guest"])]
+    correct = [{"start": i, "end": i + 1, "speaker": i % 2} for i in range(4)]
+    split = [{**t, "speaker": i} for i, t in enumerate(correct)]
+    collapsed = [{**t, "speaker": 0} for t in correct]
+    good, fragments, merged = [score(spans, turns) for turns in [correct, split, collapsed]]
+    assert good["fragmented_seconds"] == good["merged_seconds"] == 0
+    assert good["recurring_split_pairs"] == good["distinct_merge_pairs"] == 0
+    assert fragments["fragmented_seconds"] == 2 and fragments["recurring_split_pairs"] == 2
+    assert merged["fragmented_seconds"] == 0  # Not sufficient to pass!
+    assert merged["merged_seconds"] == 2 and merged["distinct_merge_pairs"] == 4
+
+
+def test_tuning_benchmark_refuses_unapproved_audio_before_decoding(tmp_path):
+    pytest.importorskip("sherpa_onnx")
+    from scripts.verify_speaker_tuning import read_fixtures
+    (tmp_path / "speaker1-a.wav").write_bytes(b"not the public allowlisted recording")
+    with pytest.raises(ValueError, match="allowlisted public fixture"):
+        read_fixtures(tmp_path)

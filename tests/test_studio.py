@@ -49,7 +49,10 @@ def test_speech_first_samples_and_custom_windows_leave_final_snapshot_unchanged(
 @pytest.mark.parametrize("count", [1, 2, 3])
 @pytest.mark.parametrize("preset", ["studio_ring", "margin_notes"])
 def test_one_two_three_portraits_fit_both_formats_and_third_voice_lights(count, preset, tmp_path):
+    from test_photo_scenes import photo
     value = job()
+    for index in range(count):
+        photo(value,index,tmp_path)
     value["visual"] = Visual(preset=preset, featured=[A,B,G][:count]).model_dump()
     content = scene(value, 0, 16_000_000)
     assert len(content["slots"]) == count

@@ -53,7 +53,7 @@ def capabilities() -> dict:
     version = command(["ffmpeg", "-version"])
     filters = command(["ffmpeg", "-hide_banner", "-filters"])
     encoders = command(["ffmpeg", "-hide_banner", "-encoders"])
-    missing = [name for name in ("showwaves", "subtitles", "overlay", "atrim", "asetpts")
+    missing = [name for name in ("showwaves", "subtitles", "overlay", "atrim", "asetpts", "asoftclip")
                if name not in filters]
     missing += [name for name in ("libx264", "aac") if name not in encoders]
     if not FONT.is_file():
@@ -203,6 +203,9 @@ def render(store, job: dict, snap: dict, progress) -> dict:
     source = store.job_dir(job["id"]) / job["source"]
     if file_hash(source) != snap["source_hash"]:
         raise ValueError("Source checksum changed; download again explicitly")
+    if "scene" in snap:
+        from .visuals import validate_scene_assets
+        validate_scene_assets(snap["scene"], store.job_dir(job["id"]) / "assets")
     tools = capabilities()
     if json.dumps(tools, sort_keys=True) != snap["tools"]:
         raise ValueError("Media tool/font versions changed; prepare source again before rendering")
@@ -264,6 +267,7 @@ def render(store, job: dict, snap: dict, progress) -> dict:
     progress(0, "Preparing audio-driven waveform")
     wave_filter = (f"atrim=start={snap['start_us']/1e6}:end={snap['end_us']/1e6},"
                    f"asetpts=PTS-STARTPTS,aresample=48000,"
+                   f"{'volume=3,asoftclip=type=tanh:threshold=0.9:output=0.9,' if geometry else ''}"
                    f"showwaves=s={max(1,wave_w//12) if geometry and geometry['notes'] else wave_w}x{wave_h}:"
                    f"mode={'cline' if geometry and geometry['notes'] else 'p2p' if geometry else 'cline'}:"
                    f"colors={accent}:r=30{':draw=full' if geometry else ''},fps=30")

@@ -162,3 +162,4 @@ footer { padding:24px; text-align:center; color:var(--cp-text-muted); font-size:
 .studio-editor > .brand {order:1}
 .studio-editor > .transcript-editor {order:2}
 .sample-controls {align-items:end}
+.audition-status { min-height: 2.5rem; display: flex; align-items: center; gap: .6rem; }

@@ -69,7 +69,9 @@ def snapshot(job: dict, output_id: str, sample: bool, sample_start_us: int | Non
         result["cues"] = [{key: cue[key] for key in ("start_us", "end_us", "text")}
                           for cue in result["cues"]]
         result["brand"] = {key: job["brand"][key] for key in ("show", "logo")}
-        result["profile"] = "h264-crf20-medium-aac192k-48k-30fps-portraits-v2"
+        result["profile"] = "h264-crf20-medium-aac192k-48k-30fps-photos-v3"
+        if result["scene"]["settings"]["waveform"]:
+            result["profile"] += "-speech-peaks-v1"
     return result
 
 

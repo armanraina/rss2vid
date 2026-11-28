@@ -9,17 +9,36 @@ SANS = FONT_DIR / "NotoSans-Regular.ttf"
 SERIF = FONT_DIR / "NotoSerif-Regular.ttf"
 
 
+def has_confirmed_visual(group: dict) -> bool:
+    return bool(group.get("name") and group.get("confirmed") and group.get("portrait") and
+                group.get("portrait_confirmed"))
+
+
+def validate_photo(path: Path, portrait: str):
+    try:
+        if not path.is_file() or file_hash(path) + ".png" != portrait:
+            raise ValueError("Selected speaker photo is missing or changed; replace or remove its portrait.")
+        with Image.open(path) as image:
+            image.verify()
+    except (OSError, Image.DecompressionBombError) as error:
+        raise ValueError("Selected speaker photo is unreadable; replace or remove its portrait.") from error
+
+
+def validate_scene_assets(content: dict, assets: Path):
+    for slot in content["slots"]:
+        validate_photo(assets / slot["portrait"], slot["portrait"])
+
+
 def validate_assets(job: dict, directory: Path):
     visual = Visual(**job.get("visual", {}))
     groups = {group["id"]: group for group in job.get("speakers", [])}
     if any(identity and identity not in groups for identity in visual.featured):
         raise ValueError("Featured portrait slot refers to a missing speaker; choose an existing group")
-    for group in groups.values():
+    for identity in visual.featured:
+        group = groups.get(identity, {})
         portrait = group.get("portrait", "")
-        if portrait:
-            path = directory / "assets" / portrait
-            if not path.is_file() or file_hash(path) + ".png" != portrait:
-                raise ValueError("Speaker portrait is missing or changed; replace it explicitly")
+        if has_confirmed_visual(group):
+            validate_photo(directory / "assets" / portrait, portrait)
     if job.get("visual"):
         job["visual"] = visual.model_dump()
 
@@ -27,16 +46,13 @@ def validate_assets(job: dict, directory: Path):
 def scene(job: dict, start: int, end: int) -> dict:
     visual = Visual(**job.get("visual", {}))
     groups = {group["id"]: Speaker(**group).model_dump() for group in job.get("speakers", [])}
-    featured = visual.featured or [""]
+    featured = [identity for identity in visual.featured
+                if has_confirmed_visual(groups.get(identity, {}))]
     slots = []
     for identity in featured:
-        group = groups.get(identity)
-        named = bool(group and group["name"] and group["confirmed"])
-        portrait = group["portrait"] if named and group["portrait_confirmed"] else ""
-        label = group["name"] if named else group["label"] if group else "Unassigned"
-        initials = "".join(word[0] for word in label.split()[:2]).upper() if named else "?"
-        slots.append({"name": label, "initials": initials, "portrait": portrait,
-                      **({"crop": Crop(**group["crop"]).model_dump()} if portrait else {})})
+        group = groups[identity]
+        slots.append({"name": group["name"], "portrait": group["portrait"],
+                      "crop": Crop(**group["crop"]).model_dump()})
     turns = [turn for turn in job.get("speaker_turns", [])
              if turn["start_us"] < end and turn["end_us"] > start]
     overrides = [cue for cue in job["cues"] if cue["start_us"] < end and cue["end_us"] > start
@@ -60,7 +76,7 @@ def scene(job: dict, start: int, end: int) -> dict:
                                    not groups.get(identity, {}).get("name") for identity in identities):
             identities = set()
         active = [index for index, identity in enumerate(featured) if identity and identity in identities]
-        guests = sorted({groups[identity]["name"] for identity in identities if identity not in featured})
+        guests = []
         if activity and activity[-1]["active"] == active and activity[-1]["guests"] == guests:
             activity[-1]["end_us"] = b - start
         else:
@@ -97,7 +113,13 @@ def layout(scene: dict, width: int, height: int) -> dict:
         caption_size = (54 if vertical else 48) if settings["caption_size"] == "standard" else (68 if vertical else 60)
     name_size = round((34 if notes else 38) * scale)
     count = len(scene["slots"])
-    if count == 1:
+    if count == 0:
+        positions = []
+        cap = (width*.15 if notes and vertical else width*.13,
+               height*(.50 if vertical else .46), width*(.70 if notes and vertical else .74))
+        title = (width*.15 if notes and vertical else width*.10 if not notes else width*.13,
+                 height*(.30 if vertical else .25), width*(.70 if notes and vertical else .80 if not notes else .74))
+    elif count == 1:
         diameter = round((292 if notes else 340) * scale)
         positions = ([(width*.5-diameter/2, height*.23)] if notes and vertical else
                      [(width*.13, height*.38)] if notes else
@@ -124,7 +146,7 @@ def layout(scene: dict, width: int, height: int) -> dict:
             "guest": (round(width * (.15 if notes else .13)), round(height * (.68 if notes else .55 if vertical else .61)),
                       round(width * (.68 if notes else .74)), round(30 * scale)),
             "wave": (round(width * .13), round(height * (.76 if notes and vertical else .855 if notes else .775 if vertical else .90)),
-                     round(width * .74), round(height * (.025 if vertical else .035)))}
+                     round(width * .74), round(height * (.045 if vertical else .05)))}
 
 
 def crop_portrait(path: Path, crop: dict, size: int) -> Image.Image:
@@ -165,7 +187,7 @@ def title_layout(snap: dict, geometry: dict):
     if not geometry["vertical"]:
         font = ImageFont.truetype(str(SANS if notes else SERIF), initial)
         return font, lines(text, font, width)
-    bottom = geometry["caption_y"] if notes else min(y for _,y,_ in geometry["boxes"])
+    bottom = geometry["caption_y"] if notes or not geometry["boxes"] else min(y for _,y,_ in geometry["boxes"])
     available = bottom - top - round(24 * scale)
     for size in range(initial, max(1, round((20 if notes else 28)*scale))-1, -1):
         font = ImageFont.truetype(str(SANS if notes else SERIF), size)
@@ -203,8 +225,9 @@ def plate_image(snap: dict, geometry: dict, assets: Path, logo: Path | None, at_
                ty, title_font, fg, not geometry["notes"])
     if geometry["notes"]:
         if not geometry["vertical"]:
-            draw.line((round(width * .30), round(height * .21), round(width * .30), round(height * .82)),
-                      fill=accent, width=max(1, round(scale)))
+            if content["slots"]:
+                draw.line((round(width * .30), round(height * .21), round(width * .30), round(height * .82)),
+                          fill=accent, width=max(1, round(scale)))
             draw.line((round(width * .08), round(height * .17), round(width * .92), round(height * .17)),
                       fill=accent, width=max(1, round(scale)))
         draw.line((round(width * .15 if geometry["vertical"] else width * .34),
@@ -220,16 +243,10 @@ def plate_image(snap: dict, geometry: dict, assets: Path, logo: Path | None, at_
                   part["start_us"] <= at_us < part["end_us"]), {"active": [], "guests": []})
     for index, (slot, box, label) in enumerate(zip(content["slots"], geometry["boxes"], geometry["labels"])):
         x, y, size = box
-        if slot["portrait"]:
-            path = assets / slot["portrait"]
-            if not path.is_file() or file_hash(path) + ".png" != slot["portrait"]:
-                raise ValueError("Speaker portrait is missing or changed")
-            portrait = crop_portrait(path, slot["crop"], size)
-        else:
-            portrait = Image.new("RGB", (size, size), bg)
-            ink = ImageDraw.Draw(portrait)
-            initials = ImageFont.truetype(str(SANS), round(size * .36))
-            ink.text((size / 2, size / 2), slot["initials"], font=initials, fill=fg, anchor="mm")
+        path = assets / slot["portrait"]
+        if not path.is_file() or file_hash(path) + ".png" != slot["portrait"]:
+            raise ValueError("Selected speaker photo is missing or changed; replace or remove its portrait.")
+        portrait = crop_portrait(path, slot["crop"], size)
         mask = Image.new("L", (size, size), 255 if geometry["notes"] else 0)
         if not geometry["notes"]:
             ImageDraw.Draw(mask).ellipse((0, 0, size - 1, size - 1), fill=255)
@@ -252,11 +269,6 @@ def plate_image(snap: dict, geometry: dict, assets: Path, logo: Path | None, at_
         draw_lines(draw, label_lines(slot, label, index in state["active"]),
                    label["left"] + label["width"] // 2, label["y"], font,
                    accent if index in state["active"] else fg, True)
-    if state["guests"]:
-        x, y, gw, gs = geometry["guest"]
-        font = ImageFont.truetype(str(SANS), gs)
-        draw_lines(draw, lines(" / ".join(state["guests"]) + " / speaking", font, gw),
-                   x, y, font, accent)
     return image
 
 
@@ -294,9 +306,4 @@ def speaking_events(snap: dict, geometry: dict) -> list[str]:
             text = "\n".join(label_lines(snap["scene"]["slots"][index], label, True))
             event(part, f"{{\\an8\\pos({label['left']+label['width']/2},{label['y']})\\fnNoto Sans"
                   f"\\fs{label['size']}\\bord0\\shad0\\1c&H{accent}&\\p0}}" + escaped(text), 3)
-        if part["guests"]:
-            x, y, width, size = geometry["guest"]
-            text = "\n".join(lines(" / ".join(part["guests"]) + " / speaking",
-                                  ImageFont.truetype(str(SANS), size), width))
-            event(part, f"{{\\an7\\pos({x},{y})\\fnNoto Sans\\fs{size}\\bord0\\shad0\\1c&H{accent}&}}" + escaped(text))
     return result

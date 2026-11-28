@@ -96,6 +96,10 @@ Progress and failures appear with the other local tasks. Anonymous cards are ran
 by speaking time and offer up to three short original-audio samples. Listen and enter
 a name: it saves automatically and applies to every assigned cue,
 including later appearances. Without a name, a group remains `Speaker N`.
+Each sample plays with one click in an independent, bounded local audio player.
+Loading, Stop and errors stay beside the card; auditions never move the main
+playhead or the visual sample window. The app decodes at most 30 seconds, retains
+up to 32 excerpts in memory and leaves the source/job untouched.
 
 The normal list shows only groups with **strictly more than 60 seconds** of corrected
 turn time, unioning same-speaker overlaps. **Not a main speaker** is persistent and
@@ -119,20 +123,32 @@ remain Unknown until corrected. A one-hour **repeated test fixture**, not a real
 podcast accuracy test, took 321.86 seconds and peaked at 742.1 MiB with four CPU
 threads. It produced three groups from two repeated voices, so sample review and
 corrections still matter. ASR runs separately; real-episode runtime/quality varies.
+The new detection default uses complete-link cosine **distance** threshold 0.93
+(previously 0.75): increasing it permits more merges, reducing fragmentation.
+Three controlled recurring two-voice fixtures showed 16.9% less fragmented speech
+overall; one varied-room voice improved 50.2%, while telephone-condition errors
+remained. Cross-voice merged time did not increase in those fixtures, but other
+recordings can incur extra false merges. This is separate from the 60-second list
+filter. It applies only to future explicit detections; existing identities/names
+are not reset or rerun. Use **Merge a duplicate voice** for existing detections.
 
 ### Speaker portraits and selectable looks
 
-In **Studio**, choose **Studio Ring** (fixed circles, turn-lit rims and a quiet line
+In **Studio**, choose **Studio Ring** (fixed circles, turn-lit rims and a speech-peaked
 waveform) or **Margin Notes** (square portrait rail, larger left-aligned serif
-captions and low waveform bars). Vertical output is recomposed, not cropped.
+captions and spaced waveform bars). Vertical output is recomposed, not cropped.
 Existing jobs keep **Classic waveform** until you explicitly choose another look;
 upgrading does not invalidate their classic renders or approvals.
 
 Choose one, two or three main speakers, as needed. Enter each name after listening,
 then open **Local portrait / shared crop**, acknowledge image rights/ownership
 and attach a local PNG/JPEG. One focal point and zoom are shared by both formats.
-Photos are never fetched or generated. Missing/unconfirmed photos use initials;
-changing a name hides its photo until you explicitly reconfirm ownership.
+Photos are never fetched or generated. Only selected people with usable,
+rights-confirmed photos appear. Missing/unconfirmed photos produce no initials,
+question mark, guest label or empty slot; zero photos gives a clean caption-first
+composition. An unreadable previously confirmed selected photo is an explicit
+repair/removal error, not a silent omission.
+Changing a name hides its photo until you explicitly reconfirm ownership.
 Merging conflicting groups never copies the losing group's portrait.
 
 Customize the solid background, shared accent, Standard/Large captions,
@@ -140,6 +156,9 @@ Soft rim/Outline and waveform on/off. Low-contrast palettes are rejected.
 **Preview layouts at sample start** shows both styles at the chosen source moment,
 flushing pending edits first, without processing episode audio. Encoded samples are
 authoritative for the actual waveform, glow and caption transitions.
+Enabled portrait waveforms have taller, bounded speech peaks with visualization-only
+gain and soft limiting. Silence stays quiet; the output audio and Off option are
+unchanged. Classic rendering is unchanged.
 
 The source player, layout preview and encoded sample share the chosen source time.
 Windows are 1-30 seconds, bounded by the episode or selected clip. Changing only
@@ -151,13 +170,16 @@ readable typography; caption words and caption size are not reduced to make room
 Lighting follows corrected speaker turns, not loudness. Pauses, Unknown and
 unresolved mixed speech light neither named portrait. Only explicitly attributable
 overlapping turns light both; use the overlap confirmation controls after listening.
-Other confirmed guests get a speaking label, not a borrowed face. All ad voices
+Voices without selected confirmed photos add no identity graphic. All ad voices
 retain their own identities. Caption corrections/Unknown overrides win.
 
 Visible style, name, photo, crop and activity changes make relevant renders and
 approvals stale. An always-visible featured photo affects even silent portions;
 an invisible guest photo does not. No files upload, and existing recordings are
 not reprocessed or rendered merely by changing a setting.
+The photo-only/speech-peaks render profile supersedes old portrait output eligibility:
+old media and decisions remain stored, but affected versions need a deliberate new
+render and approval before export. Classic versions remain eligible.
 
 ### Local data, limits and recovery
 
@@ -232,6 +254,13 @@ and unchanged final approvals/export. Encoded checks cover both presets and form
 one/two/three-person layouts, a third active portrait and long vertical titles.
 `scripts.verify_visuals` retains the detailed nine-state portrait/waveform checks;
 `scripts.verify_speakers` retains consent-based model-fixture verification.
+`python -m scripts.verify_speaker_followup` checks 32 encoded photo-only sample/final
+cases (zero through three photos, both presets/formats), preview parity and identical-
+passage before/after waveform audio integrity. `node audition-smoke.mjs` uses the
+same synthetic-only `STUDIO_DATA`/`REVIEW_URL` setup for bounded playback, loading,
+stop/switch, errors, focus and unchanged source navigation. Hour-long CBR/VBR
+fixture checks additionally confirmed accurate late seeking; these are resource/
+transport checks, not diarization accuracy guarantees.
 The earlier `smoke.mjs`, `speakers-smoke.mjs` and `visuals-smoke.mjs` target the
 superseded multi-tab/manual-save UI; use `studio-smoke.mjs` for the current UI.
 Final video quality still depends on human-corrected transcription/turn attribution

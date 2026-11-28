@@ -147,3 +147,58 @@ def test_custom_samples_keep_recorded_range_and_final_approval(client):
     assert edited["visual"]["featured"] == []
     assert edited["speakers"][0]["not_main"]
     assert len(edited["speaker_summaries"]) == 1
+
+
+def audition_job(client):
+    import math
+    import struct
+    import wave
+    store=client.app.state.store
+    value=store.create({"feed":"fixture","url":"fixture","title":"Audio audition"})
+    path=store.job_dir(value["id"])/"fixture.wav"
+    with wave.open(str(path),"wb") as output:
+        output.setnchannels(1);output.setsampwidth(2);output.setframerate(16000)
+        output.writeframes(b"".join(struct.pack("<h",round(2000*math.sin(2*math.pi*(220 if i<160000 else 440)*i/16000)))
+                                  for i in range(320000)))
+    value.update(source=path.name,source_hash=file_hash(path),duration_us=20_000_000)
+    store.save_pipeline(value)
+    return value,path
+
+
+def test_audition_returns_exact_bounded_audio_without_editing_job_or_main_source(client):
+    import io
+    import wave
+    value,path=audition_job(client)
+    url=f"/api/jobs/{value['id']}/audition?start_us=12000000&end_us=14000000"
+    response=client.get(url)
+    assert response.status_code==200
+    assert response.headers["content-type"].startswith("audio/wav")
+    with wave.open(io.BytesIO(response.content),"rb") as audio:
+        assert audio.getnframes()==32000
+        assert audio.getframerate()==16000
+        assert audio.getnchannels()==1
+        actual=audio.readframes(audio.getnframes())
+    with wave.open(str(path),"rb") as original:
+        original.setpos(192000)
+        assert actual==original.readframes(32000)
+    assert client.get(url).content==response.content
+    assert client.app.state.store.get(value["id"])==value
+    assert file_hash(path)==value["source_hash"]
+    assert client.app.state.store.tasks(value["id"])==[]
+
+
+def test_audition_rejects_remote_origin_unbounded_ranges_and_changed_source(client):
+    value,path=audition_job(client)
+    url=f"/api/jobs/{value['id']}/audition"
+    assert client.get(url+"?start_us=100&end_us=100").status_code==400
+    assert client.get(url+"?start_us=0&end_us=31000000").status_code==400
+    assert client.get(url+"?start_us=0&end_us=1000000",headers={"Origin":"https://evil.example"}).status_code==403
+    client.headers.pop("Origin")
+    assert client.get(url+"?start_us=0&end_us=1000000").status_code==403
+    assert client.get(url+"?start_us=0&end_us=1000000",headers={"Sec-Fetch-Site":"none"}).status_code==403
+    client.headers.update({"Sec-Fetch-Site":"same-origin"})
+    assert client.get(url+"?start_us=0&end_us=1000000").status_code==200
+    path.write_bytes(b"changed source")
+    response=client.get(url+"?start_us=0&end_us=1000000")
+    assert response.status_code==400
+    assert "changed" in response.json()["detail"].lower()

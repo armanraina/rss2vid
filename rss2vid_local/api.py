@@ -21,6 +21,7 @@ from .store import Conflict, Store
 from .speakers import local_models, merge_groups, reassign_turn, summaries
 from .pipeline import sample_window
 from .worker import stop_owned
+from .auditions import audition
 
 
 class Selection(Contract):
@@ -405,6 +406,13 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
             return {"logo": save_image(job_id, temp.read_bytes())}
         finally:
             temp.unlink(missing_ok=True)
+
+    @app.get("/api/jobs/{job_id}/audition")
+    def speaker_audition(job_id: str, request: Request, start_us: int, end_us: int):
+        if request.headers.get("origin") != origin and request.headers.get("sec-fetch-site") != "same-origin":
+            raise HTTPException(403, "Same-origin request required to prepare speaker audio")
+        value = store.get(job_id)
+        return Response(audition(value, store.job_dir(value["id"]), start_us, end_us), media_type="audio/wav")
 
     @app.get("/api/jobs/{job_id}/source")
     def source(job_id: str):
