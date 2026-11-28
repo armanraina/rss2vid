@@ -103,3 +103,47 @@ def test_recovery_and_cancel_preserve_completed_state(client):
     store.cancel(job["id"])
     assert store.tasks(job["id"])[0]["status"] == "cancelled"
     assert store.get(job["id"])["stage"] == "Selected"
+
+
+def test_custom_samples_keep_recorded_range_and_final_approval(client):
+    import json
+    from rss2vid_local.models import Cue, Speaker, Visual
+    store = client.app.state.store
+    value = store.create({"feed":"f","url":"u","title":"Sample fixture"})
+    identity = "a"*32
+    value.update(source="fixture.wav",source_hash="source",duration_us=90_000_000,
+        speakers=[Speaker(id=identity,label="Speaker 1").model_dump()],
+        visual=Visual(featured=[identity]).model_dump(),
+        cues=[Cue(start_us=20_000_000,end_us=30_000_000,text="Speaking.").model_dump()])
+    store.save_pipeline(value)
+    url = f"/api/jobs/{value['id']}"
+    assert client.get(url+"/sample-window").json() == {"start_us":20_000_000,"end_us":30_000_000}
+    final = snapshot(value,"episode",False)
+    directory = store.job_dir(value["id"])/"outputs"/"final"
+    directory.mkdir(parents=True)
+    file = directory/"video.mp4"
+    file.write_bytes(b"controlled fixture")
+    artifact = store.add_artifact(value["id"],final,directory,{"video.mp4":file_hash(file)})
+    store.decide(artifact["id"],"approved","")
+    response = client.post(url+"/render",json={"revision":value["revision"],"output_id":"episode",
+        "sample":True,"sample_start_us":45_000_000,"sample_duration_us":6_000_000})
+    assert response.status_code == 200
+    with store.connection() as db:
+        snap = json.loads(db.execute("SELECT input FROM tasks WHERE id=?",
+                          (response.json()["task_id"],)).fetchone()[0])["snapshot"]
+    assert (snap["start_us"],snap["end_us"]) == (45_000_000,51_000_000)
+    sample_dir = store.job_dir(value["id"])/"outputs"/"sample"
+    sample_dir.mkdir()
+    sample = store.add_artifact(value["id"],snap,sample_dir,{})
+    assert not store.artifact(sample["id"])["stale"]
+    assert store.artifact(artifact["id"])["decision"] == "approved"
+    assert not store.artifact(artifact["id"])["stale"]
+    store.export(value["id"])
+    assert client.post(url+"/render",json={"revision":value["revision"],"output_id":"episode",
+        "sample":False,"sample_start_us":45_000_000}).status_code == 400
+    store.cancel(value["id"])
+    edited = client.patch(url,json={"revision":value["revision"],"speakers":[
+        {**value["speakers"][0],"not_main":True}]}).json()
+    assert edited["visual"]["featured"] == []
+    assert edited["speakers"][0]["not_main"]
+    assert len(edited["speaker_summaries"]) == 1

@@ -15,17 +15,47 @@ def relative_cues(cues: list[Cue], start: int, end: int) -> list[Cue]:
             for cue in cues if cue.start_us < end and cue.end_us > start]
 
 
-def snapshot(job: dict, output_id: str, sample: bool) -> dict:
+def output_range(job: dict, output_id: str) -> tuple[int, int, str]:
+    if output_id == "episode":
+        return 0, job["duration_us"], job["title"]
+    clip = next((c for c in job["clips"] if c["id"] == output_id), None)
+    if not clip:
+        raise ValueError("Clip no longer exists")
+    return clip["start_us"], clip["end_us"], clip["title"]
+
+
+def sample_window(job: dict, output_id: str, start_us: int | None = None,
+                  duration_us: int = 10_000_000) -> tuple[int, int]:
+    lower, upper, _ = output_range(job, output_id)
+    if start_us is None:
+        cues = [c for c in job["cues"] if c["text"].strip() and not re.fullmatch(
+            r"\[(music|silence|noise|applause)\]", c["text"].strip(), re.I)]
+        turns = job.get("speaker_turns", [])
+        starts = []
+        for cue in sorted(cues if job["cues"] else turns, key=lambda c: c["start_us"]):
+            if cue["start_us"] >= upper or cue["end_us"] <= lower:
+                continue
+            candidates = ([max(lower, cue["start_us"], t["start_us"]) for t in turns
+                if t["start_us"] < min(upper, cue["end_us"]) and t["end_us"] > max(lower, cue["start_us"])]
+                if turns and cues else [max(lower, cue["start_us"])])
+            if candidates:
+                starts = candidates
+                break
+        if not starts:
+            raise ValueError("No speech timing in this output. Listen and choose a sample start explicitly.")
+        start_us = min(starts)
+    if not lower <= start_us < upper or not 0 < duration_us <= 30_000_000:
+        raise ValueError("Choose a sample start inside this output and a positive window of at most 30 seconds")
+    return start_us, min(upper, start_us + duration_us)
+
+
+def snapshot(job: dict, output_id: str, sample: bool, sample_start_us: int | None = None,
+             sample_duration_us: int = 10_000_000) -> dict:
     if not job["source_hash"] or not job["duration_us"]:
         raise ValueError("Download/probe the source before rendering")
-    start, end, title = 0, job["duration_us"], job["title"]
-    if output_id != "episode":
-        clip = next((c for c in job["clips"] if c["id"] == output_id), None)
-        if not clip:
-            raise ValueError("Clip no longer exists")
-        start, end, title = clip["start_us"], clip["end_us"], clip["title"]
+    start, end, title = output_range(job, output_id)
     if sample:
-        end = min(end, start + 10_000_000)
+        start, end = sample_window(job, output_id, sample_start_us, sample_duration_us)
     cues = relative_cues([Cue(**c) for c in job["cues"]], start, end)
     result = {"job_id": job["id"], "output_id": output_id, "sample": sample,
             "source_hash": job["source_hash"], "start_us": start, "end_us": end,

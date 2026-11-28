@@ -185,7 +185,12 @@ def summaries(job: dict) -> list[dict]:
             start = turn["start_us"] + (duration - length) // 2
             samples.append({"turn_id": turn["id"], "start_us": start, "end_us": start + length,
                             "overlap": turn["id"] in contested})
-        result.append({**group, "total_us": sum(t["end_us"] - t["start_us"] for t in owned),
+        total, end = 0, -1
+        for turn in owned:
+            total += max(0, turn["end_us"] - max(end, turn["start_us"]))
+            end = max(end, turn["end_us"])
+        result.append({**group, "total_us": total,
+                       "main_eligible": total > 60_000_000 and not group.get("not_main", False),
                        "turn_count": len(owned), "samples": samples})
     return sorted(result, key=lambda group: -group["total_us"])
 

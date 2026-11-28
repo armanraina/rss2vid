@@ -6,6 +6,7 @@ export interface Cue {
 export interface Crop {x:number;y:number;zoom:number}
 export interface Speaker {
   id:string;label:string;name:string;confirmed:boolean;portrait?:string;portrait_confirmed?:boolean;crop?:Crop;
+  not_main?:boolean;
 }
 export interface SpeakerTurn { id: string; start_us: number; end_us: number; speaker_id: string; confirmed?:boolean }
 export interface Visual {
@@ -16,6 +17,7 @@ export const classicVisual:Visual={preset:"classic",background:"#101d27",accent:
   caption_size:"standard",effect:"soft_rim",waveform:true,featured:[]};
 export interface SpeakerSummary extends Speaker {
   total_us: number; turn_count: number;
+  main_eligible?:boolean;
   samples: {turn_id: string; start_us: number; end_us: number; overlap: boolean}[];
 }
 export interface Clip {
@@ -47,6 +49,9 @@ export interface Status {
   error: string; free_gib: number; tools: Record<string,string>;
 }
 
+export class ApiError extends Error {
+  constructor(message:string,public status:number) {super(message);}
+}
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(`/api${path}`, {
     ...options,
@@ -56,7 +61,7 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   const data = await response.json();
   if (!response.ok) {
     const detail = data.detail;
-    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+    throw new ApiError(typeof detail === "string" ? detail : JSON.stringify(detail),response.status);
   }
   return data as T;
 }

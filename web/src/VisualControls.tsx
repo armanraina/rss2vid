@@ -4,18 +4,17 @@ import {Job,Visual,classicVisual,post,time} from "./types";
 interface Props {
   job:Job;clock:number;disabled:boolean;change:(value:Partial<Job>)=>void;
   action:(run:()=>Promise<void>)=>Promise<void>;
+  flush:()=>Promise<Job|undefined>;
 }
 
-export default function VisualControls({job,clock,disabled,change,action}:Props) {
+export default function VisualControls({job,clock,disabled,change,action,flush}:Props) {
   const visual=job.visual || classicVisual;
   const [previews,setPreviews]=useState<{landscape:string;vertical:string;key:string;at:number}>();
-  const key=JSON.stringify({visual,brand:job.brand,revision:job.revision});
+  const key=JSON.stringify({visual,brand:job.brand,revision:job.revision,at:clock});
   const update=(value:Partial<Visual>)=>change({visual:{...visual,...value}});
   function choose(preset:Visual["preset"]) {
-    const people=(job.speaker_summaries || job.speakers || []).filter(s=>s.confirmed&&s.name).slice(0,2).map(s=>s.id);
     update({preset,background:preset==="margin_notes"?"#f4edd8":"#101d27",
-      accent:preset==="margin_notes"?"#b14022":"#83e6c2",
-      featured:visual.featured.some(Boolean)?visual.featured:people});
+      accent:preset==="margin_notes"?"#b14022":"#83e6c2"});
   }
   return <div className="visual-controls">
     <h3>Choose the whole look</h3>
@@ -30,17 +29,9 @@ export default function VisualControls({job,clock,disabled,change,action}:Props)
     <button className="quiet" disabled={disabled} aria-pressed={visual.preset==="classic"}
       onClick={()=>choose("classic")}>Classic waveform (existing look)</button>
     {visual.preset!=="classic" && <>
-      <p className="muted">Two featured people stay in fixed slots. Other confirmed guests get a speaking label,
+      <p className="muted">Up to three main people stay in fixed slots, selected once in speaker management. Other confirmed guests get a speaking label,
         not a borrowed face. Unknown and unresolved overlap leave named portraits unlit.</p>
       <div className="boundary">
-        {[0,1].map(index=><label key={index}>Featured speaker {index+1}
-          <select aria-label={`Featured speaker ${index+1}`} value={visual.featured[index] || ""} disabled={disabled}
-            onChange={e=>{
-              const featured=[visual.featured[0] || "",visual.featured[1] || ""];
-              featured[index]=e.target.value;update({featured});
-            }}><option value="">Unassigned / neutral tile</option>
-            {job.speakers?.filter(s=>s.confirmed&&s.name).map(s=><option key={s.id} value={s.id}
-              disabled={visual.featured[1-index]===s.id}>{s.name} / {s.label}</option>)}</select></label>)}
         <label>Solid background<input aria-label="Visual background" type="color" value={visual.background}
           disabled={disabled} onChange={e=>update({background:e.target.value})} /></label>
         <label>Shared accent<input aria-label="Visual accent" type="color" value={visual.accent}
@@ -57,18 +48,21 @@ export default function VisualControls({job,clock,disabled,change,action}:Props)
       <p className="muted">Photos and crops live in Speakers. Palette contrast below 4.5:1 is refused.
         Caption text stays on two lines; overflow is split using existing subcue timing or reported for correction.</p>
       <button disabled={disabled || !job.duration_us} onClick={()=>void action(async()=>{
+        const saved=await flush();if(!saved)return;
         const at=Math.min(Math.max(0,Math.round(clock)),job.duration_us-1);
-        const value={revision:job.revision,visual,brand:job.brand,at_us:at};
+        const savedVisual=saved.visual || classicVisual;
+        const value={revision:saved.revision,visual:savedVisual,brand:saved.brand,at_us:at};
         const [landscape,vertical]=await Promise.all([
           post<{image:string}>(`/jobs/${job.id}/visual-preview`,{...value,format:"landscape"}),
           post<{image:string}>(`/jobs/${job.id}/visual-preview`,{...value,format:"vertical"})]);
-        setPreviews({landscape:landscape.image,vertical:vertical.image,key,at});
-      })}>Preview look at playhead</button>
-      <p className="muted">Draft style preview, using saved title, captions and speaker photos/crops. Save those edits first. No episode audio is
+        setPreviews({landscape:landscape.image,vertical:vertical.image,
+          key:JSON.stringify({visual:savedVisual,brand:saved.brand,revision:saved.revision,at:clock}),at});
+      })}>Preview layouts at sample start</button>
+      <p className="muted">Latest edits are saved before previewing this moment. No episode audio is
         processed here. Render an encoded sample to check the actual waveform, glow and caption transitions.</p>
       {previews && <div>
         <p className={previews.key===key?"muted":"warning"}>{previews.key===key?
-          `Layout preview at ${time(previews.at)} / save edits before rendering.`:
+          `Layout preview at ${time(previews.at)} / edits saved automatically.`:
           "Settings changed since this preview. Preview again after saving any portrait/crop changes."}</p>
         <div className="visual-previews"><figure><img src={previews.landscape} alt="Landscape visual preset preview" />
           <figcaption>Landscape / 16:9</figcaption></figure>

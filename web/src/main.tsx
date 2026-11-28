@@ -1,24 +1,24 @@
 import React, {useEffect, useRef, useState} from "react";
 import {createRoot} from "react-dom/client";
-import {api, post, time, seconds, newId, Job, Feed, Episode, Status, Cue, Clip, Artifact} from "./types";
+import {api, post, time, seconds, newId, Job, Feed, Episode, Status, Cue, Clip, Artifact, SpeakerSummary, classicVisual} from "./types";
 import "./style.css";
 import VisualControls from "./VisualControls";
+import {useJobEditor} from "./useJobEditor";
 
 function App() {
   const [ready, setReady] = useState(false);
   const [jobs, setJobs] = useState<Job[]>([]);
-  const [job, setJob] = useState<Job>();
   const [status, setStatus] = useState<Status>();
   const [feed, setFeed] = useState<Feed>();
   const [url, setUrl] = useState("https://www.spreaker.com/show/5817649/episodes/feed");
   const [rights, setRights] = useState(false);
   const [language, setLanguage] = useState("en");
-  const [dirty, setDirty] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [tab, setTab] = useState("transcript");
+  const editor=useJobEditor(setError);
+  const {job,dirty,saving,dirtyRef}=editor;
+  const [tab, setTab] = useState("studio");
   const [showHistory, setShowHistory] = useState(false);
   const [clock, setClock] = useState(0);
   const [excerptStart, setExcerptStart] = useState(0);
@@ -27,13 +27,20 @@ function App() {
   const [promptText, setPromptText] = useState("");
   const [speakerFilter, setSpeakerFilter] = useState("all");
   const [turnLimit, setTurnLimit] = useState(50);
+  const [cueLimit,setCueLimit]=useState(50);
   const [mergeTargets, setMergeTargets] = useState<Record<string,string>>({});
   const [portraitRights,setPortraitRights]=useState<Record<string,boolean>>({});
+  const [otherVoices,setOtherVoices]=useState(false);
+  const [corrections,setCorrections]=useState(false);
+  const [sampleStart,setSampleStart]=useState(0);
+  const [sampleLength,setSampleLength]=useState(10);
+  const [sampleMessage,setSampleMessage]=useState("");
+  const sampleCustomized=useRef(false);
+  const sampleStartRef=useRef(0);sampleStartRef.current=sampleStart;
+  const programmedSeek=useRef(false);
   const audio = useRef<HTMLAudioElement>(null);
   const clipEnd = useRef<number | undefined>(undefined);
   const selectedJob = useRef<string | undefined>(undefined);
-  const dirtyRef = useRef(false);
-  dirtyRef.current = dirty;
 
   async function action(run: () => Promise<void>) {
     setError(""); setBusy(true);
@@ -46,8 +53,7 @@ function App() {
     if (id && !dirtyRef.current) {
       const current = await api<Job>(`/jobs/${id}`);
       if (selectedJob.current === id && !dirtyRef.current) {
-        setJob(previous => !dirtyRef.current && (!previous || previous.id !== current.id ||
-          current.revision >= previous.revision) ? current : previous);
+        editor.receive(current);
       }
     }
   }
@@ -69,34 +75,36 @@ function App() {
   }, [ready]);
 
   function change(update: Partial<Job>) {
-    if (job) { dirtyRef.current=true; setJob({...job, ...update}); setDirty(true); setNotice(""); }
+    editor.change(update);setNotice("");
   }
 
   async function open(id: string) {
-    if (dirty) { setError("Save or reload your edits before switching episodes."); return; }
+    await editor.flush();
     selectedJob.current = id;
-    setJob(await api<Job>(`/jobs/${id}`));
-    setTab("transcript"); setClock(0); clipEnd.current = undefined;
+    editor.load(await api<Job>(`/jobs/${id}`));
+    setTab("studio"); setClock(0); clipEnd.current = undefined;
     setSpeakerFilter("all");setTurnLimit(50);setMergeTargets({});
+    setCueLimit(50);
     setPortraitRights({});
+    setOtherVoices(false);setCorrections(false);sampleCustomized.current=false;
+    try {
+      const window=await api<{start_us:number;end_us:number}>(`/jobs/${id}/sample-window`);
+      setSampleStart(window.start_us);sampleStartRef.current=window.start_us;
+      setSampleMessage("Starts at detected speech; scrub or enter a different moment.");
+      if(audio.current?.readyState){programmedSeek.current=true;audio.current.currentTime=window.start_us/1e6;}
+    } catch(error) {
+      setSampleStart(0);sampleStartRef.current=0;setSampleMessage(
+        error instanceof Error?error.message:String(error));
+    }
   }
 
   async function save() {
-    if (!job) return;
-    setSaving(true);
-    try {
-      await api(`/jobs/${job.id}`, {method:"PATCH", body:JSON.stringify({
-        revision:job.revision, title:job.title, language:job.language,
-        cues:job.cues, clips:job.clips, brand:job.brand,
-        speakers:job.speakers,
-        visual:job.visual,
-      })});
-      dirtyRef.current = false; setDirty(false);
-      await refresh(); setNotice("Edits saved locally.");
-    } finally { setSaving(false); }
+    await editor.flush();await refresh();
   }
 
   function seek(us: number, end?: number) {
+    setSampleStart(us);sampleStartRef.current=us;sampleCustomized.current=true;
+    if (end && end-us>=1e6 && end-us<=30e6) setSampleLength((end-us)/1e6);
     if (audio.current) {
       audio.current.currentTime = us / 1e6;
       clipEnd.current = end === undefined ? undefined : end / 1e6;
@@ -118,16 +126,23 @@ function App() {
   }
 
   async function render(output: string, sample: boolean) {
-    if (!job || dirty) { setError("Save edits before rendering."); return; }
-    await post(`/jobs/${job.id}/render`, {output_id:output, sample, revision:job.revision});
+    const saved=await editor.flush();if(!saved)return;
+    let start=sampleStart;
+    if (sample && !sampleCustomized.current) {
+      start=(await api<{start_us:number}>(`/jobs/${saved.id}/sample-window?output_id=${output}`)).start_us;
+      setSampleStart(start);sampleStartRef.current=start;
+      if(audio.current){programmedSeek.current=true;audio.current.currentTime=start/1e6;}
+    }
+    await post(`/jobs/${saved.id}/render`, {output_id:output, sample, revision:saved.revision,
+      ...(sample?{sample_start_us:start,sample_duration_us:Math.round(sampleLength*1e6)}:{})});
+    setTab("review");
     await refresh();
   }
 
   const active = job?.tasks?.find(t => ["queued","running"].includes(t.status));
-  const disabled = busy || saving || !!active;
-  const needsSave = busy || dirty;
+  const disabled = busy || !!active;
+  const needsSave = busy;
   const currentCue = job?.cues.find(c => c.start_us <= clock && c.end_us > clock);
-  const unconfirmedNames = job?.speakers?.some(s => s.name.trim() && !s.confirmed);
   const uncertainTurn = (turn: {id:string;start_us:number;end_us:number;speaker_id:string}) =>
     !turn.speaker_id || turn.end_us-turn.start_us<1e6 || !!job?.speaker_turns?.some(other=>
       other.id!==turn.id && other.speaker_id!==turn.speaker_id &&
@@ -173,7 +188,7 @@ function App() {
         </div>}
         <h3>Your projects</h3>
         <nav className="projects">{jobs.map(j=><button key={j.id} className={j.id===job?.id?"chosen":""}
-          disabled={busy || dirty} onClick={()=>void action(()=>open(j.id))}>
+          disabled={busy} onClick={()=>void action(()=>open(j.id))}>
           {j.title}<small>{j.stage} / {time(j.duration_us)}</small>
         </button>)}</nav>
       </aside>
@@ -192,9 +207,16 @@ function App() {
               {job.source && <button disabled={disabled || !status?.model_ready || dirty} onClick={()=>void action(async()=>{
                 await post(`/jobs/${job.id}/prepare/transcribe`); await refresh();
               })}>{job.cues.length ? "Transcribe again (history kept; groups reset)" : "Transcribe locally"}</button>}
-              <button disabled={!dirty || busy || saving || unconfirmedNames} onClick={()=>void action(save)}>{saving?"Saving...":dirty?"Save edits":"Saved"}</button>
+              <span role="status" aria-label="Save status">{saving?"Saving...":dirty?editor.failed?"Edits not saved":"Unsaved edits":"Saved automatically"}</span>
+              {editor.failed && <button disabled={busy} onClick={()=>void action(save)}>Retry save</button>}
+              {dirty && editor.failed && <button className="quiet" onClick={()=>{
+                const blob=new Blob([JSON.stringify(job,null,2)],{type:"application/json"});
+                const url=URL.createObjectURL(blob),link=document.createElement("a");
+                link.href=url;link.download="rss2vid-unsaved-edits.json";link.click();URL.revokeObjectURL(url);
+              }}>Download unsaved edits</button>}
               <button className="quiet" disabled={busy} onClick={()=>void action(async()=>{
-                dirtyRef.current=false; setDirty(false); await refresh(); setNotice("Reloaded saved version.");
+                if (dirty && !window.confirm("Discard your unsaved local edits and reload the saved version?"))return;
+                editor.load(await api<Job>(`/jobs/${job.id}`),true);setError("");setNotice("Reloaded saved version.");
               })}>Reload saved version</button>
             </div>
           </section>
@@ -208,17 +230,36 @@ function App() {
           </div>)}
           {job.source && <section className="source-player">
             <audio key={job.id} ref={audio} controls preload="metadata" src={`/api/jobs/${job.id}/source`}
+              onLoadedMetadata={e=>{programmedSeek.current=true;e.currentTarget.currentTime=sampleStartRef.current/1e6;}}
+              onSeeked={e=>{
+                if(programmedSeek.current){programmedSeek.current=false;return;}
+                setSampleStart(Math.round(e.currentTarget.currentTime*1e6));sampleCustomized.current=true;
+              }}
               onTimeUpdate={e=>{
                 setClock(Math.round(e.currentTarget.currentTime*1e6));
                 if(clipEnd.current!==undefined && e.currentTarget.currentTime>=clipEnd.current) {
                   e.currentTarget.pause(); clipEnd.current=undefined;
                 }
               }} />
-            <div className="live-caption"><small>Source playback / editable caption text</small><p>{currentCue?.speaker && <strong>{currentCue.speaker}: </strong>}{currentCue?.text || "Listen, then refine the transcript."}</p></div>
+            <div className="live-caption"><small>Source playback / editable caption text</small><p>{currentCue?.text || "Listen, then refine the transcript."}</p></div>
+            <div className="boundary sample-controls">
+              <label>Sample start (seconds)<input aria-label="Sample start" type="number" step=".001" min="0"
+                max={seconds(job.duration_us)} value={seconds(sampleStart)} onChange={e=>{
+                  const us=Math.round(Number(e.target.value)*1e6);setSampleStart(us);sampleCustomized.current=true;
+                  if(audio.current && us>=0 && us<job.duration_us){programmedSeek.current=true;audio.current.currentTime=us/1e6;}
+                }} /></label>
+              <label>Sample length (seconds)<input aria-label="Sample length" type="number" step=".1" min="1" max="30"
+                value={sampleLength} onChange={e=>setSampleLength(Number(e.target.value))} /></label>
+              <button className="quiet" onClick={()=>seek(sampleStart,Math.min(job.duration_us,sampleStart+sampleLength*1e6))}>Play sample window</button>
+              <button disabled={disabled} onClick={()=>void action(()=>render("episode",true))}>Render landscape sample</button>
+            </div>
+            <p className="muted">{sampleMessage} Sample navigation does not change final ranges or approvals.</p>
           </section>}
-          <div className="tabs" role="tablist">{["transcript","speakers","clips","brand","review"].map(name=>
+          <div className="tabs" role="tablist">{["studio","clips","review"].map(name=>
             <button role="tab" aria-selected={tab===name} key={name} onClick={()=>setTab(name)}>{name}</button>)}</div>
-          {tab==="speakers" && <section className="panel">
+          <fieldset className={`editor-panels ${tab==="studio"?"studio-editor":""}`}
+            disabled={busy || (!!active && active.kind!=="render")}>
+          {tab==="studio" && <section className="panel speaker-panel">
             <h2>Name each voice once</h2>
             <p className="muted">Local diarization groups recurring voices, not real-world identities.
               Listen to samples, name the main speakers once, and correct only questionable groups or turns.
@@ -241,9 +282,10 @@ function App() {
                 const number=Math.max(0,...(job.speakers || []).map(s=>Number(s.label.replace("Speaker ",""))))+1;
                 change({speakers:[...(job.speakers || []),{id:newId(),label:`Speaker ${number}`,name:"",confirmed:false}]});
               }}>Add anonymous speaker for a correction</button>}
-            {unconfirmedNames && <p className="warning">Confirm each entered name once before saving.
-              Leave a name empty to keep its anonymous label.</p>}
-            <div className="speaker-grid">{job.speaker_summaries?.map(summary=>{
+            <p className="muted">Only voices with more than one minute of corrected speech appear here.
+              Type a name after listening; edits save automatically. Choose up to three people for the video here.</p>
+            {(()=>{
+              const cards=(summary:SpeakerSummary)=>{
               const group=job.speakers?.find(s=>s.id===summary.id) || summary;
               return <article className="speaker-card" key={group.id}>
                 <h3>{group.label}{group.name && group.confirmed ? ` / ${group.name}` : ""}</h3>
@@ -259,25 +301,37 @@ function App() {
                   onChange={e=>{
                     setPortraitRights({...portraitRights,[group.id]:false});
                     change({speakers:job.speakers?.map(s=>s.id===group.id?
-                      {...s,name:e.target.value,confirmed:false,portrait_confirmed:false}:s)});
+                      {...s,name:e.target.value,confirmed:!!e.target.value.trim(),portrait_confirmed:false}:s)});
                   }} /></label>
-                <label className="check"><input type="checkbox" disabled={!group.name.trim()} checked={group.confirmed}
-                  onChange={e=>change({speakers:job.speakers?.map(s=>s.id===group.id?
-                    {...s,confirmed:e.target.checked,portrait_confirmed:e.target.checked?s.portrait_confirmed:false}:s)})} />I listened and confirmed {group.label}'s name</label>
-                <p className="muted">Saving applies this name to all assigned captions. Inferred turns still need review.</p>
+                <label className="check"><input type="checkbox" aria-label={`Main speaker in video: ${group.label}`}
+                  checked={!!job.visual?.featured.includes(group.id)} disabled={busy || !!group.not_main}
+                  onChange={e=>{
+                    const visual=job.visual || classicVisual;
+                    if(e.target.checked && visual.featured.filter(Boolean).length>=3) {
+                      void action(async()=>{throw new Error("Choose at most three main speakers; remove one first.");});return;
+                    }
+                    change({visual:{...visual,featured:e.target.checked?
+                      [...visual.featured.filter(Boolean),group.id]:visual.featured.filter(id=>id!==group.id)}});
+                  }} />Main speaker in video</label>
+                <label className="check"><input type="checkbox" aria-label={`Not a main speaker: ${group.label}`}
+                  checked={!!group.not_main} onChange={e=>change({
+                    speakers:job.speakers?.map(s=>s.id===group.id?{...s,not_main:e.target.checked}:s),
+                    ...(e.target.checked && job.visual ? {visual:{...job.visual,featured:job.visual.featured.filter(id=>id!==group.id)}}:{})
+                  })} />Not a main speaker</label>
                 <details className="portrait-review"><summary>Local portrait / shared crop</summary>
-                  <p className="muted">Confirm the name and save first. Photos are local, rights-cleared and supplied by you.
+                  <p className="muted">Name the voice after listening; naming saves automatically. Photos are local, rights-cleared and supplied by you.
                     No photo: the output uses initials, never an invented or borrowed face.</p>
                   <label className="check"><input type="checkbox" aria-label={`Portrait rights for ${group.label}`}
                     checked={portraitRights[group.id] || false} onChange={e=>
                       setPortraitRights({...portraitRights,[group.id]:e.target.checked})} />
                     I have image rights and the next photo I choose belongs to {group.name || group.label}.</label>
                   <label>Attach portrait<input type="file" aria-label={`Attach portrait for ${group.label}`}
-                    accept="image/png,image/jpeg" disabled={disabled || dirty || !group.confirmed ||
+                    accept="image/png,image/jpeg" disabled={busy || !group.confirmed ||
                       !group.name || !portraitRights[group.id]} onChange={e=>{
                       const file=e.target.files?.[0];if(!file)return;e.currentTarget.value="";
                       void action(async()=>{
-                        const form=new FormData();form.append("file",file);form.append("revision",String(job.revision));
+                        const saved=await editor.flush();if(!saved)return;
+                        const form=new FormData();form.append("file",file);form.append("revision",String(saved.revision));
                         form.append("rights_confirmed","true");form.append("portrait_confirmed","true");
                         await api(`/jobs/${job.id}/speakers/${group.id}/portrait`,{method:"POST",body:form});
                         await refresh();setPortraitRights({...portraitRights,[group.id]:false});
@@ -300,28 +354,42 @@ function App() {
                         value={group.crop?.[field]??(field==="zoom"?1:.5)}
                         onChange={e=>change({speakers:job.speakers?.map(s=>s.id===group.id?
                           {...s,crop:{x:.5,y:.5,zoom:1,...s.crop,[field]:Number(e.target.value)}}:s)})} /></label>)}
-                    <p className="muted">Save one crop for both formats. The featured slots are chosen in Brand.</p>
+                    <p className="muted">One crop is saved automatically for both formats.</p>
                     <button className="quiet" onClick={()=>change({speakers:job.speakers?.map(s=>s.id===group.id?
                       {...s,portrait:"",portrait_confirmed:false,crop:{x:.5,y:.5,zoom:1}}:s)})}>Remove portrait for {group.label}</button>
                   </>}
                 </details>
+                <details><summary>Merge a duplicate voice</summary>
                 <label>Merge {group.label} into<select aria-label={`Merge ${group.label} into`} value={mergeTargets[group.id] || ""}
                   onChange={e=>setMergeTargets({...mergeTargets,[group.id]:e.target.value})}>
                   <option value="">Choose another group</option>
                   {job.speakers?.filter(s=>s.id!==group.id).map(s=>
                     <option key={s.id} value={s.id}>{s.label}{s.name?` / ${s.name}`:""}</option>)}</select></label>
-                <button className="quiet" disabled={disabled || dirty || !mergeTargets[group.id]}
+                <button className="quiet" disabled={disabled || !mergeTargets[group.id]}
                   onClick={()=>void action(async()=>{
                     const target=job.speakers?.find(s=>s.id===mergeTargets[group.id]);
                     if (!target || !window.confirm(`Merge ${group.label} into ${target.label}? The target name stays and all source turns are reassigned.`)) return;
-                    await post(`/jobs/${job.id}/speakers/merge`,{revision:job.revision,source_id:group.id,target_id:target.id});
+                    const saved=await editor.flush();if(!saved)return;
+                    await post(`/jobs/${job.id}/speakers/merge`,{revision:saved.revision,source_id:group.id,target_id:target.id});
                     await refresh();setSpeakerFilter("all");setNotice("Speaker groups merged locally.");
-                  })}>Merge {group.label}</button>
+                  })}>Merge {group.label}</button></details>
               </article>;
-            })}</div>
+              };
+              const main=(s:SpeakerSummary)=>s.total_us>60e6 && !job.speakers?.find(g=>g.id===s.id)?.not_main;
+              const summaries=job.speaker_summaries || [];
+              return <><div className="speaker-grid main-speakers">{summaries.filter(main).map(cards)}</div>
+                {!summaries.some(main) && <p>No voices exceed one minute yet. Short voices and corrections remain below.</p>}
+                <details onToggle={e=>setOtherVoices(e.currentTarget.open)}>
+                  <summary>Other voices and recovery ({summaries.filter(s=>!main(s)).length})</summary>
+                  <p className="muted">Short and non-main voices stay separate. Clear Not a main speaker to restore a qualifying voice; this does not automatically add it to the video.</p>
+                  {otherVoices && <div className="speaker-grid other-speakers">{summaries.filter(s=>!main(s)).map(cards)}</div>}
+                </details></>;
+            })()}
+            <details onToggle={e=>setCorrections(e.currentTarget.open)}><summary>Correct particular turns or caption attribution</summary>
+            {corrections && <>
             {!!job.speaker_turns?.length && <>
               <h3>Correct particular turns</h3><p className="muted">You do not need to label every turn.
-                If two voices were combined, add an anonymous speaker, save, and reassign the affected turns.
+                If two voices were combined, add an anonymous speaker and reassign the affected turns.
                 Reassignment changes speaker grouping, not source or transcript timings.</p>
               <label>Show speaker turns<select aria-label="Show speaker turns" value={speakerFilter} onChange={e=>{
                 setSpeakerFilter(e.target.value);setTurnLimit(50);
@@ -335,52 +403,61 @@ function App() {
                     {time(turn.start_us)}-{time(turn.end_us)} Play turn</button>
                   <p>{job.cues.filter(c=>c.start_us<turn.end_us && c.end_us>turn.start_us).map(c=>c.text).join(" ")}</p>
                   {uncertainTurn(turn) && <p className="warning">Brief, overlapping or Unknown turn: listen and correct if needed.</p>}
-                  <label>Speaker for turn {i+1}<select aria-label={`Speaker for turn ${i+1}`} disabled={disabled || dirty} value={turn.speaker_id}
+                  <label>Speaker for turn {i+1}<select aria-label={`Speaker for turn ${i+1}`} disabled={disabled} value={turn.speaker_id}
                     onChange={e=>void action(async()=>{
-                      await post(`/jobs/${job.id}/speakers/assign`,{revision:job.revision,turn_id:turn.id,speaker_id:e.target.value});
+                      const id=e.target.value,saved=await editor.flush();if(!saved)return;
+                      await post(`/jobs/${job.id}/speakers/assign`,{revision:saved.revision,turn_id:turn.id,speaker_id:id});
                       await refresh();setNotice("Turn reassigned locally.");
                     })}><option value="">Unknown</option>{job.speakers?.map(s=>
                       <option key={s.id} value={s.id}>{s.label}{s.name?` / ${s.name}`:""}</option>)}</select></label>
                   {job.speaker_turns?.some(other=>other.id!==turn.id && other.speaker_id!==turn.speaker_id &&
                     other.start_us<turn.end_us && other.end_us>turn.start_us) && <label className="check">
                     <input type="checkbox" aria-label={`Confirm overlap attribution for turn ${i+1}`}
-                      disabled={disabled || dirty || !turn.speaker_id} checked={!!turn.confirmed}
+                      disabled={disabled || !turn.speaker_id} checked={!!turn.confirmed}
                       onChange={e=>void action(async()=>{
-                        await post(`/jobs/${job.id}/speakers/assign`,{revision:job.revision,turn_id:turn.id,
-                          speaker_id:turn.speaker_id,confirmed:e.target.checked});
+                        const confirmed=e.target.checked,saved=await editor.flush();if(!saved)return;
+                        await post(`/jobs/${job.id}/speakers/assign`,{revision:saved.revision,turn_id:turn.id,
+                          speaker_id:turn.speaker_id,confirmed});
                         await refresh();setNotice("Overlap attribution updated.");
                       })} />I can attribute this overlapping turn. Otherwise both named portraits stay unlit.</label>}
                 </article>)}</div>
               {visibleTurns.length>turnLimit && <button className="quiet" onClick={()=>setTurnLimit(turnLimit+50)}>Show 50 more turns</button>}
             </>}
+            <h3>Caption attribution exceptions</h3>
+            <div className="cues">{job.cues.slice(0,turnLimit).map((cue,i)=><article className="cue" key={cue.id}>
+              <button className="quiet" onClick={()=>seek(cue.start_us)}>{time(cue.start_us)} Play</button>
+              <p>{cue.text}</p>{cue.speaker_warning && <p className="warning">{cue.speaker_warning}</p>}
+              {job.speakers?.length ? <label>Speaker for caption {i+1}<select aria-label={`Speaker for caption ${i+1}`} value={cue.speaker_id || ""}
+                onChange={e=>updateCue(i,{speaker_id:e.target.value,speaker_override:true,speaker:"",confirmed:false,speaker_warning:""})}>
+                <option value="">Unknown</option>{job.speakers?.map(s=><option key={s.id} value={s.id}>{s.name || s.label}</option>)}
+              </select></label> : <>
+                <label>Existing manual speaker label<input aria-label={`Manual speaker for caption ${i+1}`} value={cue.speaker}
+                  onChange={e=>updateCue(i,{speaker:e.target.value,confirmed:false,speaker_id:"",speaker_override:true})} /></label>
+                <label className="check"><input type="checkbox" checked={cue.confirmed}
+                  onChange={e=>updateCue(i,{confirmed:e.target.checked})} />I listened and confirmed this manual attribution.</label>
+              </>}
+            </article>)}</div>
+            {job.cues.length>turnLimit && <button onClick={()=>setTurnLimit(turnLimit+50)}>Show more caption exceptions</button>}
+            </>}</details>
           </section>}
-          {tab==="transcript" && <section className="panel">
+          {tab==="studio" && <section className="panel transcript-editor">
             <div className="section-heading"><h2>Make every caption accurate</h2><span>{job.cues.length} cues / {dirty?"Unsaved changes":"Saved locally"}</span></div>
-            <p className="muted">{job.speakers?.length ? "Name detected voices once in Speakers. Use caption reassignment only for corrections." :
-              "Use Speakers to detect recurring voices and name each group once; manual labels are also available."}
-              {" "}Unknown remains unnamed. Text edits do not invent word alignment.</p>
+            <p className="muted">Edit caption text and timings here. All speaker management and exceptional attribution corrections are above.
+              Text edits do not invent word alignment.</p>
             {!job.cues.length && <p>Transcribe locally first, or add a manual cue after downloading audio.</p>}
             <button disabled={disabled || !job.source} onClick={()=>{
               const start=job.cues.at(-1)?.end_us || 0;
               change({cues:[...job.cues,{id:newId(),start_us:start,end_us:Math.min(start+3e6,job.duration_us),
                 text:"[inaudible]",speaker:"",confirmed:false,warning:""}]});
+              setCueLimit(job.cues.length+1);
             }}>Add cue</button>
-            <div className="cues">{job.cues.map((cue,i)=><article key={cue.id} className={`cue ${cue.id===currentCue?.id?"current":""}`}>
+            <div className="cues">{job.cues.slice(0,cueLimit).map((cue,i)=><article key={cue.id} className={`cue ${cue.id===currentCue?.id?"current":""}`}>
               <div className="cue-controls"><button className="quiet" onClick={()=>seek(cue.start_us)}>{time(cue.start_us)} Play</button>
                 <label>Start (s)<input type="number" step=".001" value={seconds(cue.start_us)} onChange={e=>updateCue(i,{start_us:Math.round(Number(e.target.value)*1e6)})} /></label>
                 <label>End (s)<input type="number" step=".001" value={seconds(cue.end_us)} onChange={e=>updateCue(i,{end_us:Math.round(Number(e.target.value)*1e6)})} /></label>
               </div>
               <label>Caption {i+1}<textarea value={cue.text} onChange={e=>updateCue(i,{text:e.target.value})} /></label>
               {cue.warning && <p className="warning">{cue.warning}</p>}
-              {cue.speaker_warning && <p className="warning">{cue.speaker_warning}</p>}
-              {job.speakers?.length ? <label>Speaker for caption {i+1}<select aria-label={`Speaker for caption ${i+1}`} value={cue.speaker_id || ""}
-                onChange={e=>updateCue(i,{speaker_id:e.target.value,speaker_override:true,
-                  speaker:"",confirmed:false,speaker_warning:""})}><option value="">Unknown</option>
-                {job.speakers.map(s=><option value={s.id} key={s.id}>{s.label}{s.name?` / ${s.name}`:""}</option>)}
-              </select></label> : <div className="cue-actions"><label>Speaker label<input placeholder="Unknown / Speaker 1 / confirmed name" value={cue.speaker}
-                onChange={e=>updateCue(i,{speaker:e.target.value,confirmed:false,speaker_id:"",speaker_override:true})} /></label>
-                <label className="check"><input type="checkbox" checked={cue.confirmed} onChange={e=>updateCue(i,{confirmed:e.target.checked})} />I listened and confirmed this name</label>
-              </div>}
               <div className="toolbar">
                 <button className="quiet" onClick={()=>{
                   const middle=Math.round((cue.start_us+cue.end_us)/2);
@@ -401,6 +478,7 @@ function App() {
                 <button className="quiet danger" onClick={()=>change({cues:job.cues.filter((_,j)=>j!==i)})}>Delete cue</button>
               </div>
             </article>)}</div>
+            {job.cues.length>cueLimit && <button className="quiet" onClick={()=>setCueLimit(cueLimit+50)}>Show 50 more captions</button>}
           </section>}
           {tab==="clips" && <section className="panel">
             <h2>Find a moment worth sharing</h2><p className="muted">Heuristics measure sentence boundaries and speech coverage, not editorial quality. You decide.</p>
@@ -448,10 +526,10 @@ function App() {
               })}>Import as unverified suggestions</button>
             </details>
           </section>}
-          {tab==="brand" && <section className="panel brand">
+          {tab==="studio" && <section className="panel brand">
             <h2>A restrained, recognizable identity</h2><p className="muted">Original recording, motion accents, waveform and timed captions. No synthetic hosts or generated imagery.</p>
-            <VisualControls job={job} clock={clock} disabled={busy || saving || (!!active && active.kind!=="render")}
-              change={change} action={action} />
+            <VisualControls job={job} clock={sampleStart} disabled={busy || (!!active && active.kind!=="render")}
+              change={change} action={action} flush={editor.flush} />
             <label>Episode title<input value={job.title} maxLength={200} onChange={e=>change({title:e.target.value})} /></label>
             <label>Show name<input value={job.brand.show} maxLength={100} onChange={e=>change({brand:{...job.brand,show:e.target.value}})} /></label>
             {(!job.visual || job.visual.preset==="classic") && <label>Accent color<input type="color" value={job.brand.accent}
@@ -464,7 +542,7 @@ function App() {
                 change({brand:{...job.brand,logo:result.logo}});
               });
             }} /></label>
-            <p>{job.brand.logo?"Logo selected; save to apply.":"No logo; clean typographic layout."}</p>
+            <p>{job.brand.logo?"Logo selected; saved automatically.":"No logo; clean typographic layout."}</p>
             <button className="quiet" onClick={()=>change({brand:{...job.brand,logo:""}})}>Remove logo</button>
             {feed?.artwork && <button disabled={busy} onClick={()=>void action(async()=>{
               const result=await post<{logo:string}>(`/jobs/${job.id}/artwork`,{url:feed.artwork});
@@ -475,18 +553,21 @@ function App() {
             <h2>Review what will actually leave the studio</h2><p className="muted">Final encoded files are authoritative. Samples cannot be approved. Changing inputs makes previous versions stale.</p>
             <div className="toolbar"><button disabled={disabled || needsSave || !job.source} onClick={()=>void action(()=>render("episode",true))}>Landscape sample</button>
               <button disabled={disabled || needsSave || !job.source} onClick={()=>void action(()=>render("episode",false))}>Render full landscape</button>
-              <button disabled={busy || dirty || !job.artifacts?.some(a=>!a.sample&&!a.stale&&a.decision==="approved")}
+              <button disabled={busy || !job.artifacts?.some(a=>!a.sample&&!a.stale&&a.decision==="approved")}
                 onClick={()=>void action(async()=>{
+                  await editor.flush();
                   const result=await post<{directory:string,message:string}>(`/jobs/${job.id}/export`);
                   setNotice(`${result.message}. Folder: ${result.directory}`);
                 })}>Export approved files locally</button></div>
             {!job.artifacts?.length && <p>No rendered versions yet. Render a sample or final file.</p>}
             <label className="check"><input type="checkbox" checked={showHistory} onChange={e=>setShowHistory(e.target.checked)} />Show stale version history</label>
             <div className="artifacts">{job.artifacts?.filter(a=>showHistory||!a.stale).map(artifact=><ArtifactReview key={artifact.id} artifact={artifact}
-              disabled={busy || dirty} decide={(decision,note)=>void action(async()=>{
+              disabled={busy} decide={(decision,note)=>void action(async()=>{
+                await editor.flush();
                 await post(`/artifacts/${artifact.id}/decision`,{decision,note});await refresh();
               })} />)}</div>
           </section>}
+          </fieldset>
         </>}
       </main>
     </div>}

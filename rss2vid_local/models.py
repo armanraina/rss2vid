@@ -86,7 +86,7 @@ class Visual(Contract):
     caption_size: Literal["standard", "large"] = "standard"
     effect: Literal["soft_rim", "outline"] = "soft_rim"
     waveform: bool = True
-    featured: list[str] = Field(default_factory=list, max_length=2)
+    featured: list[str] = Field(default_factory=list, max_length=3)
 
     @field_validator("background", "accent")
     @classmethod
@@ -113,6 +113,7 @@ class Speaker(Contract):
     portrait: str = Field(default="", pattern=r"^(|[a-f0-9]{64}\.png)$")
     portrait_confirmed: bool = False
     crop: Crop = Field(default_factory=Crop)
+    not_main: bool = False
 
     @model_validator(mode="after")
     def check(self):

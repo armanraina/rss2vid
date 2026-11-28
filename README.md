@@ -54,14 +54,15 @@ The bundled Noto Sans and Noto Serif fonts include their OFL notices. FFmpeg its
 
 1. Load a public HTTPS RSS feed, inspect its audio enclosures, acknowledge recording/
    artwork rights, and choose one episode. Download is a separate explicit action.
-2. Transcribe locally. In **Speakers**, detect recurring voices, listen to samples,
-   then name and confirm each group once. Correct captions or exceptional
-   assignments as needed. **Unknown** stays unnamed.
+2. Transcribe locally. In **Studio**, detect recurring voices, listen to samples,
+   then name each main voice once. Names, caption edits and visual settings save
+   automatically. **Unknown** stays unnamed; caption editing has no speaker selector.
 3. Suggest heuristic sentence-boundary clips, or create/edit your own contiguous
    15-90-second clip. Heuristics are not semantic AI highlights. Select clips before
    rendering; rejected suggestions remain saved.
-4. Save edits, choose branding, render a short sample or the landscape/vertical
-   final files. Samples are non-final and cannot be approved.
+4. Choose a look in **Studio**. Samples start at detected speech; scrub the source
+   player or enter exact start/window seconds to sample another moment. Render
+   a sample or final file. Samples are non-final and cannot be approved.
 5. Watch the actual encoded files and inspect captions. Approve/reject each version
    with a note. Export copies eligible files into a new local folder; it never
    submits anything to YouTube, Instagram or another service.
@@ -89,16 +90,24 @@ This downloads approximately 47 MB of verified pyannote segmentation ONNX and
 NVIDIA TitaNet-S embedding weights, with MIT/Apache-2.0 licenses. No additional
 account is needed; no audio or transcript leaves the computer.
 
-Open a transcribed episode's **Speakers** tab and click **Detect speakers locally**.
+Open a transcribed episode's **Studio** tab and click **Detect speakers locally**.
 Existing recordings are never reprocessed just by opening or upgrading the app.
 Progress and failures appear with the other local tasks. Anonymous cards are ranked
-by speaking time and offer up to three short original-audio samples. Listen, enter
-a name and confirm it, then **Save edits**: the name applies to every assigned cue,
+by speaking time and offer up to three short original-audio samples. Listen and enter
+a name: it saves automatically and applies to every assigned cue,
 including later appearances. Without a name, a group remains `Speaker N`.
+
+The normal list shows only groups with **strictly more than 60 seconds** of corrected
+turn time, unioning same-speaker overlaps. **Not a main speaker** is persistent and
+reversible; short and non-main voices remain separate under **Other voices and recovery**.
+The threshold hides cards, not identities or audio, and does not automatically
+promote speakers into video slots. Choose zero to three **Main speaker in video**
+checkboxes here; there is no second speaker selection in the visual settings.
 
 Merge duplicate groups, or add an anonymous group and reassign selected turns when
 different voices were combined. Brief, overlapping and Unknown turns have a
-focused correction filter; caption-level overrides remain available. These actions
+collapsed correction filter; caption-level overrides remain there, not in normal
+transcript editing. These actions
 preserve source audio, caption text and timings. Identity changes invalidate only
 affected rendered versions and their approvals. Legacy manual labels survive.
 Ad voices stay distinct; the app does not guess names or combine all ads into one
@@ -113,14 +122,14 @@ corrections still matter. ASR runs separately; real-episode runtime/quality vari
 
 ### Speaker portraits and selectable looks
 
-In **Brand**, choose **Studio Ring** (fixed circles, turn-lit rims and a quiet line
+In **Studio**, choose **Studio Ring** (fixed circles, turn-lit rims and a quiet line
 waveform) or **Margin Notes** (square portrait rail, larger left-aligned serif
 captions and low waveform bars). Vertical output is recomposed, not cropped.
 Existing jobs keep **Classic waveform** until you explicitly choose another look;
 upgrading does not invalidate their classic renders or approvals.
 
-Choose two featured, confirmed speakers. In **Speakers**, save each confirmed name
-first, then open **Local portrait / shared crop**, acknowledge image rights/ownership
+Choose one, two or three main speakers, as needed. Enter each name after listening,
+then open **Local portrait / shared crop**, acknowledge image rights/ownership
 and attach a local PNG/JPEG. One focal point and zoom are shared by both formats.
 Photos are never fetched or generated. Missing/unconfirmed photos use initials;
 changing a name hides its photo until you explicitly reconfirm ownership.
@@ -128,9 +137,16 @@ Merging conflicting groups never copies the losing group's portrait.
 
 Customize the solid background, shared accent, Standard/Large captions,
 Soft rim/Outline and waveform on/off. Low-contrast palettes are rejected.
-**Preview look at playhead** shows both draft styles using saved title/captions/photos/crops,
-without processing episode audio. Save before rendering; encoded samples are
+**Preview layouts at sample start** shows both styles at the chosen source moment,
+flushing pending edits first, without processing episode audio. Encoded samples are
 authoritative for the actual waveform, glow and caption transitions.
+
+The source player, layout preview and encoded sample share the chosen source time.
+Windows are 1-30 seconds, bounded by the episode or selected clip. Changing only
+sample navigation never changes final output ranges or invalidates approvals.
+If no speech is found, the app says so instead of silently sampling zero; explicitly
+choose a moment. Ordinary long vertical titles fit their header with bounded,
+readable typography; caption words and caption size are not reduced to make room.
 
 Lighting follows corrected speaker turns, not loudness. Pauses, Unknown and
 unresolved mixed speech light neither named portrait. Only explicitly attributable
@@ -148,6 +164,13 @@ not reprocessed or rendered merely by changing a setting.
 Jobs, raw ASR/edit history, source audio, rendered versions and exports live in
 `.rss2vid` (ignored by Git). Use `--data <folder>` **before** the subcommand to select
 another local location. Back up that directory if you want to preserve reviews.
+
+Autosave is serialized and preserves typing that arrives during a save. Render,
+preview and export flush pending edits. Errors stay visible; a revision conflict
+does not overwrite another browser's edits. Download the unsaved draft or explicitly
+reload the saved version to resolve it. Browser draft recovery and an unsaved-page
+warning provide additional protection. Image-rights confirmation and final-file
+approval remain explicit actions, separate from saving.
 No media is placed in source control.
 
 Intake supports public HTTPS/443 only, validated redirects and pinned public IPs.
@@ -186,56 +209,31 @@ actual CPU transcription, corrected speaker/caption data, 1920x1080 landscape an
 script verifies actual cancellation, interruption and stage retry. The fixture
 videos are not evidence of a real episode's editorial or transcription quality.
 
-Browser acceptance against a running fixture project:
+Current Studio browser and portrait acceptance use isolated synthetic speech and
+geometric portraits, never user recordings:
 
 ```powershell
-$env:REVIEW_URL = 'http://127.0.0.1:8765'
-$env:REVIEW_SCREENSHOT = '<absolute local screenshot path>'
-Set-Location web
-npx playwright install chromium
-node smoke.mjs
+.\.venv\Scripts\python -m scripts.verify_studio
+.\.venv\Scripts\python -m rss2vid_local --data .rss2vid\studio-check\ui serve --port 8766
 ```
 
-The smoke script verifies persisted editing, actual video playback and test-fixture
-review/export, then leaves the fixture rejected for real human review.
-
-Speaker acceptance uses three short public model-verification recordings, never
-an existing podcast. Run against an idle fixture app with installed local models:
-
-```powershell
-.\.venv\Scripts\python scripts\verify_speakers.py --consent-fixture-download --prepare-only
-$env:REVIEW_URL = 'http://127.0.0.1:8765'
-$env:SPEAKER_EVIDENCE = Join-Path (Get-Location).Path '.rss2vid\speaker-verification.json'
-$env:SPEAKER_SCREENSHOT = Join-Path (Get-Location).Path '.rss2vid\speaker-review-ui.png'
-Set-Location web
-node speakers-smoke.mjs
-```
-
-The browser test clicks actual detection and checks recurring groups, bounded
-sample playback, name-once propagation/reload, Unknown/reassignment and merge/add
-corrections. Omit `--prepare-only` for worker-only detection verification.
-
-Portrait acceptance uses only self-created synthetic test speech and geometric
-portrait tiles, not user recordings or real people:
-
-```powershell
-.\.venv\Scripts\python scripts\verify_visuals.py --data .rss2vid\visual-check
-.\.venv\Scripts\python -m rss2vid_local --data .rss2vid\visual-check serve --port 8766
-```
-
-In another terminal, run the fresh-browser workflow against that isolated app:
+In another terminal:
 
 ```powershell
 $env:REVIEW_URL = 'http://127.0.0.1:8766'
-$env:VISUAL_DATA = Join-Path (Get-Location).Path '.rss2vid\visual-check'
-$env:VISUAL_SCREENSHOT = Join-Path (Get-Location).Path '.rss2vid\visual-review-ui.png'
+$env:STUDIO_DATA = Join-Path (Get-Location).Path '.rss2vid\studio-check\ui'
 Set-Location web
-node visuals-smoke.mjs
+node studio-smoke.mjs
 ```
 
-The fixture verifies both full-resolution formats, nine encoded activity states,
-stable portraits and waveform colors, plus preset/crop persistence, ownership,
-selective stale approvals, actual playback and checksum-bound local export.
+This verifies strict speaker visibility, reversible minor roles, three-person
+selection, in-flight autosave, conflicts/draft recovery, speech-first/custom samples,
+and unchanged final approvals/export. Encoded checks cover both presets and formats,
+one/two/three-person layouts, a third active portrait and long vertical titles.
+`scripts.verify_visuals` retains the detailed nine-state portrait/waveform checks;
+`scripts.verify_speakers` retains consent-based model-fixture verification.
+The earlier `smoke.mjs`, `speakers-smoke.mjs` and `visuals-smoke.mjs` target the
+superseded multi-tab/manual-save UI; use `studio-smoke.mjs` for the current UI.
 Final video quality still depends on human-corrected transcription/turn attribution
 and supplied photos; the fixtures do not establish real-podcast diarization accuracy.
 

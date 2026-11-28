@@ -19,6 +19,7 @@ from .models import Brand, Contract, Edit, Visual, digest, file_hash, identifier
 from .pipeline import copilot_prompt, import_suggestions, snapshot, suggestions
 from .store import Conflict, Store
 from .speakers import local_models, merge_groups, reassign_turn, summaries
+from .pipeline import sample_window
 from .worker import stop_owned
 
 
@@ -32,6 +33,8 @@ class RenderRequest(Contract):
     output_id: str = Field(default="episode", pattern=r"^(episode|[a-f0-9]{32})$")
     sample: bool = False
     revision: int = Field(ge=0)
+    sample_start_us: int | None = Field(default=None, ge=0, strict=True)
+    sample_duration_us: int = Field(default=10_000_000, ge=1_000_000, le=30_000_000, strict=True)
 
 
 class Decision(Contract):
@@ -190,6 +193,11 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
         return {**job, "speaker_summaries": summaries(job),
                 "tasks": store.tasks(job_id), "artifacts": store.artifacts(job_id)}
 
+    @app.get("/api/jobs/{job_id}/sample-window")
+    def default_sample(job_id: str, output_id: str = Query("episode", pattern=r"^(episode|[a-f0-9]{32})$")):
+        start, end = sample_window(store.get(job_id), output_id)
+        return {"start_us": start, "end_us": end}
+
     @app.patch("/api/jobs/{job_id}")
     def edit(job_id: str, payload: Edit):
         changes = payload.model_dump(exclude_none=True)
@@ -197,7 +205,9 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
         if payload.brand and payload.brand.logo:
             if not (store.job_dir(job_id) / "assets" / payload.brand.logo).is_file():
                 raise ValueError("Brand logo is not a managed asset")
-        return store.edit(job_id, payload.revision, changes)
+        updated = store.edit(job_id, payload.revision, changes)
+        return {**updated, "speaker_summaries": summaries(updated),
+                "tasks": store.tasks(job_id), "artifacts": store.artifacts(job_id)}
 
     @app.post("/api/jobs/{job_id}/prepare/{kind}")
     def prepare(job_id: str, kind: Literal["download", "transcribe"]):
@@ -319,7 +329,9 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
         inputs = json.loads(task["input"])
         if task["kind"] == "render":
             old = inputs["snapshot"]
-            inputs = {"snapshot": snapshot(store.get(job_id), old["output_id"], old["sample"])}
+            inputs = {"snapshot": snapshot(store.get(job_id), old["output_id"], old["sample"],
+                old["start_us"] if old["sample"] else None,
+                old["end_us"] - old["start_us"] if old["sample"] else 10_000_000)}
         return {"task_id": store.enqueue(job_id, task["kind"], inputs)}
 
     @app.post("/api/jobs/{job_id}/render")
@@ -327,12 +339,15 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
         job = store.get(job_id)
         if job["revision"] != payload.revision:
             raise Conflict("Save/reload edits before rendering")
+        if not payload.sample and (payload.sample_start_us is not None or payload.sample_duration_us != 10_000_000):
+            raise ValueError("Sample controls cannot change a final output range")
         if payload.output_id != "episode":
             clip = next((c for c in job["clips"] if c["id"] == payload.output_id), None)
             if not clip or not clip["selected"] or clip["rejected"]:
                 raise ValueError("Select a non-rejected clip before rendering")
         return {"task_id": store.enqueue(job_id, "render",
-                {"snapshot": snapshot(job, payload.output_id, payload.sample)})}
+                {"snapshot": snapshot(job, payload.output_id, payload.sample,
+                                      payload.sample_start_us, payload.sample_duration_us)})}
 
     @app.post("/api/jobs/{job_id}/suggest")
     def suggest(job_id: str, payload: Revision):

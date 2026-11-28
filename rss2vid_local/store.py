@@ -107,6 +107,10 @@ class Store:
                 previous = previous_groups.get(group["id"])
                 if previous and (group["name"] != previous["name"] or not group["confirmed"]):
                     group["portrait_confirmed"] = False
+            if "speakers" in changes and job.get("visual"):
+                minor = {g["id"] for g in job["speakers"] if g.get("not_main")}
+                job["visual"] = {**job["visual"], "featured":
+                    [identity for identity in job["visual"].get("featured", []) if identity not in minor]}
             if job.get("speakers") or job.get("speaker_turns") or any(c.get("speaker_id") for c in job["cues"]):
                 from .speakers import assign_cues, resolve_speakers
                 if "speaker_turns" in changes or "cues" in changes:
@@ -196,7 +200,9 @@ class Store:
         for artifact in values:
             snap = artifact["snapshot"]
             try:
-                artifact["stale"] = digest(snapshot(job, snap["output_id"], snap["sample"])) != artifact["key"]
+                artifact["stale"] = digest(snapshot(job, snap["output_id"], snap["sample"],
+                    snap["start_us"] if snap["sample"] else None,
+                    snap["end_us"] - snap["start_us"] if snap["sample"] else 10_000_000)) != artifact["key"]
             except ValueError:
                 artifact["stale"] = True
             artifact["sample"] = snap["sample"]

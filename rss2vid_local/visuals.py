@@ -27,7 +27,7 @@ def validate_assets(job: dict, directory: Path):
 def scene(job: dict, start: int, end: int) -> dict:
     visual = Visual(**job.get("visual", {}))
     groups = {group["id"]: Speaker(**group).model_dump() for group in job.get("speakers", [])}
-    featured = (visual.featured + ["", ""])[:2]
+    featured = visual.featured or [""]
     slots = []
     for identity in featured:
         group = groups.get(identity)
@@ -96,8 +96,21 @@ def layout(scene: dict, width: int, height: int) -> dict:
         title = (width * .10, height * (.20 if vertical else .14), width * .80)
         caption_size = (54 if vertical else 48) if settings["caption_size"] == "standard" else (68 if vertical else 60)
     name_size = round((34 if notes else 38) * scale)
+    count = len(scene["slots"])
+    if count == 1:
+        diameter = round((292 if notes else 340) * scale)
+        positions = ([(width*.5-diameter/2, height*.23)] if notes and vertical else
+                     [(width*.13, height*.38)] if notes else
+                     [(width*.5-diameter/2, height*.38-diameter/2)])
+    elif count == 3:
+        diameter = round((198 if vertical else 126 if notes else 248) * scale)
+        positions = ([(width*f-diameter/2, height*.23 if notes else height*.38-diameter/2)
+                      for f in (.2,.5,.8)] if vertical else
+                     [(width*.13,height*f) for f in (.22,.43,.64)] if notes else
+                     [(width*f-diameter/2,height*.37-diameter/2) for f in (.25,.5,.75)])
+        name_size = round((28 if notes else 30 if vertical else 38) * scale)
     boxes = [(round(x), round(y), diameter) for x, y in positions]
-    label_fraction = .36 if vertical else .22 if notes else .28
+    label_fraction = .2 if vertical and count == 3 else .36 if vertical else .22 if notes else .22 if count == 3 else .28
     labels = [{"left": round(x + diameter / 2 - width * label_fraction / 2),
                "y": round(y + diameter + height * (.016 if vertical else .025)),
                "width": round(width * label_fraction),
@@ -143,6 +156,25 @@ def draw_lines(draw, text: list[str], x: int, y: int, font, fill: str, centered=
         draw.text((round(left), round(y + index * font.size * 1.22)), line, font=font, fill=fill)
 
 
+def title_layout(snap: dict, geometry: dict):
+    from .media import wrapped
+    notes, scale = geometry["notes"], geometry["scale"]
+    text = snap["title"].upper() if notes else snap["title"]
+    _, top, width = geometry["title"]
+    initial = round((26 if notes else 44) * scale)
+    if not geometry["vertical"]:
+        font = ImageFont.truetype(str(SANS if notes else SERIF), initial)
+        return font, lines(text, font, width)
+    bottom = geometry["caption_y"] if notes else min(y for _,y,_ in geometry["boxes"])
+    available = bottom - top - round(24 * scale)
+    for size in range(initial, max(1, round((20 if notes else 28)*scale))-1, -1):
+        font = ImageFont.truetype(str(SANS if notes else SERIF), size)
+        text_lines = wrapped(text,font,width)
+        if len(text_lines)*size*1.22 <= available:
+            return font,text_lines
+    raise ValueError("Vertical clip/episode title exceeds its header region; shorten the title, not caption text.")
+
+
 def plate_image(snap: dict, geometry: dict, assets: Path, logo: Path | None, at_us: int | None = None) -> Image.Image:
     content = snap["scene"]
     settings = content["settings"]
@@ -166,10 +198,8 @@ def plate_image(snap: dict, geometry: dict, assets: Path, logo: Path | None, at_
         draw.text((round(width * .77), show_y), "EPISODE" if snap["output_id"] == "episode" else "CLIP",
                   font=small, fill=fg)
     tx, ty, tw = geometry["title"]
-    title_font = ImageFont.truetype(str(SANS if geometry["notes"] else SERIF),
-                                    round((26 if geometry["notes"] else 44) * scale))
-    title = snap["title"].upper() if geometry["notes"] else snap["title"]
-    draw_lines(draw, lines(title, title_font, tw), tx + (0 if geometry["notes"] else tw // 2),
+    title_font, title_lines = title_layout(snap, geometry)
+    draw_lines(draw, title_lines, tx + (0 if geometry["notes"] else tw // 2),
                ty, title_font, fg, not geometry["notes"])
     if geometry["notes"]:
         if not geometry["vertical"]:
