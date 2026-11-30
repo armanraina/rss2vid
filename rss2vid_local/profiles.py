@@ -109,7 +109,7 @@ def prepare_feed_icon(store, job: dict, *, explicit=False) -> dict:
     import base64
     import logging
     from .cover import cached_cover, save_cover
-    from .intake import stream_download
+    from .intake import load_feed, stream_download
     mode = job.get("icon_mode", "custom" if job["brand"]["logo"] else "auto")
     profile = get_show_profile(store,job["episode"]["feed"])
     if mode != "auto" or job["brand"]["logo"] or not profile["rights_confirmed"]:
@@ -130,8 +130,10 @@ def prepare_feed_icon(store, job: dict, *, explicit=False) -> dict:
                     logging.getLogger(__name__).warning("Rebuilding unusable local RSS icon cache: %s",error)
         if cached is None:
             artwork = job["episode"].get("artwork","")
+            if not artwork and explicit:
+                artwork = load_feed(job["episode"]["feed"]).get("artwork","")
             if not artwork:
-                return {**job,"icon_notice":"This RSS channel has no icon; continuing with the typographic layout."}
+                return {**job,"icon_notice":"No RSS channel icon is saved for this episode; continuing with the typographic layout."}
             stream_download(artwork,temporary,10*1024*1024,60)
             cached = save_cover(directory,temporary.read_bytes())
         data = base64.b64decode(cached["image"].partition(",")[2])

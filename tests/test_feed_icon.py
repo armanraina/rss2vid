@@ -107,3 +107,20 @@ def test_automatic_icon_cache_resolution_does_not_change_pinned_show_choices(tmp
     profiles.remember_branding(store,prepared)
     assert profiles.get_show_profile(Store(tmp_path),FEED)["revision"] == revision
     assert job(store,"daily-next")["brand"]["logo"] == prepared["brand"]["logo"]
+
+
+def test_explicit_rss_icon_choice_can_refresh_legacy_missing_artwork(tmp_path,monkeypatch):
+    store = Store(tmp_path)
+    value = job(store)
+    profiles.confirm_rights(store,FEED)
+    calls = []
+    def feed(url):
+        calls.append(url)
+        return {"artwork":"https://example.org/channel.png"}
+    monkeypatch.setattr("rss2vid_local.intake.load_feed",feed)
+    monkeypatch.setattr("rss2vid_local.intake.stream_download",
+                        lambda url,target,*a,**k:target.write_bytes(picture()))
+    assert not profiles.prepare_feed_icon(store,value)["brand"]["logo"]
+    assert not calls
+    assert profiles.prepare_feed_icon(store,value,explicit=True)["brand"]["logo"]
+    assert calls == [FEED]
