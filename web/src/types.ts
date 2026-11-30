@@ -26,8 +26,13 @@ export interface Clip {
   selected: boolean; rejected: boolean; provenance: string; rationale: string;
 }
 export interface Brand { show: string; accent: string; logo: string }
-export interface Person {id:string;name:string;portrait:string;rights_confirmed:boolean}
-export interface ShowProfile {feed:string;revision:number;rights_confirmed:boolean;brand:Brand|null;visual:Visual|null;people:Person[]}
+export interface Person {id:string;name:string;portrait:string;rights_confirmed:boolean;recurring_host?:boolean}
+export interface ShowProfile {feed:string;revision:number;rights_confirmed:boolean;brand:Brand|null;visual:Visual|null;people:Person[];voice_matching_enabled?:boolean}
+export interface VoiceMatching {
+  enabled:boolean; model:string;cached_groups:number;
+  references:{id:string;person_id:string;title:string;speaker_label:string;seconds:number;usable:boolean}[];
+  suggestions:{person_id:string;speaker_id:string;name:string;similarity:number;margin:number;recurring_host:boolean}[];
+}
 export interface Episode {
   feed: string; guid: string; title: string; show: string; description: string;
   date: string; url: string; artwork?:string; enclosures: {url: string; type: string; length: string}[];
@@ -48,7 +53,11 @@ export interface Job {
   speakers?: Speaker[]; speaker_turns?: SpeakerTurn[]; speaker_summaries?: SpeakerSummary[];
   visual?:Visual;
   show_branding?:"show"|"episode";
+  icon_mode?:"auto"|"custom"|"none";
+  icon_notice?:string;
   show_profile?:ShowProfile;
+  voice_undo?:string[];
+  voice_matching?:VoiceMatching;
   workflow?:{phase:string;auto_preview:boolean;preview_error?:string;preview_key?:string;preview_pending?:boolean};
   audio_mode?:"inherit"|AudioMode;
   audio_settings:{show_key:string;show_revision:number;show_mode:AudioMode;

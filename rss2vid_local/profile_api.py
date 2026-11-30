@@ -5,7 +5,7 @@ from fastapi.responses import FileResponse
 from pydantic import Field
 
 from .models import Contract, file_hash
-from .profiles import add_person, assign_person, get_show_profile, profile_dir, remove_person
+from .profiles import add_person, assign_person, get_show_profile, profile_dir, remove_person, replace_assignment
 from .store import Conflict
 
 
@@ -19,10 +19,75 @@ class LibraryRevision(Contract):
     revision: int = Field(ge=0)
 
 
+class VoiceSettings(LibraryRevision):
+    enabled: bool
+    recurring_hosts: list[str] = Field(default_factory=list, max_length=100)
+
+
+class VoiceAnalysis(LibraryRevision):
+    speaker_id: str = Field(default="", pattern=r"^(|[a-f0-9]{32})$")
+    consent: bool = False
+
+
 def register_profile_routes(app, store, get_job):
     @app.get("/api/show-profile")
     def profile(feed: str):
         return get_show_profile(store, feed)
+
+    @app.post("/api/jobs/{job_id}/feed-icon")
+    def select_feed_icon(job_id: str, payload: LibraryRevision):
+        from .profiles import prepare_feed_icon, remember_branding
+        job = store.get(job_id)
+        if job["revision"] != payload.revision:
+            raise Conflict("Episode changed; save/reload before choosing the RSS icon")
+        if not get_show_profile(store,job["episode"]["feed"])["rights_confirmed"]:
+            raise ValueError("Confirm podcast artwork rights before using the RSS icon")
+        prepared = prepare_feed_icon(store,{**job,"icon_mode":"auto","brand":{**job["brand"],"logo":""}},
+                                     explicit=True)
+        saved = store.edit(job_id,payload.revision,{key:prepared[key] for key in ("brand","icon_mode","icon_notice")
+                                                   if key in prepared})
+        if saved.get("show_branding") == "show":
+            remember_branding(store,saved)
+        return get_job(job_id)
+
+    @app.post("/api/jobs/{job_id}/voice-settings")
+    def voice_settings(job_id: str, payload: VoiceSettings):
+        from .voice_matching import set_settings
+        set_settings(store,store.get(job_id)["episode"]["feed"],payload.revision,payload.enabled,payload.recurring_hosts)
+        return get_job(job_id)
+
+    @app.post("/api/jobs/{job_id}/voices/analyze")
+    def voice_analysis(job_id: str, payload: VoiceAnalysis):
+        job = store.get(job_id)
+        if job["revision"] != payload.revision:
+            raise Conflict("Episode changed; save/reload before local voice analysis")
+        if not get_show_profile(store,job["episode"]["feed"]).get("voice_matching_enabled"):
+            raise ValueError("Enable optional local voice matching first")
+        if payload.speaker_id:
+            group = next((g for g in job.get("speakers", []) if g["id"] == payload.speaker_id), {})
+            if not payload.consent or not (group.get("person_id") and group.get("portrait_confirmed")):
+                raise ValueError("Confirm the person and permission to save this local voice reference")
+        kind = "voice-reference" if payload.speaker_id else "voice-match"
+        store.enqueue(job_id,kind,payload.model_dump())
+        return get_job(job_id)
+
+    @app.delete("/api/jobs/{job_id}/voice-references/{reference_id}")
+    def delete_voice_reference(job_id: str, reference_id: str):
+        from .voice_matching import forget_reference
+        forget_reference(store,store.get(job_id)["episode"]["feed"],reference_id)
+        return get_job(job_id)
+
+    @app.delete("/api/jobs/{job_id}/voice-cache")
+    def clear_voice_cache(job_id: str):
+        store.get(job_id)
+        with store.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM tasks WHERE job_id=? AND kind IN "
+                          "('voice-match','voice-reference','diarize','workflow') "
+                          "AND status IN ('queued','running')", (job_id,)).fetchone():
+                raise Conflict("Wait for local voice analysis to finish before clearing its fingerprints")
+            db.execute("DELETE FROM voice_queries WHERE job_id=?", (job_id,))
+        return get_job(job_id)
 
     @app.post("/api/jobs/{job_id}/people")
     async def create_person(job_id: str, file: UploadFile, name: str = Form(max_length=80),
@@ -41,14 +106,12 @@ def register_profile_routes(app, store, get_job):
         if payload.person_id:
             assign_person(store, job_id, payload.revision, payload.speaker_id, payload.person_id)
         else:
-            job = store.get(job_id)
-            groups = [{**group, "person_id": "", "portrait": "", "portrait_confirmed": False}
-                      if group["id"] == payload.speaker_id else group for group in job.get("speakers", [])]
-            if not any(group["id"] == payload.speaker_id for group in groups):
-                raise ValueError("Detected voice no longer exists; reload before mapping")
-            visual = {**job.get("visual", {}), "featured":
-                [identity for identity in job.get("visual", {}).get("featured", []) if identity != payload.speaker_id]}
-            store.edit(job_id, payload.revision, {"speakers": groups, "visual": visual})
+            replace_assignment(store, job_id, payload.revision, payload.speaker_id)
+        return get_job(job_id)
+
+    @app.post("/api/jobs/{job_id}/people/undo")
+    def undo_person(job_id: str, payload: PersonAssignment):
+        replace_assignment(store, job_id, payload.revision, payload.speaker_id, undo=True)
         return get_job(job_id)
 
     @app.post("/api/jobs/{job_id}/people/remember")

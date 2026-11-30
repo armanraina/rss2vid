@@ -263,3 +263,7 @@ def diarize(store, job: dict, progress):
     resolve_speakers(job)
     job.update(revision=job["revision"] + 1, transcript_revision=job["transcript_revision"] + 1)
     store.save_pipeline(job)
+    from .voice_matching import analyze, describe
+    state = describe(store,job)
+    if state["enabled"] and any(reference["usable"] for reference in state["references"]):
+        analyze(store,job,progress)

@@ -55,7 +55,7 @@ export default function YouTubePanel({artifact,beforeUpload}:Props) {
           No API key, Copilot, or password is needed here.</p>}
         <p>RSS2Vid uses YouTube API Services. Google receives your chosen video and metadata only on an
           upload you authorize. Your channel name, ID, upload receipts and Windows-protected grant stay on
-          this PC. Studio periodically rechecks a connected grant with Google and forgets remote receipt
+          this PC. RSS2Vid Studio periodically rechecks a connected grant with Google and forgets remote receipt
           details after 30 days. Disconnect removes this app's grant and remote IDs locally, not your YouTube videos.
           You can also remove access in <a href="https://myaccount.google.com/connections" target="_blank" rel="noreferrer">Google Account</a>.</p>
         <label><input type="checkbox" checked={terms} onChange={e=>setTerms(e.target.checked)} /> I agree to this privacy notice and the <a href="https://www.youtube.com/t/terms" target="_blank" rel="noreferrer">YouTube Terms of Service</a>. See <a href="https://policies.google.com/privacy" target="_blank" rel="noreferrer">Google's privacy policy</a>.</label>
@@ -75,7 +75,7 @@ export default function YouTubePanel({artifact,beforeUpload}:Props) {
             target="_blank" rel="noreferrer">Review processing and visibility in YouTube Studio</a></>}
           {ambiguous && <> Check <a href="https://studio.youtube.com/" target="_blank" rel="noreferrer">YouTube Studio</a> before trying another upload.</>}</p>}
         {verified && ambiguous && !running && <button type="button" disabled={busy}
-          onClick={()=>void act(()=>post(`/youtube/artifacts/${id}/reconcile`))}>I checked Studio: no copy exists</button>}
+          onClick={()=>void act(()=>post(`/youtube/artifacts/${id}/reconcile`))}>I checked YouTube Studio: no copy exists</button>}
         {verified && !accepted && !ambiguous && !running && <fieldset disabled={busy}>
           <label>Video title<input value={title} onChange={e=>setTitle(e.target.value)} /></label>
           <label>Description<textarea value={description} onChange={e=>setDescription(e.target.value)}/></label>

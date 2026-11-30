@@ -1,6 +1,7 @@
 import {useState} from "react";
 import {api, Job, post, SpeakerSummary, Status, time} from "./types";
 import ScriptEditor from "./ScriptEditor";
+import VoiceMemory from "./VoiceMemory";
 
 type Props={job:Job;status?:Status;busy:boolean;editable:boolean;
   action:(work:()=>Promise<void>)=>Promise<void>;flush:()=>Promise<Job|undefined>;
@@ -14,9 +15,18 @@ export default function PreviewFirst({job,status,busy,editable,action,flush,rece
   const active=job.tasks?.find(task=>["queued","running"].includes(task.status));
   const waiting=!!active || !!job.workflow?.preview_pending;
   const groups=job.speaker_summaries || [];
-  const main=groups.filter(group=>group.total_us>60e6 && !job.speakers?.find(person=>person.id===group.id)?.not_main);
-  const others=groups.filter(group=>!main.includes(group));
-  const people=job.show_profile?.people || [];
+  const people=[...(job.show_profile?.people || [])].sort((a,b)=>Number(!!b.recurring_host)-Number(!!a.recurring_host));
+  const bundles:SpeakerSummary[][]=[];
+  for(const summary of groups) {
+    const group=job.speakers?.find(person=>person.id===summary.id) || summary;
+    const same=group.person_id && group.confirmed && group.name && group.portrait && group.portrait_confirmed && !group.not_main ?
+      bundles.find(bundle=>bundle[0].person_id===group.person_id && bundle[0].confirmed &&
+        bundle[0].name && bundle[0].portrait && bundle[0].portrait_confirmed && !bundle[0].not_main):undefined;
+    const resolved={...summary,...group};
+    if(same)same.push(resolved);else bundles.push([resolved]);
+  }
+  const main=bundles.filter(bundle=>!bundle[0].not_main && bundle.reduce((sum,g)=>sum+g.total_us,0)>60e6);
+  const others=bundles.filter(bundle=>!main.includes(bundle));
   async function assign(group:SpeakerSummary,person_id:string) {
     await action(async()=>{
       const saved=await flush();if(!saved)return;
@@ -26,7 +36,7 @@ export default function PreviewFirst({job,status,busy,editable,action,flush,rece
   const card=(summary:SpeakerSummary)=>{
     const group=job.speakers?.find(person=>person.id===summary.id) || summary;
     return <article className="voice-map" key={group.id}>
-      <div className="section-heading"><h3>{group.name || group.label}</h3>
+      <div className="section-heading"><h4>{group.label}</h4>
         <button className="quiet" disabled={!summary.samples.length} onClick={()=>play(summary)}>Listen to {group.label}</button></div>
       <p className="muted">{time(summary.total_us)} speaking. Match this voice yourself; group numbers never identify a person across episodes.</p>
       {group.portrait_confirmed && group.name && !people.some(person=>person.id===group.person_id) &&
@@ -34,13 +44,31 @@ export default function PreviewFirst({job,status,busy,editable,action,flush,rece
           const saved=await flush();if(!saved)return;
           receive(await post<Job>(`/jobs/${saved.id}/people/remember`,{revision:saved.revision,speaker_id:group.id}));
         })}>Save {group.name}'s confirmed photo for this podcast</button>}
-      <div className="person-choices">{people.map(person=><button className={person.id===group.person_id?"chosen":""}
+      {job.voice_matching?.suggestions.filter(suggestion=>suggestion.speaker_id===group.id).map(suggestion=>
+        <div className="voice-suggestion" key={suggestion.person_id}><p>Local audio suggestion: {suggestion.name}
+          {suggestion.recurring_host?" (recurring host)":""}. Similarity {suggestion.similarity}; not a confirmed identity.</p>
+          <button disabled={busy || !editable} onClick={()=>void assign(summary,suggestion.person_id)}>
+            Confirm suggested {suggestion.name} for {group.label}</button></div>)}
+      {group.person_id ? <label>Change or separate {group.label}<select
+        aria-label={`Person for ${group.label}`} value={group.person_id} disabled={busy || !editable}
+        onChange={event=>void assign(summary,event.target.value)}>
+        {!people.some(person=>person.id===group.person_id) && <option value={group.person_id}>{group.name}</option>}
+        <option value="">Separate / no photo (keep caption name)</option>
+        {people.map(person=><option key={person.id} value={person.id}>{person.name}
+          {groups.some(other=>other.id!==group.id && other.person_id===person.id)?" (group with existing voice)":""}</option>)}
+      </select></label>:<div className="person-choices">{people.map(person=><button className={person.id===group.person_id?"chosen":""}
         key={person.id} disabled={busy || !editable} aria-label={`Assign ${person.name} to ${group.label}`}
         onClick={()=>void assign(summary,person.id)}>
-        <img alt="" src={`/api/jobs/${job.id}/people/${person.id}/portrait`}/>{person.name}
+        <img alt="" src={`/api/jobs/${job.id}/people/${person.id}/portrait`}/>
+        {groups.some(other=>other.id!==group.id && other.person_id===person.id)?"Group with ":""}{person.name}
       </button>)}
         <button className="quiet" disabled={busy || !editable} onClick={()=>void assign(summary,"")}>No photo for {group.label}</button>
-      </div>
+      </div>}
+      {job.voice_undo?.includes(group.id) && <button className="quiet" disabled={busy || !editable}
+        onClick={()=>void action(async()=>{
+          const saved=await flush();if(!saved)return;
+          receive(await post<Job>(`/jobs/${saved.id}/people/undo`,{revision:saved.revision,speaker_id:group.id}));
+        })}>Undo last assignment for {group.label}</button>}
       <details><summary>Add a person and photo</summary>
         <p className="muted">Saved to this podcast for next time. Choosing a photo confirms the name-to-voice mapping.</p>
         <label>Person name<input aria-label={`Person name for ${group.label}`} value={name} maxLength={80}
@@ -62,11 +90,25 @@ export default function PreviewFirst({job,status,busy,editable,action,flush,rece
       </details>
     </article>;
   };
+  const personCard=(bundle:SpeakerSummary[])=>{
+    const group=bundle[0],person=people.find(person=>person.id===group.person_id);
+    return <section className="person-group" key={group.id}
+      aria-label={group.person_id?`Matched person ${group.name}`:`Unmatched ${group.label}`}>
+      {group.person_id && group.portrait_confirmed && <div className="section-heading">
+        {person && <img className="person-avatar" alt="" src={`/api/jobs/${job.id}/people/${person.id}/portrait`}/>}
+        <h3>{group.name}</h3><span>{bundle.length} voice {bundle.length===1?"fragment":"fragments"} / one person</span>
+      </div>}
+      {bundle.length>1 && <p className="muted">Grouped by your confirmed person mapping. Original fragments and
+        timing are kept; change, separate or undo any fragment below.</p>}
+      {bundle.map(card)}
+    </section>;
+  };
   return <>
     <section className="panel primary-preview" aria-label="Video preview">
       <div className="section-heading"><h2>Your video preview</h2>
         <span className="badge">{current?.sample?"Speech-first sample":current?"Full episode":"Preparing locally"}</span></div>
       {job.workflow?.preview_error && <p className="error" role="alert">{job.workflow.preview_error}</p>}
+      {job.icon_notice && <p className="muted">{job.icon_notice}</p>}
       {current ? <div className="video-frame"><video key={current.id} controls preload="metadata"
         poster={`/api/artifacts/${current.id}/preview.png`} src={`/api/artifacts/${current.id}/video.mp4`}/></div> :
         <div className="preview-placeholder"><p>{waiting?"Preparing your latest speech-first preview.":"Start a preview using your saved podcast look."}</p>
@@ -87,9 +129,10 @@ export default function PreviewFirst({job,status,busy,editable,action,flush,rece
     </section>
     {!!groups.length && <section className="panel minimal-voices"><h2>Match voices to photos</h2>
       <p className="muted">One click per saved person after listening. Unmapped voices have no photo, initials or empty graphic.
-        No-photo is already the default; you can skip this section.</p>
-      <div className="speaker-grid">{main.map(card)}</div>
-      {!!others.length && <details><summary>Other voices ({others.length})</summary><div className="speaker-grid">{others.map(card)}</div></details>}
+        Up to three featured people appear, one tile per person. No-photo is already the default; you can skip this section.</p>
+      <div className="speaker-grid">{main.map(personCard)}</div>
+      {!!others.length && <details><summary>Other voices ({others.length})</summary><div className="speaker-grid">{others.map(personCard)}</div></details>}
+      <VoiceMemory key={job.id} job={job} busy={busy} action={action} flush={flush} receive={receive}/>
       {!!people.length && <details><summary>Manage saved podcast people</summary>
         <p className="muted">Removing a library entry does not remove its photos from existing episodes.</p>
         {people.map(person=><div className="toolbar" key={person.id}><span>{person.name}</span>

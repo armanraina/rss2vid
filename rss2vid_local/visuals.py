@@ -14,6 +14,41 @@ def has_confirmed_visual(group: dict) -> bool:
                 group.get("portrait_confirmed"))
 
 
+def person_key(group: dict) -> str:
+    return ("person:" + group["person_id"] if group.get("person_id") and has_confirmed_visual(group)
+            else "group:" + group.get("id", ""))
+
+
+def featured_people(job: dict, extra=()) -> list[str]:
+    groups = {group["id"]: group for group in job.get("speakers", [])}
+    original_keys = [person_key(groups[identity]) for identity in job.get("visual", {}).get("featured", [])
+                     if identity in groups and has_confirmed_visual(groups[identity])]
+    requested = []
+    for identity in job.get("visual", {}).get("featured", []):
+        group = groups.get(identity, {})
+        if group.get("not_main") and group.get("person_id") and has_confirmed_visual(group):
+            identity = next((other["id"] for other in groups.values() if not other.get("not_main")
+                             and has_confirmed_visual(other) and person_key(other) == person_key(group)), "")
+            group = groups.get(identity, {})
+        if has_confirmed_visual(group) and not group.get("not_main"):
+            requested.append(identity)
+    # Older mapping capped raw groups at three, so a duplicate could hide a mapped third person.
+    if len(set(original_keys)) < len(original_keys):
+        requested += [identity for identity, group in groups.items()
+                      if group.get("person_id") and has_confirmed_visual(group) and not group.get("not_main")]
+    requested += list(extra)
+    selected, seen = [], set()
+    for identity in requested:
+        group = groups.get(identity, {})
+        if not has_confirmed_visual(group) or group.get("not_main"):
+            continue
+        key = person_key(group)
+        if key not in seen:
+            selected.append(identity)
+            seen.add(key)
+    return selected[:3]
+
+
 def validate_photo(path: Path, portrait: str):
     try:
         if not path.is_file() or file_hash(path) + ".png" != portrait:
@@ -34,7 +69,7 @@ def validate_assets(job: dict, directory: Path):
     groups = {group["id"]: group for group in job.get("speakers", [])}
     if any(identity and identity not in groups for identity in visual.featured):
         raise ValueError("Featured portrait slot refers to a missing speaker; choose an existing group")
-    for identity in visual.featured:
+    for identity in featured_people(job):
         group = groups.get(identity, {})
         portrait = group.get("portrait", "")
         if has_confirmed_visual(group):
@@ -46,13 +81,13 @@ def validate_assets(job: dict, directory: Path):
 def scene(job: dict, start: int, end: int) -> dict:
     visual = Visual(**job.get("visual", {}))
     groups = {group["id"]: Speaker(**group).model_dump() for group in job.get("speakers", [])}
-    featured = [identity for identity in visual.featured
-                if has_confirmed_visual(groups.get(identity, {}))]
+    featured = featured_people(job)
+    featured_keys = [person_key(groups[identity]) for identity in featured]
     slots = []
     for identity in featured:
         group = groups[identity]
         slots.append({"name": group["name"], "portrait": group["portrait"],
-                      "crop": Crop(**group["crop"]).model_dump()})
+                      "crop": Crop(**group["crop"]).model_dump(), "person_id": group["person_id"]})
     turns = [turn for turn in job.get("speaker_turns", [])
              if turn["start_us"] < end and turn["end_us"] > start]
     overrides = [cue for cue in job["cues"] if cue["start_us"] < end and cue["end_us"] > start
@@ -68,14 +103,21 @@ def scene(job: dict, start: int, end: int) -> dict:
             identities = {correction.get("speaker_id", "")}
         else:
             identities = {turn["speaker_id"] for turn in current}
-            if len(identities) > 1 and not all(turn.get("confirmed") for turn in current):
+            person_keys = {person_key(groups.get(identity, {"id": identity})) for identity in identities}
+            grouped_overlap = len(identities) > 1 and len(person_keys) == 1 and all(
+                groups.get(identity, {}).get("person_id") and has_confirmed_visual(groups[identity])
+                for identity in identities)
+            if len(person_keys) > 1 and not all(
+                    turn.get("confirmed") for turn in current):
                 identities = {""}
-            if corrections and not (current and all(turn.get("confirmed") for turn in current)):
+            if corrections and not grouped_overlap and not (current and all(turn.get("confirmed") for turn in current)):
                 identities = {""}
         if "" in identities or any(not groups.get(identity, {}).get("confirmed") or
                                    not groups.get(identity, {}).get("name") for identity in identities):
             identities = set()
-        active = [index for index, identity in enumerate(featured) if identity and identity in identities]
+        active_keys = {person_key(groups[identity]) for identity in identities
+                       if identity in groups and not groups[identity].get("not_main")}
+        active = [index for index, key in enumerate(featured_keys) if key in active_keys]
         guests = []
         if activity and activity[-1]["active"] == active and activity[-1]["guests"] == guests:
             activity[-1]["end_us"] = b - start
@@ -94,58 +136,57 @@ def layout(scene: dict, width: int, height: int) -> dict:
     vertical = height > width
     notes = settings["preset"] == "margin_notes"
     scale = width / (1080 if vertical else 1920)
-    if notes:
-        diameter = round((248 if vertical else 162) * scale)
-        positions = [(width * .28 - diameter / 2, height * .23),
-                     (width * .66 - diameter / 2, height * .23)] if vertical else [
-                         (width * .12, height * .25), (width * .12, height * .57)]
-        cap = (width * (.15 if vertical else .34), height * (.515 if vertical else .37),
-               width * (.68 if vertical else .59))
-        title = (width * (.15 if vertical else .34), height * .45 if vertical else height * .23,
-                 width * (.68 if vertical else .59))
-        caption_size = (72 if vertical else 58) if settings["caption_size"] == "standard" else (86 if vertical else 72)
-    else:
-        diameter = round((292 if vertical else 248) * scale)
-        positions = [(width * .33 - diameter / 2, height * (.38 if vertical else .37) - diameter / 2),
-                     (width * .67 - diameter / 2, height * (.38 if vertical else .37) - diameter / 2)]
-        cap = (width * .13, height * (.65 if vertical else .69), width * .74)
-        title = (width * .10, height * (.20 if vertical else .14), width * .80)
-        caption_size = (54 if vertical else 48) if settings["caption_size"] == "standard" else (68 if vertical else 60)
-    name_size = round((34 if notes else 38) * scale)
     count = len(scene["slots"])
-    if count == 0:
+    centers = {0: (), 1: (.5,), 2: (.3,.7), 3: (.2,.5,.8) if vertical else (.25,.5,.75)}[count]
+    title = (width*.10, height*(.14 if vertical else .15), width*.80)
+    title_bottom = height*.31
+    cap = (width*.13, height*(.70 if vertical else .77), width*.74)
+    caption_size = (54 if vertical else 48) if settings["caption_size"] == "standard" else (68 if vertical else 60)
+    diameter = round((340 if count == 1 else 292 if count == 2 else 198)*scale) if vertical else round(
+        (280 if count == 1 else 248)*scale)
+    positions = [(width*f-diameter/2, height*(.38 if vertical else .37)) for f in centers]
+    name_size = round((30 if vertical and count == 3 else 34)*scale)
+    label_fraction = .24 if vertical and count == 3 else .36 if vertical else .22 if count == 3 else .30
+    if notes:
+        caption_size = (72 if vertical else 58) if settings["caption_size"] == "standard" else (86 if vertical else 72)
+        if not vertical and count:
+            diameter = round((292 if count == 1 else 162 if count == 2 else 126)*scale)
+            positions = [(width*.12, height*f) for f in
+                         {1:(.38,), 2:(.25,.57), 3:(.24,.46,.68)}[count]]
+            title = (width*.34, height*.23, width*.57)
+            title_bottom = height*.40
+            cap = (width*.34, height*.46, width*.57)
+            name_size = round((28 if count == 3 else 34)*scale)
+            label_fraction = .24
+    if not count:
         positions = []
-        cap = (width*.15 if notes and vertical else width*.13,
-               height*(.50 if vertical else .46), width*(.70 if notes and vertical else .74))
-        title = (width*.15 if notes and vertical else width*.10 if not notes else width*.13,
-                 height*(.30 if vertical else .25), width*(.70 if notes and vertical else .80 if not notes else .74))
-    elif count == 1:
-        diameter = round((292 if notes else 340) * scale)
-        positions = ([(width*.5-diameter/2, height*.23)] if notes and vertical else
-                     [(width*.13, height*.38)] if notes else
-                     [(width*.5-diameter/2, height*.38-diameter/2)])
-    elif count == 3:
-        diameter = round((198 if vertical else 126 if notes else 248) * scale)
-        positions = ([(width*f-diameter/2, height*.23 if notes else height*.38-diameter/2)
-                      for f in (.2,.5,.8)] if vertical else
-                     [(width*.13,height*f) for f in (.22,.43,.64)] if notes else
-                     [(width*f-diameter/2,height*.37-diameter/2) for f in (.25,.5,.75)])
-        name_size = round((28 if notes else 30 if vertical else 38) * scale)
+        cap = (width*.13, height*.50, width*.74)
+        title_bottom = height*.44
     boxes = [(round(x), round(y), diameter) for x, y in positions]
-    label_fraction = .2 if vertical and count == 3 else .36 if vertical else .22 if notes else .22 if count == 3 else .28
     labels = [{"left": round(x + diameter / 2 - width * label_fraction / 2),
-               "y": round(y + diameter + height * (.016 if vertical else .025)),
+               "y": round(y + diameter + 18*scale),
                "width": round(width * label_fraction),
                "height": round(name_size * 2.6), "size": name_size}
               for x, y in positions]
+    from .media import wrapped
+    for slot, label in zip(scene["slots"], labels):
+        for size in range(label["size"], max(1, round(18*scale))-1, -1):
+            font = ImageFont.truetype(str(SANS), size)
+            text = wrapped(slot["name"] + " / speaking", font, round(label["width"]*.90))
+            if len(text) <= 2 and max(font.getlength(line) for line in text) <= label["width"]*.90:
+                label["size"] = size
+                break
+        else:
+            raise ValueError("Speaker name exceeds its separate portrait-label safe area; shorten the display name.")
     foreground = "#ffffff" if contrast("#ffffff", settings["background"]) >= contrast("#000000", settings["background"]) else "#000000"
     return {"width": width, "height": height, "vertical": vertical, "notes": notes, "boxes": boxes,
             "labels": labels, "foreground": foreground, "scale": scale,
             "caption_x": round(cap[0]), "caption_y": round(cap[1]), "caption_width": round(cap[2]),
             "caption_size": round(caption_size * scale), "title": tuple(round(v) for v in title),
+            "title_bottom": round(title_bottom),
             "guest": (round(width * (.15 if notes else .13)), round(height * (.68 if notes else .55 if vertical else .61)),
                       round(width * (.68 if notes else .74)), round(30 * scale)),
-            "wave": (round(width * .13), round(height * (.76 if notes and vertical else .855 if notes else .775 if vertical else .90)),
+            "wave": (round(width * .13), round(height * (.88 if vertical else .93)),
                      round(width * .74), round(height * (.045 if vertical else .05)))}
 
 
@@ -183,18 +224,15 @@ def title_layout(snap: dict, geometry: dict):
     notes, scale = geometry["notes"], geometry["scale"]
     text = snap["title"].upper() if notes else snap["title"]
     _, top, width = geometry["title"]
-    initial = round((26 if notes else 44) * scale)
-    if not geometry["vertical"]:
-        font = ImageFont.truetype(str(SANS if notes else SERIF), initial)
-        return font, lines(text, font, width)
-    bottom = geometry["caption_y"] if notes or not geometry["boxes"] else min(y for _,y,_ in geometry["boxes"])
-    available = bottom - top - round(24 * scale)
-    for size in range(initial, max(1, round((20 if notes else 28)*scale))-1, -1):
+    initial = round((34 if geometry["vertical"] and notes else 26 if notes else 44) * scale)
+    available = geometry["title_bottom"] - top
+    for size in range(initial, max(1, round((20 if notes else 26)*scale))-1, -1):
         font = ImageFont.truetype(str(SANS if notes else SERIF), size)
         text_lines = wrapped(text,font,width)
-        if len(text_lines)*size*1.22 <= available:
+        bottom = max(font.getbbox(line)[3] + round(i*size*1.22) for i,line in enumerate(text_lines))
+        if bottom <= available and all(font.getlength(line) <= width for line in text_lines):
             return font,text_lines
-    raise ValueError("Vertical clip/episode title exceeds its header region; shorten the title, not caption text.")
+    raise ValueError("Clip/episode title exceeds its separate header safe area; shorten the title, not caption text.")
 
 
 def plate_image(snap: dict, geometry: dict, assets: Path, logo: Path | None, at_us: int | None = None) -> Image.Image:
@@ -206,7 +244,7 @@ def plate_image(snap: dict, geometry: dict, assets: Path, logo: Path | None, at_
     draw = ImageDraw.Draw(image)
     width, height, scale = geometry["width"], geometry["height"], geometry["scale"]
     small = ImageFont.truetype(str(SANS), round(28 * scale))
-    show_y = round(height * (.17 if geometry["vertical"] else .075))
+    show_y = round(height * (.06 if geometry["vertical"] else .055))
     show_x = round(width * .10)
     if logo:
         with Image.open(logo) as artwork:
@@ -231,9 +269,9 @@ def plate_image(snap: dict, geometry: dict, assets: Path, logo: Path | None, at_
             draw.line((round(width * .08), round(height * .17), round(width * .92), round(height * .17)),
                       fill=accent, width=max(1, round(scale)))
         draw.line((round(width * .15 if geometry["vertical"] else width * .34),
-                   round(height * .72 if geometry["vertical"] else height * .64),
+                   round(height * .83 if geometry["vertical"] else height * .70),
                    round(width * .21 if geometry["vertical"] else width * .39),
-                   round(height * .72 if geometry["vertical"] else height * .64)),
+                   round(height * .83 if geometry["vertical"] else height * .70)),
                   fill=accent, width=max(2, round(5 * scale)))
     else:
         x, y, cw = geometry["caption_x"], geometry["caption_y"], geometry["caption_width"]

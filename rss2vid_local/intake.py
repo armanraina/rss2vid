@@ -128,7 +128,12 @@ def parse_feed(data: bytes, url: str) -> dict:
         raise ValueError("Feed exceeds 5,000 items")
     parsed = feedparser.parse(data)
     show = parsed.feed.get("title", "Podcast")
-    artwork = parsed.feed.get("image", {}).get("href", "")
+    channel = next((child for child in tree if child.tag.split("}")[-1] == "channel"), tree)
+    podcast_image = channel.find("{http://www.itunes.com/dtds/podcast-1.0.dtd}image")
+    standard_image = next((child for child in channel if child.tag == "image"), None)
+    standard_url = standard_image.findtext("url", "") if standard_image is not None else ""
+    artwork = ((podcast_image.get("href", "") if podcast_image is not None else "") or
+               standard_url.strip() or parsed.feed.get("image", {}).get("href", ""))
     artwork = urljoin(url, artwork) if artwork else ""
     episodes = []
     for index, item in enumerate(parsed.entries):

@@ -98,7 +98,8 @@ code { font:12px Consolas,"Courier New",Courier,monospace; overflow-wrap:anywher
 .account-settings { margin-top:20px; }
 .wordmark { font-size:28px; font-weight:700; letter-spacing:-1px; }
 .wordmark span { color:var(--cp-accent); }
-.wordmark small { font-size:10px; letter-spacing:1.4px; margin-left:16px; color:var(--cp-text-muted); }
+.wordmark strong { font:inherit; white-space:nowrap; }
+.wordmark small { display:block; font-size:10px; letter-spacing:1.4px; color:var(--cp-text-muted); }
 .privacy { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--cp-text-muted); }
 .dot { width:8px; height:8px; border-radius:50%; background:var(--cp-success); }
 .banner { padding:0 32px; }
@@ -194,3 +195,9 @@ footer { padding:24px; text-align:center; color:var(--cp-text-muted); font-size:
 .studio-editor > .transcript-editor {order:2}
 .sample-controls {align-items:end}
 .audition-status { min-height: 2.5rem; display: flex; align-items: center; gap: .6rem; }
+.person-group {border:1px solid var(--cp-border);border-radius:12px;padding:12px;min-width:0}
+.person-group .voice-map {border-top:1px solid var(--cp-border);padding-top:12px;margin-top:12px}
+.person-avatar {width:48px;height:48px;object-fit:cover;border-radius:50%}
+.voice-memory {margin-top:16px;padding:12px;border:1px solid var(--cp-border);border-radius:10px}
+.voice-memory li {margin:8px 0}
+.voice-suggestion {border-left:3px solid var(--cp-accent);padding-left:12px}

@@ -37,6 +37,12 @@ class Store:
                     feed TEXT PRIMARY KEY, revision INTEGER NOT NULL, data TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS preview_requests(
                     job_id TEXT PRIMARY KEY, snapshot TEXT NOT NULL, updated REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS voice_queries(
+                    job_id TEXT NOT NULL, speaker_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
+                    data TEXT NOT NULL, PRIMARY KEY(job_id,speaker_id));
+                CREATE TABLE IF NOT EXISTS voice_references(
+                    id TEXT PRIMARY KEY, feed TEXT NOT NULL, person_id TEXT NOT NULL,
+                    job_id TEXT NOT NULL, speaker_id TEXT NOT NULL, data TEXT NOT NULL);
             """)
             db.execute("INSERT OR IGNORE INTO show_audio VALUES(?,0,'light')", (SHOW_FEED,))
 
@@ -151,15 +157,31 @@ class Store:
                                        "speakers": job.get("speakers", []),
                                        "speaker_turns": job.get("speaker_turns", [])})
             job.update(changes)
+            for identity in previous_groups.keys() - {group["id"] for group in job.get("speakers", [])}:
+                db.execute("DELETE FROM voice_references WHERE job_id=? AND speaker_id=?", (job_id,identity))
+                db.execute("DELETE FROM voice_queries WHERE job_id=? AND speaker_id=?", (job_id,identity))
             for group in job.get("speakers", []):
                 previous = previous_groups.get(group["id"])
                 if (previous and (group["name"] != previous["name"] or not group["confirmed"])
                         and group["id"] not in confirmed_portraits):
                     group["portrait_confirmed"] = False
+                if previous and (group.get("person_id") != previous.get("person_id") or
+                                 not group.get("portrait_confirmed")):
+                    db.execute("DELETE FROM voice_references WHERE job_id=? AND speaker_id=?", (job_id,group["id"]))
             if "speakers" in changes and job.get("visual"):
+                from .visuals import featured_people, person_key
                 minor = {g["id"] for g in job["speakers"] if g.get("not_main")}
-                job["visual"] = {**job["visual"], "featured":
-                    [identity for identity in job["visual"].get("featured", []) if identity not in minor]}
+                groups = {g["id"]:g for g in job["speakers"]}
+                eligible = featured_people(job)
+                selected = []
+                for identity in job["visual"].get("featured", []):
+                    if identity in minor:
+                        identity = next((other for other in eligible if
+                                         person_key(groups[other]) == person_key(groups[identity])), "")
+                        if not identity:
+                            continue
+                    selected.append(identity)
+                job["visual"] = {**job["visual"], "featured":selected}
             if job.get("speakers") or job.get("speaker_turns") or any(c.get("speaker_id") for c in job["cues"]):
                 from .speakers import assign_cues, resolve_speakers
                 if "speaker_turns" in changes or "cues" in changes:

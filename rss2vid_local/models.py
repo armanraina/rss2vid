@@ -189,6 +189,7 @@ class Edit(Contract):
     visual: Visual | None = None
     audio_mode: EpisodeAudioMode | None = None
     show_branding: Literal["show", "episode"] | None = None
+    icon_mode: Literal["auto", "custom", "none"] | None = None
 
 
 def validate_edit(cues: list[Cue], clips: list[Clip], duration: int):

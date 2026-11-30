@@ -71,6 +71,11 @@ def _run_task(root: Path, task_id: str):
             transcribe(store, job, progress)
         elif task["kind"] == "diarize":
             diarize(store, job, progress)
+        elif task["kind"] in ("voice-reference","voice-match"):
+            from .voice_matching import analyze
+            if inputs["revision"] != job["revision"]:
+                raise ValueError("Episode changed; request the local voice analysis again")
+            analyze(store,job,progress,speaker_id=inputs.get("speaker_id") or None,consent=inputs.get("consent",False))
         elif task["kind"] == "render":
             render(store, job, inputs["snapshot"], progress)
             if inputs.get("auto_preview"):

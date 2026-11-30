@@ -5,7 +5,7 @@ from PIL import Image
 
 from rss2vid_local.models import Visual, file_hash
 from rss2vid_local.pipeline import snapshot
-from rss2vid_local.visuals import scene, layout, plate_image, speaking_events, validate_assets
+from rss2vid_local.visuals import scene, layout, plate_image, speaking_events, validate_assets, title_layout
 from test_visuals import job, A, B, G, at
 
 
@@ -85,3 +85,74 @@ def test_only_visible_photo_changes_invalidate_photo_only_snapshot(tmp_path):
     assert snapshot(value,"episode",False)!=before
     value["speakers"][0]["portrait_confirmed"]=False
     assert snapshot(value,"episode",False)==before
+
+
+def test_saved_person_fragments_share_one_tile_and_restore_crowded_person(tmp_path):
+    value = job()
+    for index in range(3):
+        photo(value, index, tmp_path)
+    fragment = {**value["speakers"][0], "id": "f"*32, "label": "Speaker 4"}
+    value["speakers"].insert(1, fragment)
+    value["speakers"][0]["person_id"] = fragment["person_id"] = "1"*32
+    value["speakers"][2]["person_id"] = "2"*32
+    value["speakers"][3]["person_id"] = "3"*32
+    value["visual"]["featured"] = [A, B, fragment["id"]]
+    value["speaker_turns"] = [
+        {"id": "1"*32, "start_us": 0, "end_us": 4_000_000, "speaker_id": A},
+        {"id": "2"*32, "start_us": 2_000_000, "end_us": 6_000_000, "speaker_id": fragment["id"]},
+        {"id": "3"*32, "start_us": 6_000_000, "end_us": 9_000_000, "speaker_id": G},
+    ]
+    value["cues"] = [{"start_us": 2_000_000, "end_us": 4_000_000, "text": "Both fragments.",
+                     "speaker_id": "", "speaker_warning": "Mixed speech"}]
+    before = copy.deepcopy(value)
+    content = scene(value, 0, value["duration_us"])
+    assert [slot["name"] for slot in content["slots"]] == ["Ari", "Bo", "Guest"]
+    assert at(content, 1_000_000)["active"] == [0]
+    assert at(content, 3_000_000)["active"] == [0]
+    assert at(content, 5_000_000)["active"] == [0]
+    assert at(content, 7_000_000)["active"] == [2]
+    assert value == before
+    value["speakers"][3]["not_main"] = True
+    assert len(scene(value, 0, value["duration_us"])["slots"]) == 2
+    value["speakers"][1]["not_main"] = True
+    assert at(scene(value, 0, value["duration_us"]), 5_000_000)["active"] == []
+    value["speakers"][0]["not_main"] = True
+    value["speakers"][3]["not_main"] = False
+    assert [slot["name"] for slot in scene(value,0,value["duration_us"])["slots"]] == ["Bo","Guest"]
+
+
+def test_shared_name_or_photo_without_confirmed_person_id_is_not_identity(tmp_path):
+    value = job()
+    photo(value, 0, tmp_path)
+    value["speakers"][1].update(name="Ari", portrait=value["speakers"][0]["portrait"],
+                                portrait_confirmed=True)
+    assert len(scene(value, 0, value["duration_us"])["slots"]) == 2
+
+
+@pytest.mark.parametrize("preset", ["studio_ring", "margin_notes"])
+@pytest.mark.parametrize("dimensions", [(1920,1080), (960,540), (1080,1920), (540,960)])
+@pytest.mark.parametrize("count", [0,1,2,3])
+def test_measured_title_rim_and_name_regions_are_separate(preset, dimensions, count, tmp_path):
+    value = job()
+    value["title"] = "Housing affordability and the future of Canadian cities: a conversation with Dr. Thomas Davidoff about supply, demand and the policies that shape where we live"
+    value["visual"] = Visual(preset=preset, featured=[A,B,G][:count]).model_dump()
+    for index in range(count):
+        photo(value, index, tmp_path)
+    if count:
+        value["speakers"][0]["name"] = "Dr. Thomas Davidoff"
+    snap = snapshot(value, "episode", False)
+    geometry = layout(snap["scene"], *dimensions)
+    font, text = title_layout(snap, geometry)
+    tx, ty, tw = geometry["title"]
+    ink_bottom = ty + max(font.getbbox(line)[3] + round(i*font.size*1.22) for i,line in enumerate(text))
+    assert ink_bottom <= geometry["title_bottom"]
+    title_box = (tx, ty, tx+tw, ink_bottom)
+    for (x,y,size), label in zip(geometry["boxes"], geometry["labels"]):
+        rim = round(32*geometry["scale"])
+        box = (x-rim, y-rim, x+size+rim, label["y"]+label["height"])
+        assert box[0] >= 0 and box[2] <= dimensions[0]
+        assert box[1] >= 0 and box[3] < geometry["wave"][1]
+        assert (title_box[2] + 8*geometry["scale"] <= box[0] or
+                title_box[0] >= box[2] + 8*geometry["scale"] or
+                title_box[3] + 8*geometry["scale"] <= box[1])
+    assert plate_image(snap, geometry, tmp_path, None, 2_000_000).size == dimensions

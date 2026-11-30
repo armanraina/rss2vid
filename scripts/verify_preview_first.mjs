@@ -1,10 +1,29 @@
 import {createRequire} from "node:module";
+import {mkdirSync} from "node:fs";
+import {resolve} from "node:path";
 const require=createRequire(new URL("../web/package.json",import.meta.url));
 const {chromium,expect}=require("@playwright/test");
 const browser=await chromium.launch();
 const page=await browser.newPage({viewport:{width:1440,height:1100}});
 const errors=[];
+const output=resolve(".rss2vid","preview-first-ui");
+mkdirSync(output,{recursive:true});
 page.on("pageerror",error=>errors.push(error.message));
+async function productName(state) {
+  await expect(page).toHaveTitle("RSS2Vid Studio");
+  for(const width of [1440,320]) {
+    await page.setViewportSize({width,height:1100});
+    await page.evaluate(()=>window.scrollTo(0,0));
+    const name=page.locator(".wordmark strong");
+    await expect(name).toHaveText("RSS2Vid Studio");
+    await expect(name).toBeVisible();
+    const box=await name.boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x+box.width).toBeLessThanOrEqual(width);
+    await page.screenshot({path:resolve(output,`${state}-${width}.png`)});
+  }
+  await page.setViewportSize({width:1440,height:1100});
+}
 const feed="https://example.org/preview-fixture/feed";
 const person={id:"c".repeat(32),name:"Ari",portrait:"d".repeat(64)+".png",rights_confirmed:true};
 const profile={feed,revision:1,rights_confirmed:true,people:[person],brand:null,visual:null};
@@ -13,6 +32,7 @@ const episode={feed,guid:"synthetic-ui-only",title:"Synthetic preview fixture",s
   enclosures:[{url:"https://example.org/fixture.mp3",type:"audio/mpeg",length:"1000"}]};
 let job;
 let selections=0, mappings=0, saves=0, batches=0;
+const previous=new Map();
 const reply=(route,data)=>route.fulfill({contentType:"application/json",body:JSON.stringify(data)});
 await page.route("**/api/**",async route=>{
   const request=route.request(),url=new URL(request.url()),path=url.pathname,method=request.method();
@@ -35,7 +55,7 @@ await page.route("**/api/**",async route=>{
     selections++;
     job={id:"a".repeat(32),title:episode.title,episode,revision:0,transcript_revision:0,language:"en",
       stage:"Editable",source:"fixture.audio",duration_us:80e6,
-      brand:{show:episode.show,accent:"#83e6c2",logo:""},clips:[],artifacts:[],
+      brand:{show:episode.show,accent:"#83e6c2",logo:"d".repeat(64)+".png"},icon_mode:"auto",clips:[],artifacts:[],
       tasks:[{id:"fixture-task",kind:"workflow",status:"running",progress:.8,message:"Rendering first preview",cancel:0}],
       cues:[{id:"f".repeat(32),start_us:2e6,end_us:70e6,text:"The original script paragraph.",speaker:"Speaker 1",
         speaker_id:"b".repeat(32),confirmed:false,warning:""}],
@@ -51,9 +71,19 @@ await page.route("**/api/**",async route=>{
   if(path.endsWith("/sample-window"))return reply(route,{start_us:2e6,end_us:12e6});
   if(path.endsWith("/cover-colors"))return reply(route,{colors:[],image:"",message:"Synthetic fixture: no cover"});
   if(path.endsWith("/people/assign")){
-    expect(request.postDataJSON().person_id).toBe(person.id);mappings++;
-    job={...job,revision:job.revision+1,speakers:[{...job.speakers[0],name:"Ari",confirmed:true,
-      person_id:person.id,portrait:person.portrait,portrait_confirmed:true}]};
+    const body=request.postDataJSON(),target=profile.people.find(person=>person.id===body.person_id);
+    previous.set(body.speaker_id,structuredClone(job.speakers.find(group=>group.id===body.speaker_id)));
+    mappings++;
+    job={...job,revision:job.revision+1,voice_undo:[body.speaker_id],
+      speakers:job.speakers.map(group=>group.id!==body.speaker_id?group:target?
+        {...group,name:target.name,confirmed:true,person_id:target.id,portrait:target.portrait,portrait_confirmed:true}:
+        {...group,person_id:"",portrait:"",portrait_confirmed:false})};
+    return reply(route,job);
+  }
+  if(path.endsWith("/people/undo")){
+    const body=request.postDataJSON(),prior=previous.get(body.speaker_id);
+    expect(prior).toBeTruthy();
+    job={...job,revision:job.revision+1,speakers:job.speakers.map(group=>group.id===body.speaker_id?prior:group)};
     return reply(route,job);
   }
   if(path===`/api/jobs/${job?.id}`){
@@ -70,12 +100,14 @@ await page.route("**/api/**",async route=>{
 });
 try {
   await page.goto(process.argv[2]||"http://127.0.0.1:8792");
+  await productName("feed");
   await page.getByLabel("RSS feed",{exact:true}).fill(feed);
   await page.getByRole("button",{name:"Load episode list",exact:true}).click();
   await expect(page.getByRole("checkbox",{name:`Select ${episode.title}`,exact:true})).toBeVisible();
   await page.getByRole("checkbox",{name:`Select ${episode.title}`,exact:true}).check();
   await page.getByRole("button",{name:"Start preview",exact:true}).click();
   await expect(page.getByRole("heading",{name:"Your video preview",exact:true})).toBeVisible();
+  await productName("episode");
   await expect(page.getByRole("button",{name:"Assign Ari to Speaker 1",exact:true})).toBeEnabled();
   await expect(page.getByLabel("Script paragraph 1", {exact:true})).not.toBeVisible();
   await expect(page.getByText("Transcribe locally",{exact:true})).not.toBeVisible();
@@ -91,8 +123,41 @@ try {
   await page.getByRole("checkbox",{name:"Select Synthetic second fixture",exact:true}).check();
   await page.getByRole("button",{name:"Queue local batch",exact:true}).click();
   await expect.poll(()=>batches).toBe(1);
+  expect(job.brand.logo).toBeTruthy();expect(job.icon_mode).toBe("auto");
+  job.tasks=[];
+  Object.assign(person,{name:"Dr. Thomas Davidoff"});
+  profile.people.push({id:"1".repeat(32),name:"Arman",portrait:person.portrait,rights_confirmed:true},
+    {id:"2".repeat(32),name:"Akhil",portrait:person.portrait,rights_confirmed:true});
+  job={...job,revision:job.revision+1,speakers:["b","3","4","6"].map((id,index)=>{
+    const saved=profile.people[[0,0,1,2][index]];
+    return {id:id.repeat(32),label:`Speaker ${[1,3,4,6][index]}`,name:saved.name,person_id:saved.id,
+      portrait:saved.portrait,confirmed:true,portrait_confirmed:true};
+  })};
+  job.speaker_summaries=job.speakers.map(group=>({...group,total_us:90e6,turn_count:1,samples:[
+    {turn_id:"e".repeat(32),start_us:2e6,end_us:5e6,overlap:false}]}));
+  job.visual.featured=["b".repeat(32),"4".repeat(32),"3".repeat(32)];
+  const guest=page.getByRole("region",{name:"Matched person Dr. Thomas Davidoff",exact:true});
+  const host=page.getByRole("region",{name:"Matched person Arman",exact:true});
+  await expect(guest).toHaveCount(1);
+  await expect(guest.getByText("2 voice fragments / one person",{exact:true})).toBeVisible();
+  await expect(page.getByRole("region",{name:"Matched person Akhil",exact:true})).toBeVisible();
+  await expect(guest.getByRole("button",{name:"Listen to Speaker 3",exact:true})).toBeEnabled();
+  await page.getByLabel("Person for Speaker 3",{exact:true}).selectOption(profile.people[1].id);
+  await expect(host.getByText("2 voice fragments / one person",{exact:true})).toBeVisible();
+  await page.getByLabel("Person for Speaker 3",{exact:true}).selectOption("");
+  await expect(page.getByRole("button",{name:"Assign Dr. Thomas Davidoff to Speaker 3",exact:true})).toHaveText("Group with Dr. Thomas Davidoff");
+  await page.getByRole("button",{name:"Undo last assignment for Speaker 3",exact:true}).click();
+  await expect(host.getByText("2 voice fragments / one person",{exact:true})).toBeVisible();
+  await page.getByLabel("Person for Speaker 3",{exact:true}).selectOption("");
+  job={...job,revision:job.revision+1,voice_matching:{enabled:true,references:[],cached_groups:1,suggestions:[
+    {speaker_id:"3".repeat(32),person_id:person.id,name:person.name,similarity:.8,margin:.3,recurring_host:false}]}};
+  const confirm=page.getByRole("button",{name:"Confirm suggested Dr. Thomas Davidoff for Speaker 3",exact:true});
+  await expect(confirm).toBeVisible();
+  expect(job.speakers[1].person_id).toBe("");
+  await confirm.click();
+  await expect(guest.getByText("2 voice fragments / one person",{exact:true})).toBeVisible();
   expect(errors).toEqual([]);
-  console.log("Warm flow: load feed, select episode, Start preview, map person while encoding (4 actions). Script hidden, editable with timing/IDs preserved; multiselect queues local batch, no upload.");
+  console.log("Warm flow: 4 actions, automatic RSS icon. Hidden script preserves timing/IDs; local batch, grouped duplicate fragments, third-person visibility, reassignment, separation, undo and explicit acoustic confirmation passed. No upload.");
 } catch(error) {
   console.error("Browser errors:",errors);
   console.error((await page.locator("body").innerText()).slice(0,6000));

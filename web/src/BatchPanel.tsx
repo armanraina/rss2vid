@@ -18,7 +18,7 @@ function Enrollment({feed,refresh}:{feed:string;refresh:()=>void}) {
     try {
       const {channel} = await api<{channel:Channel|null}>("/youtube/status");
       setChannel(channel);
-      if (!channel) setMessage("Connect your YouTube channel in Studio first.");
+      if (!channel) setMessage("In RSS2Vid Studio, open Publishing settings / YouTube account / Connect YouTube first.");
     } catch (e) {setMessage(errorText(e));} finally {setBusy(false);}
   }
   async function enroll() {

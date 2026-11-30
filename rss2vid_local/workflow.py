@@ -49,6 +49,14 @@ def prepare_episode(store, job_id: str, progress, *, final: bool = False,
         progress(0, "Downloading the consented local " + ("speech" if name == "model.json" else "voice") + " model")
         download(store.root)
     job = store.get(job_id)
+    from .profiles import prepare_feed_icon
+    prepared = prepare_feed_icon(store,job)
+    if prepared != job:
+        store.save_pipeline(prepared)
+        if prepared.get("show_branding") == "show":
+            from .profiles import remember_branding
+            remember_branding(store,prepared)
+        job = prepared
     if not job["source"]:
         if not job.get("visual"):
             job["visual"] = Visual(preset="studio_ring").model_dump()

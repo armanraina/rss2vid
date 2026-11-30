@@ -2,12 +2,13 @@
 import json
 import re
 import shutil
+from http.client import HTTPException
 
 from pydantic import Field
 
-from .audio import show_key
+from .audio import SHOW_FEED, show_key
 from .images import save_image
-from .models import Brand, Contract, Crop, Visual, digest, file_hash, identifier
+from .models import Brand, Contract, Crop, Speaker, Visual, digest, file_hash, identifier
 
 
 class Person(Contract):
@@ -16,6 +17,7 @@ class Person(Contract):
     portrait: str = Field(pattern=r"^[a-f0-9]{64}\.png$")
     rights_confirmed: bool
     crop: Crop = Field(default_factory=Crop)
+    recurring_host: bool = False
 
 
 def profile_dir(store, feed: str):
@@ -27,6 +29,10 @@ def _read(db, feed: str):
     row = db.execute("SELECT revision,data FROM show_profiles WHERE feed=?", (key,)).fetchone()
     value = json.loads(row["data"]) if row else {
         "rights_confirmed": False, "brand": None, "visual": None, "people": []}
+    value.setdefault("voice_matching_enabled",False)
+    for person in value["people"]:
+        person.setdefault("recurring_host",key == SHOW_FEED and
+                          person["name"].split()[0].casefold() in ("arman","akhil"))
     return {**value, "feed": key, "revision": row["revision"] if row else 0}
 
 
@@ -65,15 +71,24 @@ def _copy_asset(source, target, name):
 def remember_branding(store, job: dict):
     brand = Brand(**job["brand"]).model_dump()
     visual = Visual(**{**job.get("visual", {}), "featured": []}).model_dump()
+    icon_mode = job.get("icon_mode", "custom" if brand["logo"] else "auto")
     if brand["logo"]:
         _copy_asset(store.job_dir(job["id"]) / "assets",
                     profile_dir(store, job["episode"]["feed"]) / "assets", brand["logo"])
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
         value = _read(db, job["episode"]["feed"])
-        if (value["brand"], value["visual"]) != (brand, visual):
-            value.update(brand=brand, visual=visual)
-            _write(db, value)
+        previous_mode = value.get("icon_mode", "custom" if value["brand"] and value["brand"]["logo"] else "auto")
+        if (value["brand"], value["visual"], previous_mode) != (brand, visual, icon_mode):
+            cache_only = (previous_mode == icon_mode == "auto" and value["brand"] is not None
+                          and {**value["brand"],"logo":brand["logo"]} == brand and value["visual"] == visual)
+            value.update(brand=brand, visual=visual, icon_mode=icon_mode)
+            if cache_only:
+                # Resolving an already-chosen automatic icon is not a new daily-upload settings choice.
+                data = {key:item for key,item in value.items() if key not in ("feed","revision")}
+                db.execute("UPDATE show_profiles SET data=? WHERE feed=?", (json.dumps(data),value["feed"]))
+            else:
+                _write(db, value)
 
 
 def apply_show_profile(store, job: dict) -> dict:
@@ -86,7 +101,47 @@ def apply_show_profile(store, job: dict) -> dict:
     if profile["visual"]:
         job["visual"] = Visual(**{**profile["visual"], "featured": []}).model_dump()
     job["show_branding"] = "show"
+    job["icon_mode"] = profile.get("icon_mode", "custom" if profile["brand"] and profile["brand"]["logo"] else "auto")
     return job
+
+
+def prepare_feed_icon(store, job: dict, *, explicit=False) -> dict:
+    import base64
+    import logging
+    from .cover import cached_cover, save_cover
+    from .intake import stream_download
+    mode = job.get("icon_mode", "custom" if job["brand"]["logo"] else "auto")
+    profile = get_show_profile(store,job["episode"]["feed"])
+    if mode != "auto" or job["brand"]["logo"] or not profile["rights_confirmed"]:
+        return job
+    if job.get("show_branding", "episode") == "episode" and not explicit:
+        return job
+    directory = profile_dir(store,job["episode"]["feed"])
+    directory.mkdir(parents=True,exist_ok=True)
+    temporary = directory/f"feed-icon-{identifier()}.partial"
+    try:
+        cached = None
+        for candidate in (directory,store.job_dir(job["id"])):
+            if (candidate/"cover-colors.json").is_file():
+                try:
+                    cached = cached_cover(candidate)
+                    break
+                except ValueError as error:
+                    logging.getLogger(__name__).warning("Rebuilding unusable local RSS icon cache: %s",error)
+        if cached is None:
+            artwork = job["episode"].get("artwork","")
+            if not artwork:
+                return {**job,"icon_notice":"This RSS channel has no icon; continuing with the typographic layout."}
+            stream_download(artwork,temporary,10*1024*1024,60)
+            cached = save_cover(directory,temporary.read_bytes())
+        data = base64.b64decode(cached["image"].partition(",")[2])
+        filename = save_image(store.job_dir(job["id"])/"assets",data)
+        return {**job,"brand":{**job["brand"],"logo":filename},"icon_mode":"auto","icon_notice":""}
+    except (ValueError,OSError,HTTPException) as error:
+        logging.getLogger(__name__).warning("Optional RSS icon unavailable for job %s: %s",job["id"],error)
+        return {**job,"icon_notice":f"RSS icon unavailable: {error}. Continuing without an icon."}
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def add_person(store, feed: str, name: str, data: bytes, rights_confirmed: bool, *, crop=None) -> dict:
@@ -95,7 +150,9 @@ def add_person(store, feed: str, name: str, data: bytes, rights_confirmed: bool,
     if not name.strip() or name.strip().casefold() == "unknown":
         raise ValueError("Enter this person's name after listening, or leave the voice without a photo")
     portrait = save_image(profile_dir(store, feed) / "assets", data, portrait=True)
-    person = Person(name=name, portrait=portrait, rights_confirmed=True, crop=Crop(**(crop or {}))).model_dump()
+    person = Person(name=name, portrait=portrait, rights_confirmed=True, crop=Crop(**(crop or {})),
+                    recurring_host=show_key(feed) == SHOW_FEED and
+                    name.split()[0].casefold() in ("arman","akhil")).model_dump()
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
         value = _read(db, feed)
@@ -120,7 +177,20 @@ def remove_person(store, feed: str, revision: int, person_id: str):
         if not any(person["id"] == person_id for person in value["people"]):
             raise ValueError("Choose a saved person in this podcast")
         value["people"] = [person for person in value["people"] if person["id"] != person_id]
+        db.execute("DELETE FROM voice_references WHERE feed=? AND person_id=?", (value["feed"],person_id))
         _write(db, value)
+
+
+def _retarget_selection(job, groups, speaker_id):
+    visual = Visual(**job.get("visual", {"preset":"studio_ring"})).model_dump()
+    current = next(g for g in job["speakers"] if g["id"] == speaker_id)
+    replacement = next(g for g in groups if g["id"] == speaker_id)
+    if current.get("person_id") != replacement.get("person_id"):
+        substitute = next((g["id"] for g in groups if g["id"] != speaker_id and current.get("person_id")
+                           and g.get("person_id") == current["person_id"] and not g.get("not_main")
+                           and g.get("portrait_confirmed")), "")
+        visual["featured"] = [substitute if identity == speaker_id else identity for identity in visual["featured"]]
+    return visual
 
 
 def assign_person(store, job_id: str, revision: int, speaker_id: str, person_id: str) -> dict:
@@ -137,10 +207,42 @@ def assign_person(store, job_id: str, revision: int, speaker_id: str, person_id:
     _copy_asset(profile_dir(store, profile["feed"]) / "assets",
                 store.job_dir(job_id) / "assets", person["portrait"])
     groups = [{**group, "person_id": person_id, "name": person["name"], "confirmed": True,
-               "portrait": person["portrait"], "portrait_confirmed": True, "crop": person["crop"],
-               "not_main": False} if group["id"] == speaker_id else group for group in job["speakers"]]
-    visual = Visual(**job.get("visual", {"preset": "studio_ring"})).model_dump()
-    if speaker_id not in visual["featured"] and len(visual["featured"]) < 3:
-        visual["featured"].append(speaker_id)
+               "portrait": person["portrait"], "portrait_confirmed": True, "crop": person["crop"]}
+              if group["id"] == speaker_id else group for group in job["speakers"]]
+    visual = _retarget_selection(job,groups,speaker_id)
+    from .visuals import featured_people
+    visual["featured"] = featured_people({**job, "speakers": groups, "visual": visual}, [speaker_id])
     return store.edit(job_id, revision, {"speakers": groups, "visual": visual},
                       confirmed_portraits={speaker_id})
+
+
+def previous_assignment(job, speaker_id):
+    current = next((g for g in job.get("speakers", []) if g["id"] == speaker_id), None)
+    if current:
+        for entry in reversed(job.get("history", [])):
+            previous = next((g for g in entry.get("speakers", []) if g["id"] == speaker_id), None)
+            if previous is not None and previous.get("person_id", "") != current.get("person_id", ""):
+                return previous
+    return None
+
+
+def replace_assignment(store, job_id, revision, speaker_id, *, undo=False):
+    job = store.get(job_id)
+    current = next((g for g in job.get("speakers", []) if g["id"] == speaker_id), None)
+    if not current:
+        raise ValueError("Detected voice no longer exists; reload before mapping")
+    replacement = {**current, "person_id": "", "portrait": "", "portrait_confirmed": False}
+    if undo:
+        previous = previous_assignment(job, speaker_id)
+        if previous is None:
+            raise ValueError("No previous assignment exists for this voice fragment")
+        previous = Speaker(**previous).model_dump()
+        replacement = {**current, **{key:previous[key] for key in
+                       ("person_id","name","confirmed","portrait","portrait_confirmed","crop")}}
+    groups = [replacement if g["id"] == speaker_id else g for g in job["speakers"]]
+    visual = _retarget_selection(job,groups,speaker_id)
+    from .visuals import featured_people
+    visual["featured"] = featured_people({**job, "speakers": groups, "visual": visual},
+                                         [speaker_id] if undo else [])
+    return store.edit(job_id, revision, {"speakers": groups, "visual": visual},
+                      confirmed_portraits={speaker_id} if undo else frozenset())

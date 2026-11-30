@@ -183,16 +183,36 @@ function App() {
   const visibleTurns = job?.speaker_turns?.filter(t => speakerFilter === "all" ||
     (speakerFilter === "unknown" ? !t.speaker_id : speakerFilter === "uncertain" ?
       uncertainTurn(t) : t.speaker_id === speakerFilter)) || [];
+  const speakerKey=(id:string)=>{
+    const speaker=job?.speakers?.find(group=>group.id===id);
+    return speaker?.person_id && speaker.confirmed && speaker.name && speaker.portrait && speaker.portrait_confirmed?
+      `person:${speaker.person_id}`:`group:${id}`;
+  };
+  const requested=(job?.visual?.featured || []).filter(Boolean).map(id=>{
+    const group=job?.speakers?.find(speaker=>speaker.id===id);
+    return group?.not_main?job?.speakers?.find(other=>!other.not_main &&
+      speakerKey(other.id)===speakerKey(id))?.id || "":id;
+  }).filter(Boolean);
+  const featured=requested.filter((id,index)=>requested.findIndex(other=>speakerKey(other)===speakerKey(id))===index);
+  const originalKeys=(job?.visual?.featured || []).filter(Boolean).map(speakerKey);
+  if(new Set(originalKeys).size<originalKeys.length) {
+    for(const group of job?.speakers || []) {
+      if(featured.length<3 && group.person_id && group.confirmed && group.portrait_confirmed &&
+        group.name && group.portrait && !group.not_main && !featured.some(id=>speakerKey(id)===speakerKey(group.id))) {
+        featured.push(group.id);
+      }
+    }
+  }
 
   return <div className="studio">
     <header className="topbar">
-      <div className="wordmark">rss<span>2</span>vid <small>LOCAL REVIEW STUDIO</small></div>
+      <div className="wordmark"><strong>RSS2Vid <span>Studio</span></strong><small>LOCAL REVIEW &amp; PUBLISHING</small></div>
       <div className="privacy"><span className="dot" /> Local creation. You control publishing.</div>
     </header>
     <div className="banner" aria-live="polite">
       {error && <div role="alert" className="error">{error}</div>}
       {notice && <div className="success">{notice}</div>}
-      {!ready && !error && <p>Connecting to your local review studio...</p>}
+      {!ready && !error && <p>Connecting to RSS2Vid Studio...</p>}
     </div>
     {ready && <div className="shell">
       <aside className="sidebar">
@@ -400,14 +420,15 @@ function App() {
                       {...s,name:e.target.value,confirmed:!!e.target.value.trim(),portrait_confirmed:false}:s)});
                   }} /></label>
                 <label className="check"><input type="checkbox" aria-label={`Main speaker in video: ${group.label}`}
-                  checked={!!job.visual?.featured.includes(group.id)} disabled={busy || !!group.not_main}
+                  checked={!group.not_main && featured.some(id=>speakerKey(id)===speakerKey(group.id))}
+                  disabled={busy || !!group.not_main}
                   onChange={e=>{
                     const visual=job.visual || classicVisual;
-                    if(e.target.checked && visual.featured.filter(Boolean).length>=3) {
+                    if(e.target.checked && featured.length>=3) {
                       void action(async()=>{throw new Error("Choose at most three main speakers; remove one first.");});return;
                     }
                     change({visual:{...visual,featured:e.target.checked?
-                      [...visual.featured.filter(Boolean),group.id]:visual.featured.filter(id=>id!==group.id)}});
+                      [...featured,group.id]:featured.filter(id=>speakerKey(id)!==speakerKey(group.id))}});
                   }} />Main speaker in video</label>
                 {job.visual?.featured.includes(group.id)&&(!group.portrait||!group.portrait_confirmed||
                   !group.confirmed||!group.name)&&<p className="muted">
@@ -415,7 +436,9 @@ function App() {
                 <label className="check"><input type="checkbox" aria-label={`Not a main speaker: ${group.label}`}
                   checked={!!group.not_main} onChange={e=>change({
                     speakers:job.speakers?.map(s=>s.id===group.id?{...s,not_main:e.target.checked}:s),
-                    ...(e.target.checked && job.visual ? {visual:{...job.visual,featured:job.visual.featured.filter(id=>id!==group.id)}}:{})
+                    ...(e.target.checked && job.visual ? {visual:{...job.visual,featured:featured.map(id=>id===group.id?
+                      job.speakers?.find(other=>other.id!==group.id && !other.not_main &&
+                        speakerKey(other.id)===speakerKey(group.id))?.id || "":id).filter(Boolean)}}:{})
                   })} />Not a main speaker</label>
                 <details className="portrait-review"><summary>Local portrait / shared crop</summary>
                   <p className="muted">Name the voice after listening; naming saves automatically. Photos are local, rights-cleared and supplied by you.
@@ -651,15 +674,17 @@ function App() {
               void action(async()=>{
                 const form=new FormData();form.append("file",file);
                 const result=await api<{logo:string}>(`/jobs/${job.id}/logo`,{method:"POST",body:form});
-                change({brand:{...job.brand,logo:result.logo}});
+                change({brand:{...job.brand,logo:result.logo},icon_mode:"custom"});
               });
             }} /></label>
-            <p>{job.brand.logo?"Logo selected; saved automatically.":"No logo; clean typographic layout."}</p>
-            <button className="quiet" onClick={()=>change({brand:{...job.brand,logo:""}})}>Remove logo</button>
-            {feed?.artwork && <button disabled={busy} onClick={()=>void action(async()=>{
-              const result=await post<{logo:string}>(`/jobs/${job.id}/artwork`,{url:feed.artwork});
-              change({brand:{...job.brand,logo:result.logo}});
-            })}>Use selected feed artwork (permission required)</button>}
+            <p>{job.icon_mode==="auto"?"Podcast icon: automatic RSS channel artwork.":
+              job.brand.logo?"Custom icon selected; saved automatically.":"No icon; clean typographic layout."}</p>
+            {job.icon_notice && <p className="muted">{job.icon_notice}</p>}
+            <button className="quiet" onClick={()=>change({brand:{...job.brand,logo:""},icon_mode:"none"})}>Remove logo</button>
+            <button disabled={busy} onClick={()=>void action(async()=>{
+              const saved=await editor.flush();if(!saved)return;
+              editor.receive(await post<Job>(`/jobs/${saved.id}/feed-icon`,{revision:saved.revision}));
+            })}>Use RSS icon automatically</button>
           </section>}
           {tab==="review" && <section className="panel">
             <h2>Review what will actually leave the studio</h2><p className="muted">Final encoded files are authoritative. Samples cannot be approved. Changing inputs makes previous versions stale.</p>

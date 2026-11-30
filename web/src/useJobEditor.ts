@@ -3,7 +3,7 @@ import {api,ApiError,Job} from "./types";
 
 const fields=(job:Job)=>({title:job.title,language:job.language,cues:job.cues,clips:job.clips,
   brand:job.brand,speakers:job.speakers,visual:job.visual,audio_mode:job.audio_mode || "inherit",
-  show_branding:job.show_branding || "episode"});
+  show_branding:job.show_branding || "episode",icon_mode:job.icon_mode});
 const key=(id:string)=>`rss2vid:draft:${id}`;
 
 export function useJobEditor(onError:(message:string)=>void) {
@@ -47,7 +47,8 @@ export function useJobEditor(onError:(message:string)=>void) {
           !Array.isArray(saved.fields.cues) || !Array.isArray(saved.fields.clips) || !saved.fields.brand ||
           (saved.fields.speakers!==undefined && !Array.isArray(saved.fields.speakers)) ||
           (saved.fields.visual && !Array.isArray(saved.fields.visual.featured)) || Object.keys(saved.fields).some(
-            field=>!["title","language","cues","clips","brand","speakers","visual","audio_mode","show_branding"].includes(field)) ||
+            field=>!["title","language","cues","clips","brand","speakers","visual","audio_mode","show_branding","icon_mode"].includes(field)) ||
+          (saved.fields.icon_mode!==undefined && !["auto","custom","none"].includes(saved.fields.icon_mode)) ||
           (saved.fields.show_branding!==undefined && !["show","episode"].includes(saved.fields.show_branding)) ||
           (saved.fields.audio_mode!==undefined &&
             !["inherit","original","light"].includes(saved.fields.audio_mode)))

@@ -34,6 +34,25 @@ def test_show_artwork_is_retained_with_selected_episode():
     assert result["episodes"][0]["artwork"]==result["artwork"]
 
 
+@pytest.mark.parametrize("art", [
+    '<image><url>standard.jpg</url></image>',
+    '<itunes:image href="standard.jpg"/>',
+])
+def test_channel_image_formats_do_not_pick_episode_artwork(art):
+    feed = ('<rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel><title>Show</title>'
+            +art+'<item><title>Episode</title><itunes:image href="episode.jpg"/>'
+            '<enclosure url="https://example.org/a.mp3" type="audio/mpeg"/></item></channel></rss>')
+    result = parse_feed(feed.encode(),"https://example.org/feed")
+    assert result["artwork"] == "https://example.org/standard.jpg"
+
+
+def test_itunes_channel_icon_takes_precedence_over_standard_thumbnail():
+    feed = b"""<rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel>
+    <itunes:image href="podcast.jpg"/><image><url>small.jpg</url></image>
+    <item><title>Episode</title></item></channel></rss>"""
+    assert parse_feed(feed,"https://example.org/feed")["artwork"] == "https://example.org/podcast.jpg"
+
+
 def test_entities_are_rejected():
     with pytest.raises(ValueError, match="DTD"):
         parse_feed(b'<!DOCTYPE rss [<!ENTITY x "boom">]><rss/>', "https://example.org")

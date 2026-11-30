@@ -15,7 +15,7 @@
    speech model (~486 MB, MIT); optionally choose **3** for local speaker detection
    (~47 MB, MIT segmentation + Apache-2.0 embedding). Choose **0** to exit.
    Nothing downloads merely by opening Studio. Setup sends no recording or transcript.
-4. Double-click **Start Studio.cmd**. Your default browser opens the real review studio at
+4. Double-click **Start Studio.cmd**. Your default browser opens **RSS2Vid Studio** at
    **http://127.0.0.1:8766/**; you can also open that address yourself. Leave the console
    open. To stop, wait for current tasks to finish, then press **Enter** in that console.
    Closing the browser alone does not stop jobs.
@@ -38,6 +38,31 @@ people; the app never guesses a face from a group number. An existing confirmed
 photo can be saved for future use with the matching **Save ... for this podcast**
 button. Consecutive edits coalesce short preview renders; they do not approve or
 upload anything. Opening an old project does not start processing.
+
+With artwork permission saved, channel-level RSS artwork becomes the default icon
+automatically and is cached across episodes, without changing your accent. Custom
+icons, **Remove logo** and episode overrides are preserved. **Use RSS icon
+automatically** switches back. Missing/unreadable artwork gives a notice and a
+no-icon preview. For an older empty icon whose remove intent was never recorded,
+choose Remove logo once to keep it explicitly empty.
+
+Choose the same saved person for duplicate voice fragments to group them directly
+in **Match voices to photos**. One person gets one video tile; every fragment keeps
+its own Listen, change/separate and Undo controls. Selecting a person already used
+is labeled **Group with**. Caption text, original timings and audio are not merged.
+Both photo layouts keep wrapped titles separate from portraits and name/rim areas.
+
+**Remember voices across this podcast** is optional. Enable matching and confirm
+permission before saving a confirmed fragment's local voice fingerprint. References
+show their source and can be removed; disabling clears comparison caches, and
+deleting a saved person removes their references. Newly detected episodes can use
+these show-local examples, but every suggestion requires your confirmation. Existing
+recordings are not analyzed in the background. Recurring-host preferences only order
+choices; no names, photos or upload approvals are inferred automatically. The existing
+installed TitaNet model needs six seconds in two clean windows; changed microphones,
+remote calls, noise and new/absent guests can cause abstention. A small public two-voice
+check is not a real-show accuracy guarantee. No external service/account is involved.
+These controls require a refreshed ZIP; already-extracted copies do not self-update.
 
 Choose **Render full video for review**, watch and approve the current final, then
 export locally or separately confirm an upload. Feed lookup
@@ -81,7 +106,7 @@ API v3** in your own Windows session, not Copilot. No Google client is bundled.
    creator alone. For External/Testing, add the channel owner's Google account as a test user;
    YouTube grants expire after seven days in Testing. A distributor providing its own client
    handles Google's OAuth consent/verification requirements; its users do not need Cloud projects.
-2. **Channel owner:** Open **Publishing settings / YouTube account / Connect YouTube**, accept the data notice,
+2. **Channel owner:** In **RSS2Vid Studio**, open **Publishing settings / YouTube account / Connect YouTube**, accept the data notice,
    choose the intended Google account/Brand channel in the system browser and confirm the
    displayed channel name and ID on the Windows desktop. Upload permission is for the video;
    read-only permission identifies the destination. Connect does not send media. For episodes
@@ -92,7 +117,8 @@ API v3** in your own Windows session, not Copilot. No Google client is bundled.
    default; Unlisted and Public are explicit alternatives). Confirm the destination, metadata
    and visibility in the Windows prompt. Only that checksum-verified MP4 and metadata are sent;
    no source, transcript or sidecars. A receipt means YouTube accepted the transfer, **not**
-   that processing is complete. Open the receipt in Studio to check it. Keep the launcher open.
+   that processing is complete. Select **Review processing and visibility in YouTube Studio**
+   to check it on YouTube. Keep RSS2Vid Studio's launcher open.
 4. **Daily feeds:** Only a separately enabled, rights-confirmed feed can send new full episodes
    without per-file approval. Enrollment pins that feed, channel, audience and **Private**;
    turn it off to stop future transfers. A scheduled upload is not a human review decision.
@@ -102,7 +128,7 @@ Retry interrupted transfers from the video's YouTube panel using the same metada
 probes the existing upload session and resumes from Google's acknowledged byte, or recovers
 the receipt. Expired sessions or uncertain outcomes require checking YouTube Studio first;
 a new copy is never posted automatically. Only after verifying no copy exists on the
-confirmed channel, choose **I checked Studio: no copy exists** to unlock a fresh manual
+confirmed channel, choose **I checked YouTube Studio: no copy exists** to unlock a fresh manual
 confirmation. Quota errors do not indicate success. Google's
 [current quota](https://developers.google.com/youtube/data/guides/quota_and_compliance_audits)
 defaults to 100 `videos.insert` calls per project per day; extra quota requires a compliance

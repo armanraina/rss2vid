@@ -227,9 +227,12 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
 
     @app.get("/api/jobs/{job_id}")
     def get_job(job_id: str):
-        from .profiles import get_show_profile
+        from .profiles import get_show_profile, previous_assignment
+        from .voice_matching import describe
         job = store.get(job_id)
         return {**job, "speaker_summaries": summaries(job),
+                 "voice_undo": [g["id"] for g in job.get("speakers", []) if previous_assignment(job, g["id"])],
+                 "voice_matching": describe(store,job),
                 "show_profile": get_show_profile(store, job["episode"]["feed"]),
                 "tasks": store.tasks(job_id), "artifacts": store.artifacts(job_id)}
 
@@ -280,12 +283,16 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
         before = store.get(job_id)
         changes = payload.model_dump(exclude_none=True)
         changes.pop("revision")
+        if payload.brand and payload.brand.logo != before["brand"]["logo"] and payload.icon_mode is None:
+            changes["icon_mode"] = "custom" if payload.brand.logo else "none"
+        if "icon_mode" in changes:
+            changes["icon_notice"] = ""
         if payload.brand and payload.brand.logo:
             if not (store.job_dir(job_id) / "assets" / payload.brand.logo).is_file():
                 raise ValueError("Brand logo is not a managed asset")
         updated = store.edit(job_id, payload.revision, changes)
         if updated.get("show_branding") == "show" and any(
-                before.get(field) != updated.get(field) for field in ("brand", "visual", "show_branding")):
+                before.get(field) != updated.get(field) for field in ("brand", "visual", "show_branding", "icon_mode")):
             from .profiles import remember_branding
             remember_branding(store, updated)
         return get_job(job_id)

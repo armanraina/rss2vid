@@ -5,7 +5,7 @@ from PIL import Image
 from fastapi.testclient import TestClient
 
 from rss2vid_local import profiles
-from rss2vid_local.models import Brand, Speaker, Visual, file_hash
+from rss2vid_local.models import Brand, Cue, Speaker, Visual, file_hash
 from rss2vid_local.store import Conflict, Store
 
 FEED = "https://example.org/podcast/feed"
@@ -64,6 +64,49 @@ def test_library_people_are_not_automatically_reused_for_anonymous_group_numbers
     assert profiles.get_show_profile(Store(tmp_path), FEED)["people"][0]["id"] == person["id"]
 
 
+def test_grouping_remapping_and_undo_preserve_fragments_and_timing(tmp_path):
+    store = Store(tmp_path)
+    value = job(store)
+    value["speakers"] = [Speaker(id=c*32, label=f"Speaker {i+1}").model_dump()
+                         for i,c in enumerate("abcd")]
+    value["duration_us"] = 10_000_000
+    value["speaker_turns"] = [{"id":str(i+1)*32,"start_us":i*2_000_000,"end_us":(i+1)*2_000_000,
+                               "speaker_id":group["id"],"confirmed":True}
+                              for i,group in enumerate(value["speakers"])]
+    value["cues"] = [Cue(id="f"*32,start_us=0,end_us=2_000_000,text="Keep these exact manual words.",
+                        speaker_override=True).model_dump()]
+    store.save_pipeline(value)
+    people = [profiles.add_person(store, FEED, name, picture(), True) for name in ("Guest","Host one","Host two")]
+    for group, person in zip(value["speakers"], [people[0],people[0],people[1],people[2]]):
+        value = profiles.assign_person(store, value["id"], value["revision"], group["id"], person["id"])
+    assert value["visual"]["featured"] == ["a"*32,"c"*32,"d"*32]
+    moved = profiles.assign_person(store,value["id"],value["revision"],"a"*32,people[1]["id"])
+    assert moved["visual"]["featured"] == ["b"*32,"c"*32,"d"*32]
+    value = profiles.assign_person(store,moved["id"],moved["revision"],"a"*32,people[0]["id"])
+    original_ids = [group["id"] for group in value["speakers"]]
+    with TestClient(create_profile_app(tmp_path), base_url="http://127.0.0.1:8765",
+                    headers={"Origin":"http://127.0.0.1:8765"}) as client:
+        url = f"/api/jobs/{value['id']}/people"
+        cleared = client.post(url+"/assign", json={"revision":value["revision"],"speaker_id":"a"*32}).json()
+        assert cleared["visual"]["featured"] == ["b"*32,"c"*32,"d"*32]
+        assert "a"*32 in cleared["voice_undo"]
+        cleared["speakers"][0]["not_main"] = True
+        excluded = store.edit(value["id"],cleared["revision"],{"speakers":cleared["speakers"]})
+        response = client.post(url+"/undo", json={"revision":excluded["revision"],"speaker_id":"a"*32})
+        assert response.status_code == 200, response.text
+        restored = response.json()
+        assert restored["speakers"][0]["person_id"] == people[0]["id"]
+        assert restored["speakers"][0]["not_main"]
+        assert [group["id"] for group in restored["speakers"]] == original_ids
+        assert restored["cues"] == value["cues"] and restored["speaker_turns"] == value["speaker_turns"]
+        assert client.post(url+"/undo", json={"revision":cleared["revision"],"speaker_id":"a"*32}).status_code == 409
+
+
+def create_profile_app(path):
+    from rss2vid_local.api import create_app
+    return create_app(path, start_worker=False)
+
+
 def test_portrait_permission_scope_conflicts_and_missing_assets_are_explicit(tmp_path):
     store = Store(tmp_path)
     with pytest.raises(ValueError, match="rights"):
@@ -84,6 +127,22 @@ def test_portrait_permission_scope_conflicts_and_missing_assets_are_explicit(tmp
     with pytest.raises(ValueError, match="replace|remove"):
         profiles.assign_person(store, same["id"], 0, group["id"], person["id"])
     assert not store.get(same["id"])["speakers"][0]["portrait"]
+
+
+def test_mapping_keeps_explicit_fragment_exclusion_and_other_fragment_can_represent_person(tmp_path):
+    from rss2vid_local.visuals import featured_people
+    store = Store(tmp_path)
+    value = job(store)
+    value["speakers"] = [Speaker(id=c*32,label=f"Speaker {i+1}").model_dump() for i,c in enumerate("ab")]
+    store.save_pipeline(value)
+    person = profiles.add_person(store,FEED,"Guest",picture(),True)
+    for group in value["speakers"]:
+        value = profiles.assign_person(store,value["id"],value["revision"],group["id"],person["id"])
+    value["speakers"][0]["not_main"] = True
+    value = store.edit(value["id"],value["revision"],{"speakers":value["speakers"]})
+    assert featured_people(value) == ["b"*32]
+    mapped = profiles.assign_person(store,value["id"],value["revision"],"a"*32,person["id"])
+    assert mapped["speakers"][0]["not_main"] and mapped["visual"]["featured"] == ["b"*32]
 
 
 def test_profile_rights_and_show_audio_defaults_are_independent(tmp_path):

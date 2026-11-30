@@ -1,9 +1,9 @@
-# rss2vid
-A local podcast video review studio, with the original batch GUI preserved below.
+# RSS2Vid Studio
+A local podcast video review application, with the original batch GUI preserved below.
 
 ## New local review app
 
-Enter an RSS feed, select an episode and **Start preview**. Studio downloads,
+Open **RSS2Vid Studio**, enter an RSS feed, select an episode and **Start preview**. The app downloads,
 transcribes and groups voices locally, then renders a speech-first preview using
 saved podcast settings. Match detected voices to saved photos while it encodes.
 Script editing and technical controls are optional. Local review and export
@@ -96,12 +96,41 @@ select episode, Start preview, map one saved person. Each additional person is o
 mapping click; no download/transcribe/detect/sample action is needed. A first-time
 batch needs the models installed first (use Setup or one consented preview).
 
-**Podcast profiles:** new episodes inherit the saved show name, icon, accent and
+**Podcast profiles:** New episodes inherit the saved show name, icon, accent and
 look. In fine tuning, **Podcast look / Remember this look and icon** saves future
 defaults; **Only change this episode** keeps an override. Existing episodes are not
 silently rewritten. Confirmed photos from old projects have an explicit **Save
 [name]'s confirmed photo for this podcast** action. Removing a library person keeps
 older episode photos intact. Opening/upgrading a project never starts preparation.
+
+With saved artwork-use permission, a podcast without a chosen icon automatically
+uses its channel-level RSS artwork (iTunes first, then standard RSS image), cached
+locally and reused across episodes. This never changes the accent. Custom icons,
+**Remove logo** and episode-only overrides take precedence; **Use RSS icon
+automatically** restores the feed default. Missing/bad artwork gives a notice and
+a clean no-icon preview, not a blocked job. Historical empty icons have no recorded
+remove intent; choose Remove logo once to explicitly retain no icon.
+
+Matching multiple fragments to the same saved **person** groups them into one video
+tile; each fragment still has its own audition, change/separate selector and undo.
+Overlapping fragments of that person activate the same tile, and duplicate legacy
+selections no longer crowd out a third selected person. Names or identical photos
+alone never merge people. Both photo presets reserve measured title and portrait
+areas in landscape and vertical output.
+
+**Optional same-podcast voice suggestions:** Expand **Remember voices across this
+podcast**, enable local matching, and separately confirm permission before saving
+a chosen, user-mapped fragment as a reference. Voice fingerprints stay in the local
+Studio database, scoped to this show; references show their source and can be removed.
+Disabling clears comparison caches; removing a library person removes their references.
+New detections can compare against these examples; existing recordings are compared
+only on request. Suggestions need explicit confirmation and never populate unattended
+graphics or create upload approval. Recurring-host preferences order choices, not
+identity evidence. Conservative TitaNet similarity checks require six seconds in two
+clean windows and may abstain on guests, overlap or changed recording conditions.
+In a two-public-voice check, clean held-out speech matched; telephone, added noise
+and room effects abstained. This is not a calibrated identity probability or a
+real-podcast accuracy claim. No extra model, external service or account is used.
 
 Captions are cue-based, not fabricated word highlighting. Long cues are split for
 two-line display using approximate proportional timing; sidecars match the burned-in
@@ -203,7 +232,8 @@ are not reset or rerun. Use **Merge a duplicate voice** for existing detections.
 
 ### Speaker portraits and selectable looks
 
-In **Studio**, choose **Studio Ring** (fixed circles, turn-lit rims and a speech-peaked
+Open **Fine tune look, audio, clips and review**, then the **studio** tab and
+**Choose the whole look**. Choose **Studio Ring** (fixed circles, turn-lit rims and a speech-peaked
 waveform) or **Margin Notes** (square portrait rail, larger left-aligned serif
 captions and spaced waveform bars). Vertical output is recomposed, not cropped.
 Existing jobs keep **Classic waveform** until you explicitly choose another look;
