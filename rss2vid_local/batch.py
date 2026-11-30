@@ -85,17 +85,23 @@ class Batch:
                     id TEXT PRIMARY KEY, origin TEXT NOT NULL, feed TEXT NOT NULL,
                     identity TEXT NOT NULL, episode TEXT NOT NULL, title TEXT NOT NULL,
                     language TEXT NOT NULL, generation TEXT NOT NULL, job_id TEXT,
-                    status TEXT NOT NULL, task_id TEXT, artifact_id TEXT, video_id TEXT,
+                    status TEXT NOT NULL, task_id TEXT, artifact_id TEXT, transfer_id TEXT, transfer_status TEXT,
                     message TEXT NOT NULL DEFAULT '', created REAL NOT NULL,
                     UNIQUE(origin,identity));
                 CREATE INDEX IF NOT EXISTS batch_pending ON batch_items(status,created);
             """)
+            db.execute("BEGIN IMMEDIATE")
+            if any(row["name"] == "video_id" for row in db.execute("PRAGMA table_info(batch_items)")):
+                # Discard earlier remote references without resubmitting completed items.
+                db.execute("ALTER TABLE batch_items DROP COLUMN video_id")
+                db.execute("ALTER TABLE batch_items ADD COLUMN transfer_id TEXT")
+                db.execute("ALTER TABLE batch_items ADD COLUMN transfer_status TEXT")
 
     def state(self):
         with self.store.connection() as db:
             feeds = db.execute("SELECT feed,enabled,since,channel,kids,revision,language,last_scan,scan_error "
                                "FROM daily_feeds ORDER BY feed").fetchall()
-            items = db.execute("SELECT id,origin,feed,title,job_id,status,artifact_id,video_id,message "
+            items = db.execute("SELECT id,origin,feed,title,job_id,status,artifact_id,transfer_id,transfer_status,message "
                                "FROM batch_items ORDER BY created DESC,rowid DESC").fetchall()
         return {"feeds": list(map(dict, feeds)), "items": list(map(dict, items))}
 
@@ -294,7 +300,10 @@ class Batch:
             if artifact["job_id"] != item["job_id"] or artifact["snapshot"]["sample"] or (
                     artifact["snapshot"]["output_id"] != "episode"):
                 raise ValueError("Expected this job's final full-episode artifact")
-            status, column, value = ("queued" if rule else "complete"), "artifact_id", artifact["id"]
+            with self.store.connection() as db:
+                db.execute("UPDATE batch_items SET status=?,artifact_id=?,message='' WHERE id=? AND task_id=? "
+                           "AND status='working'", ("queued" if rule else "complete", artifact["id"],
+                                                    item["id"], task["id"]))
         elif task["kind"] == "batch_private" and rule and item["id"] == item["job_id"]:
             def still_enabled():
                 try:
@@ -305,17 +314,24 @@ class Batch:
             episode = self.store.get(item["job_id"])["episode"]
             if artifact["job_id"] != item["job_id"] or episode_key(episode) != item["identity"]:
                 raise ValueError("Artifact does not belong to this scheduled episode")
-            receipt = transfer(self.store, artifact["id"], rule["proof"], still_enabled, progress)
-            if not receipt.get("video_id"):
-                raise ValueError("Private upload has no confirmed video ID; reconcile before retry")
-            status, column, value = "complete", "video_id", receipt["video_id"]
+            def transfer_progress(value, _message):
+                progress(value, "Uploading privately to the enrolled channel")
+            try:
+                receipt = transfer(self.store, artifact["id"], rule["proof"], still_enabled, transfer_progress)
+            except ValueError:
+                raise  # The uploader supplies user-safe, actionable errors.
+            except Exception:
+                raise RuntimeError("Unexpected private transfer error; check transfer history before retrying") from None
+            if not isinstance(receipt, dict) or receipt.get("status") != "uploaded" or not isinstance(
+                    receipt.get("id"), str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", receipt["id"]):
+                raise ValueError("Private upload has no confirmed local receipt; reconcile before retry")
+            # A completed transfer cannot be undone. Retain its local receipt even if disable raced the response.
+            with self.store.connection() as db:
+                db.execute("UPDATE batch_items SET status='complete',transfer_id=?,transfer_status=?,message='' "
+                           "WHERE id=? AND task_id=? AND status IN ('working','cancelled')",
+                           (receipt["id"], receipt["status"], item["id"], task["id"]))
         else:
             raise ValueError("Only newly discovered daily items may request a private upload")
-        with self.store.connection() as db:
-            # A completed transfer cannot be undone. Preserve its receipt even if disable raced the response.
-            where = "status IN ('working','cancelled')" if column == "video_id" else "status='working'"
-            db.execute(f"UPDATE batch_items SET status=?,{column}=?,message='' WHERE id=? AND {where} AND task_id=?",
-                       (status, value, item["id"], task["id"]))
 
     def retry(self, item_id):
         with self.store.connection() as db:
