@@ -4,7 +4,9 @@ A local podcast video review studio, with the original batch GUI preserved below
 ## New local review app
 
 Select one RSS episode, transcribe on CPU, correct captions and speaker labels,
-choose vertical clips, then render and review the actual videos. **Nothing uploads by default.**
+choose vertical clips, then render and review the actual videos. Local review and export
+need no account. [Connect YouTube on Windows](docs/windows-studio.md#optional-youtube-connection)
+only if you want to send reviewed videos or explicitly enroll a feed for private uploads.
 Only explicitly approved, current, checksum-verified files can be copied by the
 approved-export action. Changing video inputs makes older versions stale.
 

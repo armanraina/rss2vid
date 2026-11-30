@@ -79,6 +79,9 @@ def _run_task(root: Path, task_id: str):
         elif task["kind"] in ("batch_render", "batch_private"):
             from .batch import Batch
             Batch(store).execute(task, progress)
+        elif task["kind"] == "youtube-upload":
+            from .youtube import run_manual
+            run_manual(store, inputs["transfer_id"], progress)
         else:
             raise ValueError("Unsupported task")
         store.finish(task_id, "succeeded", "Complete")

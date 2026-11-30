@@ -240,6 +240,9 @@ class Store:
     def recover(self, *, batch_only: bool = False):
         with self.connection() as db:
             scope = " AND kind IN ('batch_render','batch_private')" if batch_only else ""
+            if not batch_only:
+                db.execute("UPDATE tasks SET status='interrupted',message='Open YouTube to confirm and resume' "
+                           "WHERE kind='youtube-upload' AND status='queued'")
             db.execute("UPDATE tasks SET status='interrupted',message='Worker stopped; retry stage' "
                        "WHERE status='running'" + scope)
 
