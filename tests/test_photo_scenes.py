@@ -155,7 +155,7 @@ def test_optional_episode_number_is_persisted_keyed_and_agrees_in_sample_and_fin
     for snap in (sample,final):
         geometry = layout(snap["scene"],960,540)
         frames.append(plate_image(snap,geometry,tmp_path,None))
-    region = (round(960*.72),0,960,round(540*.13))
+    region = (round(960*.44),0,960,round(540*.13))
     assert ImageChops.difference(frames[0].crop(region),frames[1].crop(region)).getbbox() is None
     value["episode"].pop("episode_number")
     missing = snapshot(value,"episode",False)

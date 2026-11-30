@@ -218,6 +218,9 @@ def plate(directory: Path, snap: dict, width: int, height: int, logo_path: Path 
         raise ValueError("Title exceeds three safe-area lines; shorten it")
     draw.multiline_text((x, round(height * .23)), "\n".join(titles), font=font,
                         fill="#ffffff", spacing=10)
+    if snap["output_id"] == "episode":
+        from .visuals import draw_episode_header
+        draw_episode_header(draw,snap,width,height,width/1920,"#ffffff")
     image.save(directory / "plate.png")
     Image.new("RGBA", (round(width * .15), 6), snap["brand"]["accent"]).save(directory / "accent.png")
     Image.new("RGBA", (width, 8), snap["brand"]["accent"]).save(directory / "progress.png")

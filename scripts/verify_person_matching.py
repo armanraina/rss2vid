@@ -10,6 +10,8 @@ import subprocess
 import sys
 import types
 import wave
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -32,6 +34,18 @@ def main():
     store = Store(root/"fixture-studio")
     value = store.create({"feed":"https://example.org/synthetic/feed","guid":"person-fixture-v1",
                           "url":"https://example.org/synthetic.wav","title":"Synthetic layout fixture"})
+    from rss2vid_local.catalog import remember,settings,set_offset
+    catalog = []
+    for index in range(45):
+        catalog.append({"feed":value["episode"]["feed"],
+                        "guid":"person-fixture-v1" if index == 44 else f"synthetic-history-{index}",
+                        "url":"https://example.org/synthetic.wav" if index == 44 else f"https://example.org/{index}.wav",
+                        "date":format_datetime(datetime(2026,10,15,tzinfo=timezone.utc)+timedelta(days=index)),
+                        "episode_number":None})
+    remember(store,value["episode"]["feed"],{"episodes":catalog})
+    numbering = settings(store,value["episode"]["feed"])
+    set_offset(store,value["episode"]["feed"],numbering["revision"],2)
+    value = store.get(value["id"])
     directory = store.job_dir(value["id"])
     source = directory/"synthetic.wav"
     with wave.open(str(source),"wb") as audio:
@@ -66,7 +80,6 @@ def main():
                  cues=[Cue(start_us=0,end_us=2_000_000,text="Synthetic fixture. No podcast recording.").model_dump()],
                  visual=Visual(preset="studio_ring",featured=[ids[0],ids[2],""]).model_dump(),
                  clips=[Clip(id="e"*32,start_us=0,end_us=15_000_000,title="Synthetic vertical fixture").model_dump()])
-    value["episode"]["episode_number"] = 42
     store.save_pipeline(value)
     from unittest.mock import patch
     from rss2vid_local.profiles import confirm_rights
@@ -105,6 +118,7 @@ def main():
                     fixture = copy.deepcopy(value)
                     if not count:
                         fixture["episode"].pop("episode_number",None)
+                        fixture["episode"].pop("publication_date",None)
                     background,accent = (("#f4edd8","#b14022") if preset == "margin_notes" else
                                          ("#101d27","#83e6c2"))
                     fixture["visual"] = Visual(preset=preset,background=background,accent=accent,
@@ -136,11 +150,13 @@ def main():
                     assert len(geometry["boxes"]) == count
                     if not vertical:
                         expected = visuals.plate_image(snap,geometry,assets,logo,400_000)
-                        region = (round(width*.72),0,round(width*.94),round(height*.13))
+                        region = (round(width*.44),0,round(width*.94),round(height*.13))
                         difference = ImageChops.difference(Image.open(frame).convert("RGB").crop(region),
                                                           expected.crop(region))
                         assert max(ImageStat.Stat(difference).mean) < 4
-                        assert snap["episode_number"] == (42 if count else None)
+                        assert snap["episode_number"] == (47 if count else None)
+                        assert snap["episode_header"] == ("Episode 47 \u00b7 Nov 28, 2026" if count else
+                                                         "Episode number unavailable \u00b7 Date unavailable")
                     if count >= 3:
                         lit = frame.with_stem(frame.stem+"-third-active")
                         command(["ffmpeg","-v","error","-y","-ss","1.5","-i",str(output/"video.mp4"),
@@ -163,7 +179,31 @@ def main():
                     matrix.append({"preset":preset,"vertical":vertical,"preview":sample,"people":count,
                                    "width":width,"height":height,"duration_us":info["duration_us"],
                                    "episode_number":snap.get("episode_number"),
+                                   "episode_header":snap.get("episode_header"),
                                    "video":str(output/"video.mp4"),"frame":str(frame),"key":artifact["key"]})
+    for sample in (True,False):
+        fixture = copy.deepcopy(value)
+        fixture["visual"] = Visual(preset="classic").model_dump()
+        snap = snapshot(fixture,"episode",sample,0)
+        artifact = render(store,fixture,snap,lambda *_:None)
+        output = directory/artifact["directory"]
+        frame = root/f"classic-landscape-{'preview' if sample else 'delivery'}.png"
+        command(["ffmpeg","-v","error","-y","-ss","0.4","-i",str(output/"video.mp4"),
+                 "-frames:v","1",str(frame)])
+        image = Image.open(frame).convert("RGB")
+        width,height = image.size
+        region = (round(width*.44),0,round(width*.94),round(height*.13))
+        from rss2vid_local.media import plate as classic_plate
+        reference = root/"classic-header-reference"
+        reference.mkdir(exist_ok=True)
+        classic_plate(reference,snap,width,height,logo)
+        expected = Image.open(reference/"plate.png").convert("RGB").crop(region)
+        assert max(ImageStat.Stat(ImageChops.difference(image.crop(region),expected)).mean) < 4
+        assert max(ImageStat.Stat(expected).stddev) > 10
+        assert snap["episode_header"] == "Episode 47 \u00b7 Nov 28, 2026"
+        matrix.append({"preset":"classic","preview":sample,"vertical":False,"people":0,
+                       "episode_header":snap["episode_header"],"video":str(output/"video.mp4"),
+                       "frame":str(frame),"key":artifact["key"]})
     assert file_hash(source) == source_hash
     if "--visuals-only" in sys.argv:
         report = {"encoded_windows":matrix,"source_unchanged":True,

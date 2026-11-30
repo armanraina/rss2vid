@@ -1,4 +1,3 @@
-import calendar
 import html
 import http.client
 import ipaddress
@@ -138,6 +137,7 @@ def parse_feed(data: bytes, url: str) -> dict:
     items = [node for node in tree.iter() if node.tag in (
         "item","{http://purl.org/rss/1.0/}item","{http://www.w3.org/2005/Atom}entry")]
     from .models import podcast_episode_number
+    from .catalog import publication
     episodes = []
     for index, item in enumerate(parsed.entries):
         enclosures = [{"url": e.get("href", ""), "type": e.get("type", ""),
@@ -148,11 +148,13 @@ def parse_feed(data: bytes, url: str) -> dict:
         number = (podcast_episode_number(items[index].findtext(
             "{http://www.itunes.com/dtds/podcast-1.0.dtd}episode",""))
                   if len(items) == len(parsed.entries) else None)
+        date = item.get("published","")
+        publication_date,published_at = publication(date)
         episodes.append({"feed": url, "show": show[:100], "artwork": artwork, "index": index,
                          "episode_number":number,
                          "guid": item.get("id", ""), "title": item.get("title", "Untitled")[:200],
-                         "date": item.get("published", ""), "description": description,
-                         "published_at": calendar.timegm(item.published_parsed) if item.get("published_parsed") else None,
+                         "date":date,"publication_date":publication_date,"description":description,
+                         "published_at":published_at,
                          "enclosures": enclosures,
                          "url": enclosures[0]["url"] if len(enclosures) == 1 else ""})
     if not episodes:
@@ -168,6 +170,8 @@ def load_feed(url: str, root: Path) -> dict:
     temp = root / f"feed-{identifier()}.xml"
     try:
         stream_download(url, temp, FEED_LIMIT, 300)
-        return parse_feed(temp.read_bytes(), url)
+        from .catalog import remember
+        from .store import Store
+        return remember(Store(root),url,parse_feed(temp.read_bytes(),url))
     finally:
         temp.unlink(missing_ok=True)

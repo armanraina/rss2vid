@@ -38,9 +38,12 @@ export interface VoiceMatching {
 export interface Episode {
   feed: string; guid: string; title: string; show: string; description: string;
   date: string; url: string; artwork?:string; episode_number?:number|null;
+  publication_date?:string|null; episode_header?:string; metadata_notice?:string;
+  episode_number_source?:"local"|"publisher"|null; local_episode_number?:number|null;
   enclosures: {url: string; type: string; length: string}[];
 }
-export interface Feed { show: string; language: string; artwork: string; episodes: Episode[] }
+export interface Numbering {revision:number;offset:number;example_base:number}
+export interface Feed { show: string; language: string; artwork: string; episodes: Episode[]; numbering?:Numbering }
 export interface Task {
   id: string; kind: string; status: string; progress: number; message: string; cancel: number;
 }
@@ -62,6 +65,7 @@ export interface Job {
   voice_undo?:string[];
   voice_matching?:VoiceMatching;
   preview_key?:string|null;
+  numbering?:Numbering;
   workflow?:{phase:string;auto_preview:boolean;preview_error?:string;preview_key?:string;preview_pending?:boolean};
   audio_mode?:"inherit"|AudioMode;
   audio_settings:{show_key:string;show_revision:number;show_mode:AudioMode;

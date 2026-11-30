@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from "react";
 import {createRoot} from "react-dom/client";
-import {api, post, time, seconds, newId, hasConfirmedPhoto, Job, Feed, Status, Cue, Clip, Artifact, SpeakerSummary, ShowProfile, classicVisual} from "./types";
+import {api, post, time, seconds, newId, hasConfirmedPhoto, Job, Feed, Status, Cue, Clip, Artifact, SpeakerSummary, ShowProfile, Numbering, classicVisual} from "./types";
 import "./style.css";
 import VisualControls from "./VisualControls";
 import CoverColors from "./CoverColors";
@@ -10,6 +10,7 @@ import {useSpeakerAudition} from "./useSpeakerAudition";
 import PreviewFirst from "./PreviewFirst";
 import YouTubePanel from "./YouTubePanel";
 import BatchPanel from "./BatchPanel";
+import NumberingSettings from "./NumberingSettings";
 
 function App() {
   const [ready, setReady] = useState(false);
@@ -130,6 +131,19 @@ function App() {
     editor.receive(await post<Job>(`/jobs/${saved.id}/preview`,{revision:saved.revision}));
   }
 
+  async function numberingChanged(value:Numbering,changedFeed:string) {
+    setFeed(previous=>previous?.episodes[0]?.feed===changedFeed?{...previous,numbering:value,episodes:previous.episodes.map(episode=>{
+      if(episode.episode_number_source!=="local"||episode.local_episode_number==null)return episode;
+      const number=episode.local_episode_number+value.offset;
+      return {...episode,episode_number:number,
+        episode_header:episode.episode_header?.replace(/^Episode \d+/,`Episode ${number}`)};
+    })}:previous);
+    if(job) {
+      if(job.workflow?.auto_preview&&job.episode.feed===changedFeed)await refreshPreview();
+      else await refresh();
+    }
+  }
+
   function seek(us: number, end?: number) {
     setSampleStart(us);sampleStartRef.current=us;sampleCustomized.current=true;
     if (end && end-us>=1e6 && end-us<=30e6) setSampleLength((end-us)/1e6);
@@ -218,6 +232,8 @@ function App() {
           Load episode list
         </button>
         {feed && <div className="feed"><h3>{feed.show}</h3>
+          {!job&&feed.numbering&&<NumberingSettings feed={loadedFeedUrl} settings={feed.numbering}
+            disabled={busy} beforeSave={editor.flush} onChange={value=>numberingChanged(value,loadedFeedUrl)}/>}
           {!feedRightsSaved && <label className="check"><input type="checkbox" checked={rights} onChange={e=>setRights(e.target.checked)} />
             I have permission to adapt this podcast's recordings and artwork. Remember for this feed.</label>}
           {(!status?.model_ready || !status?.speaker_model_ready) && <label className="check"><input type="checkbox"
@@ -238,6 +254,8 @@ function App() {
               onChange={event=>setSelectedEpisodes(previous=>{
                 const next={...previous};if(event.target.checked)next[i]=episode.enclosures[0].url;else delete next[i];return next;
               })}/>{episode.title}</label>
+            <p className="muted">{episode.episode_header||episode.date||"Date unavailable"}{
+              episode.episode_number_source==="local"?" (local number)":""}</p>
             <details><summary>Episode details</summary>
             <p>{episode.date}</p><p>{episode.description}</p>
             {episode.enclosures.length === 0 && <p>No supported audio enclosure.</p>}
@@ -262,7 +280,13 @@ function App() {
           <div className="steps"><span>01 Choose</span><span>02 Match voices</span><span>03 Preview</span></div>
         </section> : <>
           <section className="episode-header"><div className="eyebrow">{job.stage} / {time(job.duration_us)} / revision {job.revision}</div>
-            <h1>{job.title}</h1><div className="toolbar">
+            <h1>{job.title}</h1>
+            <p>{job.episode.episode_header||job.episode.date||"Date unavailable"}{
+              job.episode.episode_number_source==="local"?" (local number)":""}</p>
+            {job.episode.metadata_notice&&<p role="status">{job.episode.metadata_notice}</p>}
+            {job.numbering&&<NumberingSettings feed={job.episode.feed} settings={job.numbering}
+              disabled={busy||saving} beforeSave={editor.flush} onChange={value=>numberingChanged(value,job.episode.feed)}/>}
+            <div className="toolbar">
               <span role="status" aria-label="Save status">{saving?"Saving...":dirty?editor.failed?"Edits not saved":"Unsaved edits":"Saved automatically"}</span>
               {editor.failed && <button disabled={busy} onClick={()=>void action(save)}>Retry save</button>}
               {dirty && editor.failed && <button className="quiet" onClick={()=>{

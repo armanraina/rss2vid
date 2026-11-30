@@ -170,7 +170,8 @@ def test_public_cancel_also_clears_pending_automatic_preview(tmp_path):
         assert not app.state.store.get(job["id"])["workflow"]["auto_preview"]
 
 
-def test_opening_revalidates_legacy_sample_once_and_preserves_old_exports(tmp_path):
+def test_opening_revalidates_legacy_sample_once_and_preserves_old_exports(tmp_path,monkeypatch):
+    monkeypatch.setattr("rss2vid_local.catalog.refresh_missing",lambda *args:None)
     from fastapi.testclient import TestClient
     from rss2vid_local.api import create_app
     from rss2vid_local.models import Visual, digest

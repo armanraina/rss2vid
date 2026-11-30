@@ -242,6 +242,20 @@ def title_layout(snap: dict, geometry: dict):
     raise ValueError("Clip/episode title exceeds its separate header safe area; shorten the title, not caption text.")
 
 
+def draw_episode_header(draw,snap,width,height,scale,foreground):
+    if snap["output_id"] != "episode":
+        return width*.90
+    from .catalog import header
+    text = snap.get("episode_header") or header(snap)
+    font = ImageFont.truetype(str(SANS),max(1,round(28*scale)))
+    while font.getlength(text) > width*.46 and font.size > max(1,round(18*scale)):
+        font = ImageFont.truetype(str(SANS),font.size-1)
+    if font.getlength(text) > width*.46:
+        raise ValueError("Episode date/number exceeds the measured header safe area.")
+    draw.text((round(width*.90),round(height*.055)),text,font=font,fill=foreground,anchor="ra")
+    return width*.90-font.getlength(text)
+
+
 def plate_image(snap: dict, geometry: dict, assets: Path, logo: Path | None, at_us: int | None = None) -> Image.Image:
     content = snap["scene"]
     settings = content["settings"]
@@ -259,19 +273,13 @@ def plate_image(snap: dict, geometry: dict, assets: Path, logo: Path | None, at_
             artwork.thumbnail((round(width * .08), round(height * .045)))
             image.paste(artwork, (show_x, show_y), artwork)
         show_x += round(width * .10)
-    header = ("CLIP" if snap["output_id"] != "episode" else
-              f"Episode {snap['episode_number']}" if snap.get("episode_number") else "")
-    show_width = (width*.70-show_x if snap["output_id"] == "episode" and header
-                  and not geometry["vertical"] else width*.65)
+    header_left = (draw_episode_header(draw,snap,width,height,scale,fg)
+                   if not geometry["vertical"] and snap["output_id"]=="episode" else None)
+    show_width = header_left-show_x-width*.035 if header_left is not None else width*.65
     draw_lines(draw, lines(snap["brand"]["show"].upper(), small, round(show_width)),
                show_x, show_y, small, accent)
     if not geometry["vertical"] and snap["output_id"] != "episode":
         draw.text((round(width*.77),show_y),"CLIP",font=small,fill=fg)
-    elif not geometry["vertical"] and header:
-        header_font = small
-        while header_font.getlength(header) > width*.18 and header_font.size > max(1,round(16*scale)):
-            header_font = ImageFont.truetype(str(SANS),header_font.size-1)
-        draw.text((round(width * .90), show_y), header,font=header_font,fill=fg,anchor="ra")
     tx, ty, tw = geometry["title"]
     title_font, title_lines = title_layout(snap, geometry)
     draw_lines(draw, title_lines, tx + (0 if geometry["notes"] else tw // 2),

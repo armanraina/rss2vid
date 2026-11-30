@@ -75,6 +75,15 @@ def snapshot(job: dict, output_id: str, sample: bool, sample_start_us: int | Non
         result["profile"] = "h264-crf20-medium-aac192k-48k-30fps-photos-v5-photo-main-grid-rss-episode"
         if result["scene"]["settings"]["waveform"]:
             result["profile"] += "-speech-peaks-v1"
+    if output_id == "episode":
+        from .catalog import header
+        from .models import podcast_episode_number
+        episode = job.get("episode",{})
+        result.update(episode_number=podcast_episode_number(episode.get("episode_number")),
+                      publication_date=episode.get("publication_date"),
+                      episode_number_source=episode.get("episode_number_source"),
+                      episode_header=header(episode))
+        result["profile"] += "-catalog-date-v1"
     from .audio import LIGHT_PROFILE, effective_mode
     if effective_mode(job) == "light":
         result["audio"] = {"mode": "light", "profile": LIGHT_PROFILE}

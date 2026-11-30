@@ -154,9 +154,14 @@ def test_legacy_icon_api_uses_real_feed_loader_and_preserves_overrides(tmp_path,
     selected = response.json()
     assert selected["icon_mode"] == "auto"
     assert {**selected["brand"],"logo":""} == value["brand"]
-    for key in ("episode","visual","audio_mode","show_branding","speakers","speaker_turns","cues"):
+    for key in ("visual","audio_mode","show_branding","speakers","speaker_turns","cues"):
         assert selected[key] == value[key]
         assert store.get(value["id"])[key] == value[key]
+    for result in (selected,store.get(value["id"])):
+        assert {k:v for k,v in result["episode"].items() if k!="metadata_notice"} == value["episode"]
+    import json
+    with store.connection() as db:
+        assert json.loads(db.execute("SELECT data FROM jobs WHERE id=?",(value["id"],)).fetchone()[0])["episode"] == value["episode"]
     if artwork_result == "available":
         assert selected["brand"]["logo"] and not selected["icon_notice"]
         assert (store.job_dir(value["id"])/"assets"/selected["brand"]["logo"]).is_file()

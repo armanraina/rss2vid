@@ -190,6 +190,17 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
     def feed(payload: UrlRequest):
         return load_feed(payload.url, store.root)
 
+    class NumberingRequest(Contract):
+        feed: str
+        revision: int = Field(ge=0)
+        offset: int = Field(ge=-999999999,le=999999999)
+
+    @app.post("/api/show-numbering")
+    def show_numbering(payload: NumberingRequest):
+        from .catalog import set_offset
+        validate_url(payload.feed)
+        return set_offset(store,payload.feed,payload.revision,payload.offset)
+
     @app.get("/api/jobs")
     def jobs():
         return store.list()
@@ -227,6 +238,7 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
 
     @app.get("/api/jobs/{job_id}")
     def get_job(job_id: str):
+        from .catalog import settings
         from .profiles import get_show_profile, previous_assignment
         from .voice_matching import describe
         job = store.get(job_id)
@@ -234,7 +246,8 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
             preview_key = digest(snapshot(job,"episode",True))
         except ValueError:
             preview_key = None
-        return {**job, "preview_key":preview_key, "speaker_summaries": summaries(job),
+        return {**job, "preview_key":preview_key, "numbering":settings(store,job["episode"]["feed"]),
+                "speaker_summaries": summaries(job),
                  "voice_undo": [g["id"] for g in job.get("speakers", []) if previous_assignment(job, g["id"])],
                  "voice_matching": describe(store,job),
                 "show_profile": get_show_profile(store, job["episode"]["feed"]),
@@ -245,6 +258,10 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
         if store.get(job_id)["revision"] != payload.revision:
             raise Conflict("Episode changed; reload before refreshing its preview")
         from .workflow import request_preview
+        from .catalog import refresh_missing
+        refresh_missing(store,job_id)
+        if store.get(job_id)["revision"] != payload.revision:
+            raise Conflict("Episode changed while RSS metadata loaded; reload before refreshing its preview")
         request_preview(store,job_id)
         return get_job(job_id)
 
@@ -452,6 +469,15 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
             clip = next((c for c in job["clips"] if c["id"] == payload.output_id), None)
             if not clip or not clip["selected"] or clip["rejected"]:
                 raise ValueError("Select a non-rejected clip before rendering")
+        else:
+            from .catalog import refresh_missing
+            refresh_missing(store,job_id)
+            job = store.get(job_id)
+            if job["revision"] != payload.revision:
+                raise Conflict("Episode changed while RSS metadata loaded; reload before rendering")
+            if (payload.audio_revision is not None
+                    and payload.audio_revision != job["audio_settings"]["show_revision"]):
+                raise Conflict("The show's audio default changed. Reload before rendering.")
         return {"task_id": store.enqueue(job_id, "render",
                 {"snapshot": snapshot(job, payload.output_id, payload.sample,
                                       payload.sample_start_us, payload.sample_duration_us)})}

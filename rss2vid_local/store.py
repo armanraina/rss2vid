@@ -43,10 +43,21 @@ class Store:
                 CREATE TABLE IF NOT EXISTS voice_references(
                     id TEXT PRIMARY KEY, feed TEXT NOT NULL, person_id TEXT NOT NULL,
                     job_id TEXT NOT NULL, speaker_id TEXT NOT NULL, data TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS feed_catalog(
+                    feed TEXT PRIMARY KEY, updated REAL NOT NULL, error TEXT NOT NULL,
+                    revision INTEGER NOT NULL, offset INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS episode_catalog(
+                    feed TEXT NOT NULL, identity TEXT NOT NULL, ordinal INTEGER NOT NULL,
+                    data TEXT NOT NULL, PRIMARY KEY(feed,identity), UNIQUE(feed,ordinal));
+                CREATE TABLE IF NOT EXISTS episode_aliases(
+                    feed TEXT NOT NULL, kind TEXT NOT NULL, value TEXT NOT NULL, identity TEXT NOT NULL,
+                    PRIMARY KEY(feed,kind,value,identity));
             """)
             db.execute("INSERT OR IGNORE INTO show_audio VALUES(?,0,'light')", (SHOW_FEED,))
 
     def _audio_job(self, db, job: dict) -> dict:
+        from .catalog import resolve
+        job = {**job,"episode":resolve(db,job["episode"])}
         key = show_key(job["episode"]["feed"])
         row = db.execute("SELECT revision,mode FROM show_audio WHERE feed=?", (key,)).fetchone()
         settings = {"show_key": key, "show_revision": row["revision"] if row else 0,

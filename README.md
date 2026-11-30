@@ -251,11 +251,34 @@ silently dropping anyone. Missing/unconfirmed photos produce no initials,
 question mark, guest label or empty slot; zero photos gives a clean caption-first
 composition. An unreadable previously confirmed selected photo is an explicit
 repair/removal error, not a silent omission.
-Landscape episode headers show **Episode N** only for an explicitly supplied,
-positive 1–9-digit RSS `itunes:episode` value in the standard iTunes namespace.
-Without that valid item metadata the corner stays empty; titles, list positions
-and provider IDs are never used as guesses. Existing episodes without this field
-continue without a number; rendering does not fetch metadata. Clip labels are unchanged.
+Episode headers and the episode picker show the number and RSS publication date
+together, for example **Episode 47 · Nov 28, 2026**. A positive 1–9-digit publisher
+`itunes:episode` value in the standard iTunes namespace takes priority. Otherwise,
+the first complete available feed catalog is numbered chronologically, oldest first;
+exact instant ties use stable identity, with undated items after dated items.
+These are **local catalog numbers**, not an official lifetime count: an RSS feed
+may omit older episodes. Mixed feeds retain their explicit publisher numbers and
+use the independent local ordinal only where a publisher number is absent/invalid.
+Known GUID/enclosure identities retain their ordinal across reordered/rolling feeds.
+Newly discovered entries, including older ones, append without renumbering history.
+Ambiguous identities are not guessed. Dates retain the RSS calendar day, without
+machine-timezone conversion; missing/invalid dates explicitly say **Date unavailable**.
+
+The optional **Episode numbering → Local counting offset** is a persisted per-show
+adjustment to local ordinals only. The Arman and Akhil Show (Spreaker **5817649**)
+initially uses **+2**, from the user-confirmed Tom Davidoff anchor **45 + 2 = 47**;
+other feeds start at zero. Explicit later choices, including zero, survive restarts
+and upgrades. Publisher numbers never shift, and the original ordinal is stored
+separately so an offset cannot be applied twice. The setting rejects adjustments
+that would put known local numbers outside 1–999999999.
+
+Old selected episodes resolve verifiable cached metadata by GUID/enclosure without
+rewriting mapping, audio, approved files or export history. Opening an automatic
+preview or requesting an episode render can fetch missing feed metadata once; it
+does not download episode audio or repeatedly fetch on every render. A feed failure
+is nonblocking, visible, and retried after ten minutes or an explicit feed reload.
+Snapshots/cache keys include the displayed metadata, so new previews/finals agree;
+existing exports remain immutable. Clip metadata/header behavior is unchanged.
 Changing a name hides its photo until you explicitly reconfirm ownership.
 Merging conflicting groups never copies the losing group's portrait.
 

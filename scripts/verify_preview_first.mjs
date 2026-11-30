@@ -30,6 +30,9 @@ const profile={feed,revision:1,rights_confirmed:true,people:[person],brand:null,
 const episode={feed,guid:"synthetic-ui-only",title:"Synthetic preview fixture",show:"Fixture podcast",
   description:"Not a user recording",date:"Fri, 27 Nov 2026 10:00:00 GMT",url:"https://example.org/fixture.mp3",
   enclosures:[{url:"https://example.org/fixture.mp3",type:"audio/mpeg",length:"1000"}]};
+let numbering={revision:0,offset:2,example_base:45};
+Object.assign(episode,{episode_number:47,local_episode_number:45,episode_number_source:"local",
+  publication_date:"2026-11-28",episode_header:"Episode 47 · Nov 28, 2026"});
 let job;
 let selections=0, mappings=0, saves=0, batches=0;
 let previewRequests=0;
@@ -41,8 +44,18 @@ const reply=(route,data)=>route.fulfill({contentType:"application/json",body:JSO
 await page.route("**/api/**",async route=>{
   const request=route.request(),url=new URL(request.url()),path=url.pathname,method=request.method();
   if(path==="/api/status")return reply(route,{model_ready:true,speaker_model_ready:true,error:"",tools:{},free_gib:100});
-  if(path==="/api/feed")return reply(route,{show:"Fixture podcast",
+  if(path==="/api/feed")return reply(route,{show:"Fixture podcast",numbering,
     episodes:[episode,{...episode,guid:"synthetic-two",title:"Synthetic second fixture"}],artwork:""});
+  if(path==="/api/show-numbering"){
+    const body=request.postDataJSON();
+    expect(body.revision).toBe(numbering.revision);
+    numbering={...numbering,offset:body.offset,revision:numbering.revision+1};
+    Object.assign(episode,{episode_number:45+body.offset,
+      episode_header:`Episode ${45+body.offset} · Nov 28, 2026`});
+    if(job)job={...job,episode:{...episode},numbering,preview_key:`offset-${body.offset}`,
+      artifacts:job.artifacts.map(artifact=>({...artifact,stale:true}))};
+    return reply(route,numbering);
+  }
   if(path==="/api/show-profile")return reply(route,profile);
   if(path==="/api/batch"){
     if(method==="POST"){
@@ -57,7 +70,7 @@ await page.route("**/api/**",async route=>{
     const body=request.postDataJSON();
     expect(body.prepare).toBe(true);
     selections++;
-    job={id:"a".repeat(32),title:episode.title,episode,revision:0,transcript_revision:0,language:"en",
+    job={id:"a".repeat(32),title:episode.title,episode,numbering,revision:0,transcript_revision:0,language:"en",
       stage:"Editable",source:"fixture.audio",duration_us:80e6,
       brand:{show:episode.show,accent:"#83e6c2",logo:"d".repeat(64)+".png"},icon_mode:"auto",clips:[],artifacts:[],
       tasks:[{id:"fixture-task",kind:"workflow",status:"running",progress:.8,message:"Rendering first preview",cancel:0}],
@@ -125,6 +138,16 @@ try {
   await page.getByLabel("RSS feed",{exact:true}).fill(feed);
   await page.getByRole("button",{name:"Load episode list",exact:true}).click();
   await expect(page.getByRole("checkbox",{name:`Select ${episode.title}`,exact:true})).toBeVisible();
+  const feedNumbering=page.locator(".feed .numbering-settings");
+  await feedNumbering.locator("summary").click();
+  await expect(feedNumbering).toContainText("45 + 2 = 47");
+  await feedNumbering.getByLabel("Local counting offset").fill("0");
+  await feedNumbering.getByRole("button",{name:"Save show offset",exact:true}).click();
+  await expect(page.locator(".episode-choice").first()).toContainText("Episode 45 · Nov 28, 2026");
+  await feedNumbering.getByLabel("Local counting offset").fill("2");
+  await feedNumbering.getByRole("button",{name:"Save show offset",exact:true}).click();
+  await expect(page.locator(".episode-choice").first()).toContainText("Episode 47 · Nov 28, 2026");
+  await feedNumbering.locator("summary").click();
   await page.getByRole("checkbox",{name:`Select ${episode.title}`,exact:true}).check();
   await page.getByRole("button",{name:"Start preview",exact:true}).click();
   await expect(page.getByRole("heading",{name:"Your video preview",exact:true})).toBeVisible();
@@ -214,9 +237,24 @@ try {
   await expect(page.getByRole("checkbox",{name:/Main speaker in video|Not a main speaker/})).toHaveCount(0);
   await expect(page.getByText("This confirmed photo appears automatically in the video. Remove the portrait below for no photo.",
     {exact:true}).first()).toBeVisible();
+  job={...job,tasks:[],artifacts:[{id:"current-offset-review",key:job.preview_key,stale:false,
+    sample:true,decision:"pending",snapshot:{title:job.title,output_id:"episode",start_us:2e6,end_us:12e6}}],
+    workflow:{...job.workflow,preview_pending:false}};
+  await expect(preview.locator("video")).toHaveCount(1);
+  const jobNumbering=page.locator(".episode-header .numbering-settings");
+  await jobNumbering.locator("summary").click();
+  await jobNumbering.getByLabel("Local counting offset").fill("0");
+  await jobNumbering.getByRole("button",{name:"Save show offset",exact:true}).click();
+  await expect(page.locator(".episode-header")).toContainText("Episode 45 · Nov 28, 2026");
+  await expect(preview.locator("video")).toHaveCount(0);
+  await page.reload();
+  await page.locator(".projects button").filter({hasText:episode.title}).click();
+  await expect(page.locator(".episode-header")).toContainText("Episode 45 · Nov 28, 2026");
+  await page.locator(".episode-header .numbering-settings summary").click();
+  await expect(page.locator(".episode-header").getByLabel("Local counting offset")).toHaveValue("0");
   expect(requestedVideos.some(path=>path.includes("stale"))).toBe(false);
   expect(errors).toEqual([]);
-  console.log("Warm flow, automatic RSS icon, grouping/undo and explicit suggestions passed. Legacy two-plus-empty shows the third person without a toggle; stale/wrong-window players stay hidden through edits, rendering, reload and errors. Open-time revalidation and short retry passed; no redundant main controls. "+(encoded?"Actual encoded three-person sample loaded in the user-facing player.":"No encoded fixture supplied.")+" No upload.");
+  console.log("Warm flow, portrait grouping, automatic icon, latest-only player and retry passed. Optional show offset changes picker and episode metadata, preserves zero on reload, and hides obsolete media. "+(encoded?"Actual encoded three-person sample loaded in the primary player.":"No encoded fixture supplied.")+" No upload.");
 } catch(error) {
   console.error("Browser errors:",errors);
   console.error((await page.locator("body").innerText()).slice(0,6000));

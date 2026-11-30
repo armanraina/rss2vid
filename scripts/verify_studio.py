@@ -79,11 +79,11 @@ def main():
         compatibility.write_text(json.dumps(old_value),encoding="utf-8")
         previous = subprocess.run([sys.executable,"-c",
             "import json,sys;from rss2vid_local.pipeline import snapshot;"
-            "print(json.dumps(snapshot(json.load(open(sys.argv[1])), 'episode', False)))",
+            "j=json.load(open(sys.argv[1]));print(json.dumps(snapshot(j,j['clips'][0]['id'],False)))",
             str(compatibility)],cwd=frozen,check=True,capture_output=True,text=True)
-        assert snapshot(old_value,"episode",False) == json.loads(previous.stdout), "Classic snapshot changed"
+        assert snapshot(old_value,old_value["clips"][0]["id"],False) == json.loads(previous.stdout), "Classic clip snapshot changed"
         compatibility.unlink()
-        evidence["unchanged_classic_snapshot"] = True
+        evidence["unchanged_classic_clip_snapshot"] = True
     destination = ROOT/"deliverables"
     destination.mkdir(exist_ok=True)
     original_groups = copy.deepcopy(value["speakers"])
