@@ -10,7 +10,6 @@ from fastapi import FastAPI, HTTPException, Request, UploadFile, Form, Query
 from fastapi.responses import Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import Field
 
 from .intake import load_feed, stream_download, validate_url
@@ -29,6 +28,8 @@ class Selection(Contract):
     episode: dict
     rights_confirmed: bool
     language: str = Field(default="en", pattern=r"^[a-z]{2,3}$")
+    prepare: bool = False
+    model_consent: bool = False
 
 
 class RenderRequest(Contract):
@@ -47,6 +48,11 @@ class Decision(Contract):
 
 class Revision(Contract):
     revision: int = Field(ge=0)
+
+
+class PrepareRequest(Revision):
+    model_consent: bool = False
+    rights_confirmed: bool = False
 
 
 class ShowAudioRequest(Revision):
@@ -190,14 +196,33 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
         validate_url(episode["feed"])
         validate_url(episode["url"])
         job = store.create(episode)
+        from .profiles import confirm_rights
+        confirm_rights(store, episode["feed"])
         if job["language"] != payload.language:
             job = store.edit(job["id"], job["revision"], {"language": payload.language})
+        if payload.prepare and not any(task["status"] in ("queued", "running") for task in store.tasks(job["id"])):
+            store.enqueue(job["id"], "workflow", {"model_consent": payload.model_consent})
         return job
+
+    @app.post("/api/jobs/{job_id}/workflow")
+    def prepare(job_id: str, payload: PrepareRequest):
+        from .profiles import confirm_rights, get_show_profile
+        job = store.get(job_id)
+        if job["revision"] != payload.revision:
+            raise Conflict("Episode changed; reload before resuming preparation")
+        if not get_show_profile(store, job["episode"]["feed"])["rights_confirmed"]:
+            if not payload.rights_confirmed:
+                raise ValueError("Confirm permission to adapt this podcast's recordings and artwork")
+            confirm_rights(store, job["episode"]["feed"])
+        store.enqueue(job_id, "workflow", {"model_consent": payload.model_consent})
+        return get_job(job_id)
 
     @app.get("/api/jobs/{job_id}")
     def get_job(job_id: str):
+        from .profiles import get_show_profile
         job = store.get(job_id)
         return {**job, "speaker_summaries": summaries(job),
+                "show_profile": get_show_profile(store, job["episode"]["feed"]),
                 "tasks": store.tasks(job_id), "artifacts": store.artifacts(job_id)}
 
     @app.get("/api/jobs/{job_id}/sample-window")
@@ -208,6 +233,8 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
     @app.patch("/api/jobs/{job_id}/show-audio")
     def show_audio(job_id: str, payload: ShowAudioRequest):
         store.set_show_audio(job_id, payload.revision, payload.mode)
+        from .workflow import request_preview
+        request_preview(store, job_id)
         return get_job(job_id)
 
     @app.get("/api/jobs/{job_id}/cover-colors")
@@ -242,14 +269,18 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
 
     @app.patch("/api/jobs/{job_id}")
     def edit(job_id: str, payload: Edit):
+        before = store.get(job_id)
         changes = payload.model_dump(exclude_none=True)
         changes.pop("revision")
         if payload.brand and payload.brand.logo:
             if not (store.job_dir(job_id) / "assets" / payload.brand.logo).is_file():
                 raise ValueError("Brand logo is not a managed asset")
         updated = store.edit(job_id, payload.revision, changes)
-        return {**updated, "speaker_summaries": summaries(updated),
-                "tasks": store.tasks(job_id), "artifacts": store.artifacts(job_id)}
+        if updated.get("show_branding") == "show" and any(
+                before.get(field) != updated.get(field) for field in ("brand", "visual")):
+            from .profiles import remember_branding
+            remember_branding(store, updated)
+        return get_job(job_id)
 
     @app.post("/api/jobs/{job_id}/prepare/{kind}")
     def prepare(job_id: str, kind: Literal["download", "transcribe"]):
@@ -410,31 +441,8 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
         return {"prompt": copilot_prompt(store.get(job_id), start_us, end_us)}
 
     def save_image(job_id: str, data: bytes, portrait: bool = False) -> str:
-        import io
-        if len(data) > 10 * 1024 * 1024:
-            raise ValueError("Artwork exceeds 10 MiB")
-        try:
-            with Image.open(io.BytesIO(data)) as image:
-                if image.format not in ("PNG", "JPEG") or image.width * image.height > 16_000_000:
-                    raise ValueError("Artwork must be PNG/JPEG at most 16 megapixels")
-                image.load()
-                directory = store.job_dir(job_id) / "assets"
-                directory.mkdir(exist_ok=True)
-                temp = directory / f"{identifier()}.png"
-                normalized = ImageOps.exif_transpose(image).convert("RGB") if portrait else image.convert("RGB")
-                if portrait:
-                    normalized.thumbnail((1600, 1600))
-                normalized.save(temp)
-                name = file_hash(temp) + ".png"
-                destination = directory / name
-                try:
-                    if not destination.is_file() or file_hash(destination) + ".png" != name:
-                        temp.replace(destination)
-                finally:
-                    temp.unlink(missing_ok=True)
-                return name
-        except (UnidentifiedImageError, Image.DecompressionBombError, OSError) as error:
-            raise ValueError("Artwork is not a valid bounded PNG/JPEG") from error
+        from .images import save_image as save
+        return save(store.job_dir(job_id) / "assets", data, portrait)
 
     @app.post("/api/jobs/{job_id}/logo")
     async def logo(job_id: str, file: UploadFile):
@@ -489,6 +497,9 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
     def export(job_id: str):
         directory = store.export(job_id)
         return {"directory": str(directory), "message": "Approved files copied locally; nothing uploaded"}
+
+    from .profile_api import register_profile_routes
+    register_profile_routes(app, store, get_job)
 
     static = Path(__file__).parent.parent / "web" / "dist"
     if static.is_dir():

@@ -115,6 +115,7 @@ class Speaker(Contract):
     portrait_confirmed: bool = False
     crop: Crop = Field(default_factory=Crop)
     not_main: bool = False
+    person_id: str = Field(default="", pattern=r"^(|[a-f0-9]{32})$")
 
     @model_validator(mode="after")
     def check(self):
@@ -187,6 +188,7 @@ class Edit(Contract):
     speakers: list[Speaker] | None = Field(default=None, max_length=100)
     visual: Visual | None = None
     audio_mode: EpisodeAudioMode | None = None
+    show_branding: Literal["show", "episode"] | None = None
 
 
 def validate_edit(cues: list[Cue], clips: list[Clip], duration: int):

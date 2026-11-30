@@ -33,6 +33,10 @@ class Store:
                     id TEXT PRIMARY KEY, job_id TEXT NOT NULL, data TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS show_audio(
                     feed TEXT PRIMARY KEY, revision INTEGER NOT NULL, mode TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS show_profiles(
+                    feed TEXT PRIMARY KEY, revision INTEGER NOT NULL, data TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS preview_requests(
+                    job_id TEXT PRIMARY KEY, snapshot TEXT NOT NULL, updated REAL NOT NULL);
             """)
             db.execute("INSERT OR IGNORE INTO show_audio VALUES(?,0,'light')", (SHOW_FEED,))
 
@@ -93,6 +97,8 @@ class Store:
                    "cues": [], "clips": [], "brand": Brand(show=episode.get("show", "Podcast")[:100]
                                                          or "Podcast").model_dump(),
                    "created": time.time(), "history": [], "speakers": [], "speaker_turns": []}
+            from .profiles import apply_show_profile
+            job = apply_show_profile(self, job)
             db.execute("INSERT INTO jobs VALUES(?,?,?)",
                        (job["id"], identity, json.dumps(job)))
         self.job_dir(job["id"])
@@ -115,7 +121,7 @@ class Store:
         with self.connection() as db:
             db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(stored), job["id"]))
 
-    def edit(self, job_id: str, revision: int, changes: dict) -> dict:
+    def edit(self, job_id: str, revision: int, changes: dict, *, confirmed_portraits=frozenset()) -> dict:
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT data FROM jobs WHERE id=?", (job_id,)).fetchone()
@@ -129,6 +135,11 @@ class Store:
                                 (job_id,)).fetchone()
             if active:
                 raise Conflict("Wait for source/transcription/speaker preparation before editing")
+            workflow = db.execute("SELECT status FROM tasks WHERE job_id=? AND kind='workflow' "
+                                  "AND status IN ('queued','running')", (job_id,)).fetchone()
+            if workflow and (workflow["status"] == "queued" or
+                             job.get("workflow", {}).get("phase") not in ("preview", "ready")):
+                raise Conflict("Wait for source/transcription/speaker preparation before editing")
             if "audio_mode" in changes and changes["audio_mode"] not in ("inherit", "original", "light"):
                 raise ValueError("Choose inherited, original or light episode audio")
             old_cues = job["cues"]
@@ -140,7 +151,8 @@ class Store:
             job.update(changes)
             for group in job.get("speakers", []):
                 previous = previous_groups.get(group["id"])
-                if previous and (group["name"] != previous["name"] or not group["confirmed"]):
+                if (previous and (group["name"] != previous["name"] or not group["confirmed"])
+                        and group["id"] not in confirmed_portraits):
                     group["portrait_confirmed"] = False
             if "speakers" in changes and job.get("visual"):
                 minor = {g["id"] for g in job["speakers"] if g.get("not_main")}
@@ -159,7 +171,10 @@ class Store:
                           [Clip(**c) for c in job["clips"]], job["duration_us"])
             job["revision"] += 1
             db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(job), job_id))
-            return self._audio_job(db, job)
+        if job.get("workflow", {}).get("auto_preview"):
+            from .workflow import request_preview
+            request_preview(self, job_id)
+        return self.get(job_id)
 
     def enqueue(self, job_id: str, kind: str, inputs: dict) -> str:
         with self.connection() as db:
@@ -201,6 +216,14 @@ class Store:
 
     def cancel(self, job_id: str):
         with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT data FROM jobs WHERE id=?", (job_id,)).fetchone()
+            if row:
+                job = json.loads(row["data"])
+                if job.get("workflow"):
+                    job["workflow"].update(auto_preview=False, phase="paused")
+                    db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(job), job_id))
+            db.execute("DELETE FROM preview_requests WHERE job_id=?", (job_id,))
             db.execute("UPDATE tasks SET status='cancelled' WHERE job_id=? AND status='queued'",
                        (job_id,))
             db.execute("UPDATE tasks SET cancel=1 WHERE job_id=? AND status='running'", (job_id,))

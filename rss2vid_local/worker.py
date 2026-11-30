@@ -35,8 +35,7 @@ def stop_owned(process: subprocess.Popen):
 
 
 def run_task(root: Path, task_id: str):
-    from .intake import MEDIA_LIMIT, stream_download
-    from .media import capabilities, probe, render
+    from .media import render
     from .models import file_hash
     from .pipeline import transcribe
     from .speakers import diarize
@@ -48,17 +47,11 @@ def run_task(root: Path, task_id: str):
     try:
         inputs = json.loads(task["input"])
         if task["kind"] == "download":
-            target = store.job_dir(job["id"]) / "source.partial"
-            progress(0, "Downloading selected episode")
-            details = stream_download(job["episode"]["url"], target, MEDIA_LIMIT, 3600, progress)
-            info = probe(target)
-            signature = json.dumps(capabilities(), sort_keys=True)
-            checksum = file_hash(target)
-            name = f"source-{checksum}.audio"
-            target.replace(store.job_dir(job["id"]) / name)
-            job.update(source=name, source_hash=checksum, duration_us=info["duration_us"],
-                       stage="Downloaded", download=details, tool_signature=signature)
-            store.save_pipeline(job)
+            from .workflow import download_source
+            download_source(store, job, progress)
+        elif task["kind"] == "workflow":
+            from .workflow import prepare_episode
+            prepare_episode(store, job["id"], progress, model_consent=inputs.get("model_consent", False))
         elif task["kind"] == "transcribe":
             source = store.job_dir(job["id"]) / job["source"]
             if not source.is_file() or file_hash(source) != job["source_hash"]:
@@ -68,6 +61,9 @@ def run_task(root: Path, task_id: str):
             diarize(store, job, progress)
         elif task["kind"] == "render":
             render(store, job, inputs["snapshot"], progress)
+            if inputs.get("auto_preview"):
+                from .workflow import _state
+                _state(store, job["id"], phase="ready")
         else:
             raise ValueError("Unsupported task")
         store.finish(task_id, "succeeded", "Complete")
@@ -94,6 +90,8 @@ def _work_loop(root: Path, parent_pid: int | None):
     while True:
         if parent_pid is not None and not psutil.pid_exists(parent_pid):
             return
+        from .workflow import reconcile_previews
+        reconcile_previews(store)
         task = store.claim()
         if not task:
             time.sleep(.4)
