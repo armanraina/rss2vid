@@ -10,8 +10,9 @@ try {
   await expect(project).toBeVisible();
   if (mode === "video") {
     await project.click();
+    await page.getByText("Fine tune look, audio, clips and review", {exact:true}).click();
     await page.getByRole("tab", {name: /^review$/i}).click();
-    await expect.poll(() => page.locator("video").first().evaluate(video => video.readyState))
+    await expect.poll(() => page.locator(".artifacts video").first().evaluate(video => video.readyState))
       .toBeGreaterThan(0);
   }
   console.log("Fresh browser displayed the saved job" + (mode === "video" ? " and decoded its video." : "."));

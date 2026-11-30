@@ -4,7 +4,7 @@ Requires Windows x64, FFmpeg/ffprobe on PATH and network for explicit provisioni
 --full also downloads the ASR/speaker models and exercises the real queued media workflow.
 """
 import argparse
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import hashlib
 import json
 import os
@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import shutil
 import socket
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -90,6 +91,17 @@ def main():
         def api(*args, **kwargs):
             return json.loads(raw(*args, **kwargs))
 
+        def verify_publishing_idle():
+            account = api("/api/youtube/status")
+            assert account["configured"] is False and account["channel"] is None, account
+            batch_state = api("/api/batch")
+            assert not batch_state["feeds"] and not batch_state["items"], batch_state
+            database = (data / "review.sqlite3").as_uri() + "?mode=ro"
+            with closing(sqlite3.connect(database, uri=True)) as db:
+                assert not db.execute("SELECT 1 FROM youtube_transfers LIMIT 1").fetchone(), "Unexpected transfer"
+                assert not db.execute("SELECT 1 FROM tasks WHERE kind IN ('youtube-upload', 'batch_private') "
+                                      "LIMIT 1").fetchone(), "Unexpected upload task"
+
         @contextmanager
         def running():
             proc = subprocess.Popen(batch("Start Studio.cmd", "--no-browser", "--port", str(port)),
@@ -133,8 +145,9 @@ def main():
             else:
                 raise AssertionError("Worker never started; inspect worker.log and launcher stdin inheritance")
             status = api("/api/status")
-            assert not status["error"] and status["tools"]["ffmpeg"] and not status["uploads"], status
+            assert not status["error"] and status["tools"]["ffmpeg"] and status["uploads"] is True, status
             assert status["model_ready"] == args.full and status["speaker_model_ready"] == args.full, status
+            verify_publishing_idle()
             for headers in ({"Origin": "https://example.org"}, {"Host": "example.org"},
                             {"Sec-Fetch-Site": "cross-site"}):
                 try:
@@ -217,7 +230,23 @@ s.save_pipeline(j)
                     "ProgramW6432", "ProgramData", "PUBLIC", "ALLUSERSPROFILE") if k in os.environ}}
                 subprocess.run([node, verifier, args.browser.resolve(), url, job["title"],
                                 "video" if args.full else "library"], check=True, timeout=90, env=browser_env, cwd=app)
-        print("PASS: clean ZIP, compiled UI, real worker, Host/Origin checks, foreground stop, persistent relaunch.")
+            verify_publishing_idle()
+        # Query only Studio daily tasks; other installations on the test PC are out of scope.
+        subprocess.run([system / "WindowsPowerShell" / "v1.0" / "powershell.exe", "-NoProfile", "-NonInteractive",
+                        "-Command", """
+$ErrorActionPreference = 'Stop'
+$tasks = Get-CimInstance -Namespace root\\Microsoft\\Windows\\TaskScheduler -ClassName MSFT_ScheduledTask `
+    -Filter "TaskName LIKE 'RSS2Vid-Daily-%'"
+foreach ($action in $tasks.Actions) {
+    if ($action.Execute -eq $env:SMOKE_PYTHON -or
+        ($action.Arguments -and $action.Arguments.IndexOf($env:SMOKE_DATA, 'OrdinalIgnoreCase') -ge 0)) {
+        throw 'Unexpected daily task for this isolated Studio installation'
+    }
+}
+"""], check=True, timeout=30, cwd=app, env={**env, "SMOKE_PYTHON": str(python.resolve()),
+                                            "SMOKE_DATA": str(data.resolve())})
+        print("PASS: clean ZIP, compiled UI, real worker, Host/Origin checks, foreground stop, persistent relaunch;"
+              " publishing available but disconnected, no transfers or daily schedule.")
 
 
 if __name__ == "__main__":
