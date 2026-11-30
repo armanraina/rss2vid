@@ -189,7 +189,7 @@ account is needed; no audio or transcript leaves the computer.
 
 The automatic preview flow detects voices when missing. For manual recovery, open
 **Fine tune look, audio, clips and review / Studio / Detect speakers locally**.
-Existing recordings are never reprocessed just by opening or upgrading the app.
+Existing recordings are never retranscribed or redetected just by opening or upgrading the app.
 Progress and failures appear with the other local tasks. Anonymous cards are ranked
 by speaking time and offer up to three short original-audio samples. Listen and enter
 a name: it saves automatically and applies to every assigned cue,
@@ -199,12 +199,13 @@ Loading, Stop and errors stay beside the card; auditions never move the main
 playhead or the visual sample window. The app decodes at most 30 seconds, retains
 up to 32 excerpts in memory and leaves the source/job untouched.
 
-The normal list shows only groups with **strictly more than 60 seconds** of corrected
-turn time, unioning same-speaker overlaps. **Not a main speaker** is persistent and
-reversible; short and non-main voices remain separate under **Other voices and recovery**.
-The threshold hides cards, not identities or audio, and does not automatically
-promote speakers into video slots. Choose zero to three **Main speaker in video**
-checkboxes here; there is no second speaker selection in the visual settings.
+Every episode voice with a named, confirmed photo appears in the normal list and
+the video automatically. There is no separate main-speaker checkbox or three-person
+limit. Unmatched voices with **strictly more than 60 seconds** of corrected turn
+time also appear in the normal list; shorter voices stay under **Other voices**.
+The duration threshold only organizes unmatched cards, never graphics. Choose
+**Separate / no photo** or remove the local portrait to omit it; saved library
+people without an episode mapping never appear.
 
 Merge duplicate groups, or add an anonymous group and reassign selected turns when
 different voices were combined. Brief, overlapping and Unknown turns have a
@@ -239,14 +240,22 @@ captions and spaced waveform bars). Vertical output is recomposed, not cropped.
 Existing jobs keep **Classic waveform** until you explicitly choose another look;
 upgrading does not invalidate their classic renders or approvals.
 
-Choose one, two or three main speakers, as needed. Enter each name after listening,
+Match the episode's speakers to photos as needed. Enter each name after listening,
 then open **Local portrait / shared crop**, acknowledge image rights/ownership
 and attach a local PNG/JPEG. One focal point and zoom are shared by both formats.
-Photos are never fetched or generated. Only selected people with usable,
-rights-confirmed photos appear. Missing/unconfirmed photos produce no initials,
+Photos are never fetched or generated. Every episode person with a usable,
+rights-confirmed photo appears, even while silent. Fragments mapped to the same
+confirmed person share one tile and its activity. More than three people use a
+compact grid; a composition that cannot fit legibly reports an error instead of
+silently dropping anyone. Missing/unconfirmed photos produce no initials,
 question mark, guest label or empty slot; zero photos gives a clean caption-first
 composition. An unreadable previously confirmed selected photo is an explicit
 repair/removal error, not a silent omission.
+Landscape episode headers show **Episode N** only for an explicitly supplied,
+positive 1–9-digit RSS `itunes:episode` value in the standard iTunes namespace.
+Without that valid item metadata the corner stays empty; titles, list positions
+and provider IDs are never used as guesses. Existing episodes without this field
+continue without a number; rendering does not fetch metadata. Clip labels are unchanged.
 Changing a name hides its photo until you explicitly reconfirm ownership.
 Merging conflicting groups never copies the losing group's portrait.
 
@@ -278,16 +287,20 @@ readable typography; caption words and caption size are not reduced to make room
 Lighting follows corrected speaker turns, not loudness. Pauses, Unknown and
 unresolved mixed speech light neither named portrait. Only explicitly attributable
 overlapping turns light both; use the overlap confirmation controls after listening.
-Voices without selected confirmed photos add no identity graphic. All ad voices
+Voices without confirmed photos add no identity graphic. All ad voices
 retain their own identities. Caption corrections/Unknown overrides win.
 
 Visible style, name, photo, crop and activity changes make relevant renders and
-approvals stale. An always-visible featured photo affects even silent portions;
-an invisible guest photo does not. No files upload, and existing recordings are
-not reprocessed or rendered merely by changing a setting.
+approvals stale. Every confirmed photo affects even silent portions; an unconfirmed
+photo does not. These edits never upload a file or rerender the full recording.
 The photo-only/speech-peaks render profile supersedes old portrait output eligibility:
-old media and decisions remain stored, but affected versions need a deliberate new
-render and approval before export. Classic versions remain eligible.
+old media and decisions remain stored, but affected final versions need a deliberate
+new render and approval before export. Opening an episode with automatic preview
+already enabled revalidates its short sample against the current render key/version.
+An obsolete sample is hidden while the latest-only replacement is pending, or an
+explicit error/retry is shown. Unsaved edits hide the old player immediately.
+This never starts transcription, detection, a full render or an upload.
+Classic versions remain eligible.
 
 ### Local data, limits and recovery
 
@@ -389,12 +402,17 @@ Set-Location web
 node studio-smoke.mjs
 ```
 
-This verifies strict speaker visibility, reversible minor roles, three-person
-selection, in-flight autosave, conflicts/draft recovery, speech-first/custom samples,
+This verifies speaker visibility, in-flight autosave, conflicts/draft recovery, speech-first/custom samples,
 and unchanged final approvals/export. Encoded checks cover both presets and formats,
 one/two/three-person layouts, a third active portrait and long vertical titles.
 `scripts.verify_visuals` retains the detailed nine-state portrait/waveform checks;
 `scripts.verify_speakers` retains consent-based model-fixture verification.
+`python scripts\verify_person_matching.py --visuals-only` checks confirmed-photo
+membership independently of legacy slots, including four people, both presets,
+formats and output scales. Third portraits are checked in actual encoded frames
+while silent and active. `scripts\verify_preview_first.mjs` accepts its
+`photo-inclusion-report.json` as a second argument to load the real synthetic
+three-person video in the primary player and exercise stale/pending/error/reload states.
 `python -m scripts.verify_speaker_followup` checks 32 encoded photo-only sample/final
 cases (zero through three photos, both presets/formats), preview parity and identical-
 passage before/after waveform audio integrity. `node audition-smoke.mjs` uses the

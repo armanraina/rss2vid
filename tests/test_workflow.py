@@ -170,6 +170,55 @@ def test_public_cancel_also_clears_pending_automatic_preview(tmp_path):
         assert not app.state.store.get(job["id"])["workflow"]["auto_preview"]
 
 
+def test_opening_revalidates_legacy_sample_once_and_preserves_old_exports(tmp_path):
+    from fastapi.testclient import TestClient
+    from rss2vid_local.api import create_app
+    from rss2vid_local.models import Visual, digest
+    app = create_app(tmp_path,start_worker=False)
+    store = app.state.store
+    job = prepared(store)
+    job["visual"] = Visual(preset="studio_ring").model_dump()
+    store.save_pipeline(job)
+    current = snapshot(job,"episode",True)
+    old = {**current,"profile":"h264-crf20-medium-aac192k-48k-30fps-photos-v4-person-safeareas"}
+    directory = store.job_dir(job["id"])/"old-output"
+    directory.mkdir()
+    final = store.add_artifact(job["id"],{**old,"sample":False,"start_us":0,
+                                        "end_us":job["duration_us"]},directory,{})
+    final.update(decision="approved",history=[{"decision":"approved","note":"Earlier explicit fixture review"}])
+    with store.connection() as db:
+        db.execute("UPDATE artifacts SET data=? WHERE id=?",(json.dumps(final),final["id"]))
+    artifact = store.add_artifact(job["id"],old,directory,{})
+    with store.connection() as db:
+        preserved = db.execute("SELECT id,data FROM artifacts ORDER BY id").fetchall()
+        preserved = [tuple(row) for row in preserved]
+    with TestClient(app,base_url="http://127.0.0.1:8765",
+                    headers={"Origin":"http://127.0.0.1:8765"}) as client:
+        url = f"/api/jobs/{job['id']}"
+        initial = client.get(url).json()
+        assert initial["artifacts"][0]["stale"]
+        for _ in range(2):
+            response = client.post(url+"/preview",json={"revision":job["revision"]})
+            assert response.status_code == 200,response.text
+            assert response.json()["preview_key"] == digest(current)
+            assert response.json()["workflow"]["preview_pending"]
+        with store.connection() as db:
+            assert db.execute("SELECT count(*) FROM preview_requests").fetchone()[0] == 1
+        workflow.reconcile_previews(store,now=time.time()+2)
+        task = store.claim()
+        assert task["kind"] == "render"
+        assert json.loads(task["input"])["snapshot"] == current
+        again = client.post(url+"/preview",json={"revision":job["revision"]}).json()
+        assert not again["workflow"]["preview_pending"]
+        assert len(again["tasks"]) == 1 and not again["tasks"][0]["cancel"]
+        assert again["artifacts"][0]["id"] == artifact["id"] and again["artifacts"][0]["stale"]
+        assert next(item for item in again["artifacts"] if item["id"]==final["id"])["decision"] == "approved"
+        assert client.post(url+"/preview",json={"revision":999}).status_code == 409
+    with store.connection() as db:
+        assert [tuple(row) for row in db.execute("SELECT id,data FROM artifacts ORDER BY id")] == preserved
+    assert store.get(job["id"])["revision"] == job["revision"]
+
+
 @pytest.mark.integration
 def test_native_preview_and_final_are_real_immutable_outputs_without_models_or_uploads(tmp_path):
     import array

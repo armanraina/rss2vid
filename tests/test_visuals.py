@@ -108,6 +108,8 @@ def test_only_visible_photos_crops_and_effects_invalidate():
     value = job()
     before = render_key(snapshot(value, "episode", False))
     value["speakers"][2].update(portrait="e" * 64 + ".png", portrait_confirmed=True)
+    assert render_key(snapshot(value, "episode", False)) != before
+    value["speakers"][2]["portrait_confirmed"] = False
     assert render_key(snapshot(value, "episode", False)) == before
     value["speakers"][0].update(portrait="f" * 64 + ".png", portrait_confirmed=True)
     photo = render_key(snapshot(value, "episode", False))

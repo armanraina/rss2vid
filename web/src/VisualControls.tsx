@@ -30,7 +30,7 @@ export default function VisualControls({job,clock,disabled,change,action,flush}:
     <button className="quiet" disabled={disabled} aria-pressed={visual.preset==="classic"}
       onClick={()=>choose("classic")}>Classic waveform (existing look)</button>
     {visual.preset!=="classic" && <>
-      <p className="muted">Only selected main people with confirmed local photos appear, up to three.
+      <p className="muted">Every person with a confirmed local photo in this episode appears automatically.
         Missing photos leave no empty slots or guest labels. With no photos, the composition stays caption-first.
         Unknown and unresolved overlap leave existing portraits unlit.</p>
       <div className="boundary">

@@ -1,3 +1,4 @@
+import math
 import re
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageColor
@@ -21,32 +22,18 @@ def person_key(group: dict) -> str:
 
 def featured_people(job: dict, extra=()) -> list[str]:
     groups = {group["id"]: group for group in job.get("speakers", [])}
-    original_keys = [person_key(groups[identity]) for identity in job.get("visual", {}).get("featured", [])
-                     if identity in groups and has_confirmed_visual(groups[identity])]
-    requested = []
-    for identity in job.get("visual", {}).get("featured", []):
-        group = groups.get(identity, {})
-        if group.get("not_main") and group.get("person_id") and has_confirmed_visual(group):
-            identity = next((other["id"] for other in groups.values() if not other.get("not_main")
-                             and has_confirmed_visual(other) and person_key(other) == person_key(group)), "")
-            group = groups.get(identity, {})
-        if has_confirmed_visual(group) and not group.get("not_main"):
-            requested.append(identity)
-    # Older mapping capped raw groups at three, so a duplicate could hide a mapped third person.
-    if len(set(original_keys)) < len(original_keys):
-        requested += [identity for identity, group in groups.items()
-                      if group.get("person_id") and has_confirmed_visual(group) and not group.get("not_main")]
-    requested += list(extra)
+    # Legacy slots retain ordering only; a confirmed episode photo is the inclusion decision.
+    requested = [*job.get("visual", {}).get("featured", []), *extra, *groups]
     selected, seen = [], set()
     for identity in requested:
         group = groups.get(identity, {})
-        if not has_confirmed_visual(group) or group.get("not_main"):
+        if not has_confirmed_visual(group):
             continue
         key = person_key(group)
         if key not in seen:
             selected.append(identity)
             seen.add(key)
-    return selected[:3]
+    return selected
 
 
 def validate_photo(path: Path, portrait: str):
@@ -67,8 +54,6 @@ def validate_scene_assets(content: dict, assets: Path):
 def validate_assets(job: dict, directory: Path):
     visual = Visual(**job.get("visual", {}))
     groups = {group["id"]: group for group in job.get("speakers", [])}
-    if any(identity and identity not in groups for identity in visual.featured):
-        raise ValueError("Featured portrait slot refers to a missing speaker; choose an existing group")
     for identity in featured_people(job):
         group = groups.get(identity, {})
         portrait = group.get("portrait", "")
@@ -115,8 +100,7 @@ def scene(job: dict, start: int, end: int) -> dict:
         if "" in identities or any(not groups.get(identity, {}).get("confirmed") or
                                    not groups.get(identity, {}).get("name") for identity in identities):
             identities = set()
-        active_keys = {person_key(groups[identity]) for identity in identities
-                       if identity in groups and not groups[identity].get("not_main")}
+        active_keys = {person_key(groups[identity]) for identity in identities if identity in groups}
         active = [index for index, key in enumerate(featured_keys) if key in active_keys]
         guests = []
         if activity and activity[-1]["active"] == active and activity[-1]["guests"] == guests:
@@ -137,7 +121,7 @@ def layout(scene: dict, width: int, height: int) -> dict:
     notes = settings["preset"] == "margin_notes"
     scale = width / (1080 if vertical else 1920)
     count = len(scene["slots"])
-    centers = {0: (), 1: (.5,), 2: (.3,.7), 3: (.2,.5,.8) if vertical else (.25,.5,.75)}[count]
+    centers = {0: (), 1: (.5,), 2: (.3,.7), 3: (.2,.5,.8) if vertical else (.25,.5,.75)}.get(count, ())
     title = (width*.10, height*(.14 if vertical else .15), width*.80)
     title_bottom = height*.31
     cap = (width*.13, height*(.70 if vertical else .77), width*.74)
@@ -149,7 +133,7 @@ def layout(scene: dict, width: int, height: int) -> dict:
     label_fraction = .24 if vertical and count == 3 else .36 if vertical else .22 if count == 3 else .30
     if notes:
         caption_size = (72 if vertical else 58) if settings["caption_size"] == "standard" else (86 if vertical else 72)
-        if not vertical and count:
+        if not vertical and 0 < count <= 3:
             diameter = round((292 if count == 1 else 162 if count == 2 else 126)*scale)
             positions = [(width*.12, height*f) for f in
                          {1:(.38,), 2:(.25,.57), 3:(.24,.46,.68)}[count]]
@@ -158,6 +142,29 @@ def layout(scene: dict, width: int, height: int) -> dict:
             cap = (width*.34, height*.46, width*.57)
             name_size = round((28 if count == 3 else 34)*scale)
             label_fraction = .24
+        elif not vertical:
+            title = (width*.10,height*.21,width*.80)
+    if count > 3:
+        name_size = round((24 if vertical else 28)*scale)
+        top, bottom = height*.36, height*(.68 if vertical else .72)
+        reserve = (18+64)*scale + name_size*2.6
+        candidates = [(min(width*.80/columns-64*scale,
+                           (bottom-top)/math.ceil(count/columns)-reserve),columns)
+                      for columns in range(1,count+1)]
+        diameter, columns = max(candidates,key=lambda item:item[0])
+        diameter = round(diameter)
+        if diameter < round(60*scale):
+            raise ValueError("These confirmed photos cannot all fit legibly in the portrait safe area; "
+                             "remove a photo explicitly rather than silently dropping a person.")
+        rows = math.ceil(count/columns)
+        cell_width, cell_height = width*.80/columns, (bottom-top)/rows
+        positions = []
+        for index in range(count):
+            row, column = divmod(index,columns)
+            row_count = min(columns,count-row*columns)
+            positions.append((width/2+(column-(row_count-1)/2)*cell_width-diameter/2,
+                              top+row*cell_height+32*scale))
+        label_fraction = cell_width/width
     if not count:
         positions = []
         cap = (width*.13, height*.50, width*.74)
@@ -252,27 +259,36 @@ def plate_image(snap: dict, geometry: dict, assets: Path, logo: Path | None, at_
             artwork.thumbnail((round(width * .08), round(height * .045)))
             image.paste(artwork, (show_x, show_y), artwork)
         show_x += round(width * .10)
-    draw_lines(draw, lines(snap["brand"]["show"].upper(), small, round(width * .65)),
+    header = ("CLIP" if snap["output_id"] != "episode" else
+              f"Episode {snap['episode_number']}" if snap.get("episode_number") else "")
+    show_width = (width*.70-show_x if snap["output_id"] == "episode" and header
+                  and not geometry["vertical"] else width*.65)
+    draw_lines(draw, lines(snap["brand"]["show"].upper(), small, round(show_width)),
                show_x, show_y, small, accent)
-    if not geometry["vertical"]:
-        draw.text((round(width * .77), show_y), "EPISODE" if snap["output_id"] == "episode" else "CLIP",
-                  font=small, fill=fg)
+    if not geometry["vertical"] and snap["output_id"] != "episode":
+        draw.text((round(width*.77),show_y),"CLIP",font=small,fill=fg)
+    elif not geometry["vertical"] and header:
+        header_font = small
+        while header_font.getlength(header) > width*.18 and header_font.size > max(1,round(16*scale)):
+            header_font = ImageFont.truetype(str(SANS),header_font.size-1)
+        draw.text((round(width * .90), show_y), header,font=header_font,fill=fg,anchor="ra")
     tx, ty, tw = geometry["title"]
     title_font, title_lines = title_layout(snap, geometry)
     draw_lines(draw, title_lines, tx + (0 if geometry["notes"] else tw // 2),
                ty, title_font, fg, not geometry["notes"])
     if geometry["notes"]:
         if not geometry["vertical"]:
-            if content["slots"]:
+            if 0 < len(content["slots"]) <= 3:
                 draw.line((round(width * .30), round(height * .21), round(width * .30), round(height * .82)),
                           fill=accent, width=max(1, round(scale)))
             draw.line((round(width * .08), round(height * .17), round(width * .92), round(height * .17)),
                       fill=accent, width=max(1, round(scale)))
-        draw.line((round(width * .15 if geometry["vertical"] else width * .34),
-                   round(height * .83 if geometry["vertical"] else height * .70),
-                   round(width * .21 if geometry["vertical"] else width * .39),
-                   round(height * .83 if geometry["vertical"] else height * .70)),
-                  fill=accent, width=max(2, round(5 * scale)))
+        if len(content["slots"]) <= 3:
+            draw.line((round(width * .15 if geometry["vertical"] else width * .34),
+                       round(height * .83 if geometry["vertical"] else height * .70),
+                       round(width * .21 if geometry["vertical"] else width * .39),
+                       round(height * .83 if geometry["vertical"] else height * .70)),
+                      fill=accent, width=max(2, round(5 * scale)))
     else:
         x, y, cw = geometry["caption_x"], geometry["caption_y"], geometry["caption_width"]
         draw.rectangle((x - round(width * .025), y - round(height * .02), x + cw + round(width * .025),

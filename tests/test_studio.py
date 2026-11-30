@@ -26,6 +26,8 @@ def test_main_visibility_uses_union_of_corrected_speech_and_strict_boundary():
     assert not next(s for s in summaries(value) if s["id"] == B)["main_eligible"]
     value["speakers"][1]["not_main"] = False
     assert next(s for s in summaries(value) if s["id"] == B)["main_eligible"]
+    value["speakers"][2].update(portrait="f"*64+".png",portrait_confirmed=True,not_main=True)
+    assert next(s for s in summaries(value) if s["id"] == G)["main_eligible"]
     assert len(value["speakers"]) == 3
 
 
@@ -81,10 +83,8 @@ def test_ordinary_long_vertical_clip_title_fits_without_losing_words_or_shrinkin
     plate_image(snap,geo,tmp_path,None)
 
 
-def test_three_is_optional_and_minor_status_does_not_erase_identity():
-    assert Visual(featured=[A,B,G]).featured == [A,B,G]
-    with pytest.raises(ValueError):
-        Visual(featured=[A,B,G,"e"*32])
+def test_legacy_order_can_include_more_than_three_and_minor_metadata_preserves_identity():
+    assert Visual(featured=[A,B,G,"e"*32]).featured == [A,B,G,"e"*32]
     value = job()
     before = snapshot(value,"episode",False)
     value["speakers"][2] = Speaker(**{**value["speakers"][2],"not_main":True}).model_dump()

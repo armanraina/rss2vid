@@ -168,6 +168,7 @@ def reassign_turn(job: dict, turn_id: str, target_id: str, confirmed: bool = Tru
 
 
 def summaries(job: dict) -> list[dict]:
+    from .visuals import has_confirmed_visual
     turns = sorted(job.get("speaker_turns", []), key=lambda t: t["start_us"])
     contested = set()
     for index, turn in enumerate(turns):
@@ -193,7 +194,8 @@ def summaries(job: dict) -> list[dict]:
             total += max(0, turn["end_us"] - max(end, turn["start_us"]))
             end = max(end, turn["end_us"])
         result.append({**group, "total_us": total,
-                       "main_eligible": total > 60_000_000 and not group.get("not_main", False),
+                       "main_eligible": has_confirmed_visual(group) or
+                                        total > 60_000_000 and not group.get("not_main", False),
                        "turn_count": len(owned), "samples": samples})
     return sorted(result, key=lambda group: -group["total_us"])
 

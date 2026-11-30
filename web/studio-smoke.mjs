@@ -21,8 +21,6 @@ const saved=async()=>{
 };
 const studio=async()=>page.getByRole("tab",{name:"studio",exact:true}).click();
 const name=n=>page.getByLabel(`Name for Speaker ${n}`,{exact:true});
-const main=n=>page.getByLabel(`Main speaker in video: Speaker ${n}`,{exact:true});
-const minor=n=>page.getByLabel(`Not a main speaker: Speaker ${n}`,{exact:true});
 const title=()=>page.getByLabel("Episode title",{exact:true});
 async function waitTask(previous) {
   let task;
@@ -69,6 +67,7 @@ function verifyAudio(artifact,job) {
 try {
   await page.goto(base);
   await page.locator("nav.projects button").filter({hasText:evidence.title}).click();
+  await page.getByText("Fine tune look, audio, clips and review",{exact:true}).click();
   await expect(page.getByRole("tab")).toHaveCount(3);
   await expect(page.locator(".main-speakers .speaker-card")).toHaveCount(3);
   expect(await page.locator(".transcript-editor select").count()).toBe(0);
@@ -78,20 +77,12 @@ try {
   await name(3).fill("Casey");
   await saved();
   expect((await get()).speakers[2]).toMatchObject({name:"Casey",confirmed:true,portrait_confirmed:false});
-  await main(3).click();await saved();
-  expect((await get()).visual.featured).toHaveLength(3);
-  await minor(3).click();await saved();
-  await expect(page.locator(".main-speakers .speaker-card")).toHaveCount(2);
-  await page.getByText(/Other voices and recovery \(/,{exact:false}).click();
-  await minor(3).click();await saved();
+  await expect(page.getByRole("checkbox",{name:/Main speaker in video|Not a main speaker/})).toHaveCount(0);
+  await page.locator(".portrait-review summary").nth(2).click();
+  await page.getByLabel("Confirm portrait for Speaker 3",{exact:true}).check();await saved();
+  expect((await get()).speakers[2]).toMatchObject({name:"Casey",portrait_confirmed:true});
   await expect(page.locator(".main-speakers .speaker-card")).toHaveCount(3);
-  expect((await get()).visual.featured).not.toContain(evidence.ids[2]);
-  await main(3).click();await saved();
-  await minor(5).click();await saved();
-  await expect(page.locator(".main-speakers .speaker-card")).toHaveCount(4);
   expect((await get()).speaker_summaries.find(s=>s.id===evidence.ids[3]).total_us).toBe(60e6);
-  await minor(5).click();await saved();
-  await expect(page.locator(".main-speakers .speaker-card")).toHaveCount(3);
   expect((await get()).speakers).toHaveLength(5);
 
   let release,received;
@@ -130,6 +121,7 @@ try {
   page.once("dialog",dialog=>dialog.accept());
   await page.reload();
   await page.locator("nav.projects button").filter({hasText:"External edit"}).click();
+  await page.getByText("Fine tune look, audio, clips and review",{exact:true}).click();
   await saved();
   expect((await get()).title).toBe("Recovered browser draft");
   await title().fill("Pending edits included in preview");
@@ -138,7 +130,7 @@ try {
   expect((await get()).title).toBe("Pending edits included in preview");
 
   await page.getByRole("button",{name:"Choose Margin Notes",exact:true}).click();await saved();
-  expect((await get()).visual.featured).toHaveLength(3);
+  await expect(page.getByRole("checkbox",{name:/Main speaker in video|Not a main speaker/})).toHaveCount(0);
   await page.getByRole("button",{name:"Choose Studio Ring",exact:true}).click();await saved();
   await page.getByLabel("Sample start",{exact:true}).fill("145");
   await page.getByRole("button",{name:"Preview layouts at sample start",exact:true}).click();

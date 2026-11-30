@@ -168,20 +168,6 @@ class Store:
                 if previous and (group.get("person_id") != previous.get("person_id") or
                                  not group.get("portrait_confirmed")):
                     db.execute("DELETE FROM voice_references WHERE job_id=? AND speaker_id=?", (job_id,group["id"]))
-            if "speakers" in changes and job.get("visual"):
-                from .visuals import featured_people, person_key
-                minor = {g["id"] for g in job["speakers"] if g.get("not_main")}
-                groups = {g["id"]:g for g in job["speakers"]}
-                eligible = featured_people(job)
-                selected = []
-                for identity in job["visual"].get("featured", []):
-                    if identity in minor:
-                        identity = next((other for other in eligible if
-                                         person_key(groups[other]) == person_key(groups[identity])), "")
-                        if not identity:
-                            continue
-                    selected.append(identity)
-                job["visual"] = {**job["visual"], "featured":selected}
             if job.get("speakers") or job.get("speaker_turns") or any(c.get("speaker_id") for c in job["cues"]):
                 from .speakers import assign_cues, resolve_speakers
                 if "speaker_turns" in changes or "cues" in changes:

@@ -135,6 +135,9 @@ def parse_feed(data: bytes, url: str) -> dict:
     artwork = ((podcast_image.get("href", "") if podcast_image is not None else "") or
                standard_url.strip() or parsed.feed.get("image", {}).get("href", ""))
     artwork = urljoin(url, artwork) if artwork else ""
+    items = [node for node in tree.iter() if node.tag in (
+        "item","{http://purl.org/rss/1.0/}item","{http://www.w3.org/2005/Atom}entry")]
+    from .models import podcast_episode_number
     episodes = []
     for index, item in enumerate(parsed.entries):
         enclosures = [{"url": e.get("href", ""), "type": e.get("type", ""),
@@ -142,7 +145,11 @@ def parse_feed(data: bytes, url: str) -> dict:
                       for e in item.get("enclosures", [])
                       if e.get("type", "").startswith("audio/")]
         description = html.unescape(re.sub("<[^>]*>", "", item.get("summary", "")))[:6000]
+        number = (podcast_episode_number(items[index].findtext(
+            "{http://www.itunes.com/dtds/podcast-1.0.dtd}episode",""))
+                  if len(items) == len(parsed.entries) else None)
         episodes.append({"feed": url, "show": show[:100], "artwork": artwork, "index": index,
+                         "episode_number":number,
                          "guid": item.get("id", ""), "title": item.get("title", "Untitled")[:200],
                          "date": item.get("published", ""), "description": description,
                          "published_at": calendar.timegm(item.published_parsed) if item.get("published_parsed") else None,

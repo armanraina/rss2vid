@@ -1,5 +1,5 @@
 import {createRequire} from "node:module";
-import {mkdirSync} from "node:fs";
+import {mkdirSync,readFileSync} from "node:fs";
 import {resolve} from "node:path";
 const require=createRequire(new URL("../web/package.json",import.meta.url));
 const {chromium,expect}=require("@playwright/test");
@@ -32,6 +32,10 @@ const episode={feed,guid:"synthetic-ui-only",title:"Synthetic preview fixture",s
   enclosures:[{url:"https://example.org/fixture.mp3",type:"audio/mpeg",length:"1000"}]};
 let job;
 let selections=0, mappings=0, saves=0, batches=0;
+let previewRequests=0;
+const requestedVideos=[];
+const encoded=process.argv[3]?JSON.parse(readFileSync(process.argv[3],"utf8")).encoded_windows.find(
+  item=>item.preset==="studio_ring" && !item.vertical && item.preview && item.people===3):undefined;
 const previous=new Map();
 const reply=(route,data)=>route.fulfill({contentType:"application/json",body:JSON.stringify(data)});
 await page.route("**/api/**",async route=>{
@@ -68,6 +72,18 @@ await page.route("**/api/**",async route=>{
       audio_settings:{show_key:feed,show_revision:0,show_mode:"original",episode_mode:"inherit",effective_mode:"original"}};
     return reply(route,job);
   }
+  if(path.endsWith("/preview") && method==="POST"){
+    expect(request.postDataJSON().revision).toBe(job.revision);
+    previewRequests++;
+    return reply(route,job);
+  }
+  if(path.startsWith("/api/artifacts/") && path.endsWith("/video.mp4")){
+    requestedVideos.push(path);
+    expect(path).not.toContain("stale");
+    return encoded?route.fulfill({contentType:"video/mp4",body:readFileSync(encoded.video)}):reply(route,{});
+  }
+  if(path.startsWith("/api/artifacts/") && path.endsWith("/preview.png") && encoded)
+    return route.fulfill({contentType:"image/png",body:readFileSync(encoded.frame)});
   if(path.endsWith("/sample-window"))return reply(route,{start_us:2e6,end_us:12e6});
   if(path.endsWith("/cover-colors"))return reply(route,{colors:[],image:"",message:"Synthetic fixture: no cover"});
   if(path.endsWith("/people/assign")){
@@ -91,6 +107,11 @@ await page.route("**/api/**",async route=>{
       const body=request.postDataJSON();
       expect(body.cues[0].start_us).toBe(2e6);expect(body.cues[0].end_us).toBe(70e6);
       job={...job,...body,revision:job.revision+1};saves++;
+      if(job.artifacts.length){
+        job.preview_key="latest-edited-key";
+        job.artifacts=job.artifacts.map(item=>({...item,stale:true}));
+        job.workflow={...job.workflow,preview_pending:true};
+      }
     }
     return reply(route,job);
   }
@@ -156,8 +177,46 @@ try {
   expect(job.speakers[1].person_id).toBe("");
   await confirm.click();
   await expect(guest.getByText("2 voice fragments / one person",{exact:true})).toBeVisible();
+  job={...job,preview_key:encoded?.key || "latest-three-key",tasks:[
+    {id:"new-render",kind:"render",status:"running",progress:.5,message:"Latest preview",cancel:0}],
+    workflow:{phase:"preview",auto_preview:true,preview_pending:false},
+    artifacts:[{id:"stale-two-person",key:"old-key",stale:true,sample:true,decision:"needs review",
+      snapshot:{title:job.title,output_id:"episode",start_us:0,end_us:10e6}},
+      {id:"wrong-window",key:"different-key",stale:false,sample:true,decision:"needs review",
+        snapshot:{title:job.title,output_id:"episode",start_us:40e6,end_us:50e6}}]};
+  job.visual.featured=["b".repeat(32),"4".repeat(32),""];
+  const preview=page.getByRole("region",{name:"Video preview",exact:true});
+  await expect(preview.getByText("Preparing your latest speech-first preview.",{exact:true})).toBeVisible();
+  await expect(preview.locator("video")).toHaveCount(0);
+  job={...job,tasks:[],artifacts:[{id:"current-three-person",key:job.preview_key,stale:false,
+    sample:true,decision:"needs review",snapshot:{title:job.title,output_id:"episode",start_us:0,end_us:2e6}}]};
+  await expect(preview.locator("video")).toHaveAttribute("src","/api/artifacts/current-three-person/video.mp4");
+  if(encoded)await expect.poll(()=>preview.locator("video").evaluate(video=>video.videoWidth)).toBe(960);
+  await page.screenshot({path:resolve(output,"three-person-current-player.png")});
+  await page.getByLabel("Script paragraph 1",{exact:true}).fill("Newest locally edited paragraph.");
+  await expect(preview.locator("video")).toHaveCount(0);
+  await expect.poll(()=>saves).toBe(2);
+  await expect(preview.getByText("Preparing your latest speech-first preview.",{exact:true})).toBeVisible();
+  const beforeReload=previewRequests;
+  await page.reload();
+  await page.locator(".projects button").filter({hasText:episode.title}).click();
+  await expect.poll(()=>previewRequests).toBe(beforeReload+1);
+  await expect(preview.locator("video")).toHaveCount(0);
+  await expect(page.getByRole("region",{name:"Matched person Akhil",exact:true})).toBeVisible();
+  job={...job,tasks:[{id:"new-render",kind:"render",status:"failed",progress:0,
+    message:"Synthetic encoder failure: no stale player.",cancel:0}],
+    workflow:{...job.workflow,preview_pending:false}};
+  await expect(preview.getByRole("alert")).toHaveText("Synthetic encoder failure: no stale player.");
+  await expect(preview.locator("video")).toHaveCount(0);
+  await preview.getByRole("button",{name:"Retry short preview",exact:true}).click();
+  await expect.poll(()=>previewRequests).toBe(beforeReload+2);
+  await page.getByText("Fine tune look, audio, clips and review",{exact:true}).click();
+  await expect(page.getByRole("checkbox",{name:/Main speaker in video|Not a main speaker/})).toHaveCount(0);
+  await expect(page.getByText("This confirmed photo appears automatically in the video. Remove the portrait below for no photo.",
+    {exact:true}).first()).toBeVisible();
+  expect(requestedVideos.some(path=>path.includes("stale"))).toBe(false);
   expect(errors).toEqual([]);
-  console.log("Warm flow: 4 actions, automatic RSS icon. Hidden script preserves timing/IDs; local batch, grouped duplicate fragments, third-person visibility, reassignment, separation, undo and explicit acoustic confirmation passed. No upload.");
+  console.log("Warm flow, automatic RSS icon, grouping/undo and explicit suggestions passed. Legacy two-plus-empty shows the third person without a toggle; stale/wrong-window players stay hidden through edits, rendering, reload and errors. Open-time revalidation and short retry passed; no redundant main controls. "+(encoded?"Actual encoded three-person sample loaded in the user-facing player.":"No encoded fixture supplied.")+" No upload.");
 } catch(error) {
   console.error("Browser errors:",errors);
   console.error((await page.locator("body").innerText()).slice(0,6000));

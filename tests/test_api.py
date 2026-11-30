@@ -144,7 +144,7 @@ def test_custom_samples_keep_recorded_range_and_final_approval(client):
     store.cancel(value["id"])
     edited = client.patch(url,json={"revision":value["revision"],"speakers":[
         {**value["speakers"][0],"not_main":True}]}).json()
-    assert edited["visual"]["featured"] == []
+    assert edited["visual"]["featured"] == [identity]  # Legacy order is not a visibility gate.
     assert edited["speakers"][0]["not_main"]
     assert len(edited["speaker_summaries"]) == 1
 

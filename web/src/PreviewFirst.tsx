@@ -1,31 +1,35 @@
 import {useState} from "react";
-import {api, Job, post, SpeakerSummary, Status, time} from "./types";
+import {api, hasConfirmedPhoto, Job, post, SpeakerSummary, Status, time} from "./types";
 import ScriptEditor from "./ScriptEditor";
 import VoiceMemory from "./VoiceMemory";
 
-type Props={job:Job;status?:Status;busy:boolean;editable:boolean;
+type Props={job:Job;status?:Status;busy:boolean;editable:boolean;outdated:boolean;refreshPreview:()=>void;
   action:(work:()=>Promise<void>)=>Promise<void>;flush:()=>Promise<Job|undefined>;
   receive:(job:Job)=>void;change:(value:Partial<Job>)=>void;
   play:(group:SpeakerSummary)=>void;renderFinal:()=>void;resume:(rights:boolean,models:boolean)=>void};
 
-export default function PreviewFirst({job,status,busy,editable,action,flush,receive,change,play,renderFinal,resume}:Props) {
+export default function PreviewFirst({job,status,busy,editable,outdated,refreshPreview,action,flush,receive,change,play,renderFinal,resume}:Props) {
   const [name,setName]=useState(""),[rights,setRights]=useState(false),[recordingRights,setRecordingRights]=useState(false);
   const [models,setModels]=useState(false);
-  const current=job.artifacts?.find(item=>!item.stale && item.snapshot.output_id==="episode");
+  const current=outdated?undefined:job.artifacts?.find(item=>!item.stale && item.snapshot.output_id==="episode" &&
+    (!item.sample || item.key===job.preview_key));
   const active=job.tasks?.find(task=>["queued","running"].includes(task.status));
-  const waiting=!!active || !!job.workflow?.preview_pending;
+  const waiting=outdated || !!active || !!job.workflow?.preview_pending;
+  const lastRender=job.tasks?.find(task=>task.kind==="render");
+  const previewError=job.workflow?.preview_error || (!waiting && !current && lastRender?.status==="failed"?
+    lastRender.message:"");
   const groups=job.speaker_summaries || [];
   const people=[...(job.show_profile?.people || [])].sort((a,b)=>Number(!!b.recurring_host)-Number(!!a.recurring_host));
   const bundles:SpeakerSummary[][]=[];
   for(const summary of groups) {
     const group=job.speakers?.find(person=>person.id===summary.id) || summary;
-    const same=group.person_id && group.confirmed && group.name && group.portrait && group.portrait_confirmed && !group.not_main ?
-      bundles.find(bundle=>bundle[0].person_id===group.person_id && bundle[0].confirmed &&
-        bundle[0].name && bundle[0].portrait && bundle[0].portrait_confirmed && !bundle[0].not_main):undefined;
+    const same=group.person_id && hasConfirmedPhoto(group) ?
+      bundles.find(bundle=>bundle[0].person_id===group.person_id && hasConfirmedPhoto(bundle[0])):undefined;
     const resolved={...summary,...group};
     if(same)same.push(resolved);else bundles.push([resolved]);
   }
-  const main=bundles.filter(bundle=>!bundle[0].not_main && bundle.reduce((sum,g)=>sum+g.total_us,0)>60e6);
+  const main=bundles.filter(bundle=>hasConfirmedPhoto(bundle[0]) ||
+    !bundle[0].not_main && bundle.reduce((sum,g)=>sum+g.total_us,0)>60e6);
   const others=bundles.filter(bundle=>!main.includes(bundle));
   async function assign(group:SpeakerSummary,person_id:string) {
     await action(async()=>{
@@ -99,7 +103,8 @@ export default function PreviewFirst({job,status,busy,editable,action,flush,rece
         <h3>{group.name}</h3><span>{bundle.length} voice {bundle.length===1?"fragment":"fragments"} / one person</span>
       </div>}
       {bundle.length>1 && <p className="muted">Grouped by your confirmed person mapping. Original fragments and
-        timing are kept; change, separate or undo any fragment below.</p>}
+        timing are kept; change, separate or undo any fragment below. This person's tile remains while any
+        fragment still has their confirmed photo.</p>}
       {bundle.map(card)}
     </section>;
   };
@@ -107,15 +112,21 @@ export default function PreviewFirst({job,status,busy,editable,action,flush,rece
     <section className="panel primary-preview" aria-label="Video preview">
       <div className="section-heading"><h2>Your video preview</h2>
         <span className="badge">{current?.sample?"Speech-first sample":current?"Full episode":"Preparing locally"}</span></div>
-      {job.workflow?.preview_error && <p className="error" role="alert">{job.workflow.preview_error}</p>}
+      {previewError && <p className="error" role="alert">{previewError}</p>}
       {job.icon_notice && <p className="muted">{job.icon_notice}</p>}
       {current ? <div className="video-frame"><video key={current.id} controls preload="metadata"
         poster={`/api/artifacts/${current.id}/preview.png`} src={`/api/artifacts/${current.id}/video.mp4`}/></div> :
-        <div className="preview-placeholder"><p>{waiting?"Preparing your latest speech-first preview.":"Start a preview using your saved podcast look."}</p>
+        <div className="preview-placeholder"><p>{outdated?"Saving your latest edits before refreshing the preview.":
+          waiting?"Preparing your latest speech-first preview.":previewError?"The latest preview could not be rendered.":
+          "A current preview is not ready yet."}</p>
+          {!!job.artifacts?.some(item=>item.snapshot.output_id==="episode") &&
+            <p>The previous video is out of date and is not shown as your current preview.</p>}
           {!!groups.length && <p>Map voices below now; you do not need to wait for encoding.</p>}</div>}
       <p className="muted">Original voices, timed captions and a waveform. Edits automatically refresh this short encoded preview;
         they never approve or upload a file.</p>
-      {!waiting && (!job.workflow?.auto_preview || !current && !job.workflow?.preview_error) && <>
+      {!waiting && !current && job.workflow?.auto_preview &&
+        <button disabled={busy} onClick={refreshPreview}>{previewError?"Retry short preview":"Refresh short preview"}</button>}
+      {!waiting && !job.workflow?.auto_preview && <>
         {!job.show_profile?.rights_confirmed && <label className="check"><input type="checkbox"
           checked={recordingRights} onChange={event=>setRecordingRights(event.target.checked)}/>
           I have permission to adapt this podcast's recordings and artwork.</label>}
@@ -129,7 +140,8 @@ export default function PreviewFirst({job,status,busy,editable,action,flush,rece
     </section>
     {!!groups.length && <section className="panel minimal-voices"><h2>Match voices to photos</h2>
       <p className="muted">One click per saved person after listening. Unmapped voices have no photo, initials or empty graphic.
-        Up to three featured people appear, one tile per person. No-photo is already the default; you can skip this section.</p>
+        Every confirmed episode photo appears automatically, one tile per person. Remove or separate a photo to omit it;
+        there is no second main-speaker setting. No-photo is already the default; you can skip this section.</p>
       <div className="speaker-grid">{main.map(personCard)}</div>
       {!!others.length && <details><summary>Other voices ({others.length})</summary><div className="speaker-grid">{others.map(personCard)}</div></details>}
       <VoiceMemory key={job.id} job={job} busy={busy} action={action} flush={flush} receive={receive}/>

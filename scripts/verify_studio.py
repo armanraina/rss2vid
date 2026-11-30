@@ -73,6 +73,7 @@ def main():
     if frozen.is_dir():
         compatibility = (ROOT/"compat-input.json").resolve()
         old_value = copy.deepcopy(value)
+        old_value["visual"]["preset"] = "classic"
         for group in old_value["speakers"]:
             group.pop("not_main",None)
         compatibility.write_text(json.dumps(old_value),encoding="utf-8")
@@ -80,14 +81,19 @@ def main():
             "import json,sys;from rss2vid_local.pipeline import snapshot;"
             "print(json.dumps(snapshot(json.load(open(sys.argv[1])), 'episode', False)))",
             str(compatibility)],cwd=frozen,check=True,capture_output=True,text=True)
-        assert snapshot(value,"episode",False) == json.loads(previous.stdout), "Two-person snapshot changed"
+        assert snapshot(old_value,"episode",False) == json.loads(previous.stdout), "Classic snapshot changed"
         compatibility.unlink()
-        evidence["unchanged_two_person_snapshot"] = True
+        evidence["unchanged_classic_snapshot"] = True
     destination = ROOT/"deliverables"
     destination.mkdir(exist_ok=True)
+    original_groups = copy.deepcopy(value["speakers"])
     for preset,(background,accent) in PALETTES.items():
         for count in (1,2,3):
+            groups = copy.deepcopy(original_groups)
+            for index,group in enumerate(groups):
+                group["portrait_confirmed"] = index < count
             value = store.edit(value["id"],value["revision"],{
+                "speakers":groups,
                 "title":TITLE,"clips":[{**value["clips"][0],"title":TITLE}],
                 "visual":{**value["visual"],"preset":preset,"background":background,
                           "accent":accent,"featured":[A,B,G][:count]}})

@@ -13,6 +13,7 @@ import wave
 
 import numpy as np
 from PIL import Image, ImageDraw
+from PIL import ImageChops, ImageStat
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
@@ -42,7 +43,7 @@ def main():
     assets = directory/"assets"
     assets.mkdir(exist_ok=True)
     photos = []
-    for index,color in enumerate(("#c7566d","#27679c","#d1a947")):
+    for index,color in enumerate(("#c7566d","#27679c","#d1a947","#8b5caf")):
         image = Image.new("RGB",(300,300),color)
         ImageDraw.Draw(image).text((40,140),f"SYNTHETIC PERSON {index+1}",fill="white")
         path = assets/f"fixture-{index}.png"
@@ -63,8 +64,9 @@ def main():
                                     (ids[1],300_000,900_000),(ids[2],900_000,1_300_000),
                                     (ids[3],1_300_000,2_000_000)))],
                  cues=[Cue(start_us=0,end_us=2_000_000,text="Synthetic fixture. No podcast recording.").model_dump()],
-                 visual=Visual(preset="studio_ring",featured=[ids[0],ids[2],ids[1]]).model_dump(),
+                 visual=Visual(preset="studio_ring",featured=[ids[0],ids[2],""]).model_dump(),
                  clips=[Clip(id="e"*32,start_us=0,end_us=15_000_000,title="Synthetic vertical fixture").model_dump()])
+    value["episode"]["episode_number"] = 42
     store.save_pipeline(value)
     from unittest.mock import patch
     from rss2vid_local.profiles import confirm_rights
@@ -86,7 +88,7 @@ def main():
     logo = assets/value["brand"]["logo"]
     old = types.ModuleType("rss2vid_local._before_visuals")
     old.__file__ = str(ROOT/"rss2vid_local"/"visuals.py")
-    exec(compile(subprocess.check_output(["git","show","8eeca97:rss2vid_local/visuals.py"]),
+    exec(compile(subprocess.check_output(["git","show","2af5ae6:rss2vid_local/visuals.py"]),
                  old.__file__,"exec"),old.__dict__)
     before = snapshot(value,"episode",True)
     before["scene"] = old.scene(value,0,2_000_000)
@@ -99,14 +101,27 @@ def main():
         for vertical in (False,True):
             output_id = value["clips"][0]["id"] if vertical else "episode"
             for sample in (True,False):
-                for count in range(4):
+                for count in range(5):
                     fixture = copy.deepcopy(value)
-                    fixture["visual"] = Visual(preset=preset,featured=[ids[0],ids[2],ids[3]][:count]).model_dump()
+                    if not count:
+                        fixture["episode"].pop("episode_number",None)
+                    background,accent = (("#f4edd8","#b14022") if preset == "margin_notes" else
+                                         ("#101d27","#83e6c2"))
+                    fixture["visual"] = Visual(preset=preset,background=background,accent=accent,
+                                               featured=[ids[0],ids[2],""]).model_dump()
+                    for group in fixture["speakers"]:
+                        if group["person_id"] not in people[:count]:
+                            group.update(portrait="",portrait_confirmed=False)
+                    if count == 4:
+                        fixture["speakers"].append(Speaker(id="f"*32,label="Speaker 5",name="Fourth person",
+                            confirmed=True,person_id="4"*32,portrait=photos[3],portrait_confirmed=True).model_dump())
                     fixture["title"] = ("Housing affordability and the future of Canadian cities: a conversation with "
                                         "Dr. Thomas Davidoff about supply, demand and the policies that shape where we live")
                     fixture["clips"][0]["title"] = fixture["title"][:120].rsplit(" ",1)[0]
-                    snap = snapshot(fixture,output_id,True,0,1_000_000)
-                    # Encode a one-second verification window at either delivery or preview scale.
+                    snap = snapshot(fixture,output_id,True,0,2_000_000)
+                    if count == 3 and not sample:
+                        snap = snapshot(fixture,output_id,False)
+                    # Encode a short verification window at either delivery or preview scale.
                     snap["sample"] = sample
                     artifact = render(store,fixture,snap,lambda *_:None)
                     output = directory/artifact["directory"]
@@ -119,9 +134,43 @@ def main():
                     assert Image.open(frame).size == (width,height)
                     geometry = visuals.layout(snap["scene"],width,height)
                     assert len(geometry["boxes"]) == count
+                    if not vertical:
+                        expected = visuals.plate_image(snap,geometry,assets,logo,400_000)
+                        region = (round(width*.72),0,round(width*.94),round(height*.13))
+                        difference = ImageChops.difference(Image.open(frame).convert("RGB").crop(region),
+                                                          expected.crop(region))
+                        assert max(ImageStat.Stat(difference).mean) < 4
+                        assert snap["episode_number"] == (42 if count else None)
+                    if count >= 3:
+                        lit = frame.with_stem(frame.stem+"-third-active")
+                        command(["ffmpeg","-v","error","-y","-ss","1.5","-i",str(output/"video.mp4"),
+                                 "-frames:v","1",str(lit)])
+                        silent_image,lit_image = Image.open(frame).convert("RGB"),Image.open(lit).convert("RGB")
+                        x,y,size = geometry["boxes"][2]
+                        for image in (silent_image,lit_image):
+                            pixel = image.getpixel((x+size//2,y+size//2))
+                            assert sum(abs(a-b) for a,b in zip(pixel,(209,169,71))) < 35
+                            if count == 4:
+                                fx,fy,fs = geometry["boxes"][3]
+                                fourth = image.getpixel((fx+fs//2,fy+fs//2))
+                                assert sum(abs(a-b) for a,b in zip(fourth,(139,92,175))) < 35
+                        assert next(part["active"] for part in snap["scene"]["activity"]
+                                    if part["start_us"] <= 1_500_000 < part["end_us"]) == [2]
+                        # The encoded border changes while the same third portrait remains visible.
+                        region = (x-8,y-8,x+size+8,y+size+8)
+                        assert sum(ImageStat.Stat(ImageChops.difference(
+                            silent_image.crop(region),lit_image.crop(region))).mean) > 2
                     matrix.append({"preset":preset,"vertical":vertical,"preview":sample,"people":count,
-                                   "width":width,"height":height,"duration_us":info["duration_us"]})
+                                   "width":width,"height":height,"duration_us":info["duration_us"],
+                                   "episode_number":snap.get("episode_number"),
+                                   "video":str(output/"video.mp4"),"frame":str(frame),"key":artifact["key"]})
     assert file_hash(source) == source_hash
+    if "--visuals-only" in sys.argv:
+        report = {"encoded_windows":matrix,"source_unchanged":True,
+                  "short_windows":"Three-person finals cover the full 16s synthetic episode/15s clip; other encodes are 2s windows."}
+        (root/"photo-inclusion-report.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
+        print(json.dumps({"encoded_windows":len(matrix),"output":str(root)},indent=2))
+        return
     import sherpa_onnx
     recordings = read_fixtures(ROOT/".rss2vid"/"diarization-research")
     model,_ = local_models(ROOT/".rss2vid")
@@ -154,7 +203,7 @@ def main():
     report = {"encoded_windows":matrix,"acoustic_conditions":acoustic,"absent_host":"abstained",
               "boundaries":"Two public voices only; no real show calibration or automatic identity.",
               "source_unchanged":True,"rss_icon_selected_without_manual_action":True,
-              "short_windows":"Delivery-scale encodes are 1s fixture windows, not full episodes."}
+              "short_windows":"Delivery-scale encodes are 2s fixture windows, not full episodes."}
     (root/"report.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
     print(json.dumps({"encoded_windows":len(matrix),"acoustic_conditions":acoustic,
                       "absent_host":"abstained","output":str(root)},indent=2))

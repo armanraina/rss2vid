@@ -230,11 +230,23 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
         from .profiles import get_show_profile, previous_assignment
         from .voice_matching import describe
         job = store.get(job_id)
-        return {**job, "speaker_summaries": summaries(job),
+        try:
+            preview_key = digest(snapshot(job,"episode",True))
+        except ValueError:
+            preview_key = None
+        return {**job, "preview_key":preview_key, "speaker_summaries": summaries(job),
                  "voice_undo": [g["id"] for g in job.get("speakers", []) if previous_assignment(job, g["id"])],
                  "voice_matching": describe(store,job),
                 "show_profile": get_show_profile(store, job["episode"]["feed"]),
                 "tasks": store.tasks(job_id), "artifacts": store.artifacts(job_id)}
+
+    @app.post("/api/jobs/{job_id}/preview")
+    def refresh_preview(job_id: str, payload: Revision):
+        if store.get(job_id)["revision"] != payload.revision:
+            raise Conflict("Episode changed; reload before refreshing its preview")
+        from .workflow import request_preview
+        request_preview(store,job_id)
+        return get_job(job_id)
 
     @app.get("/api/jobs/{job_id}/sample-window")
     def default_sample(job_id: str, output_id: str = Query("episode", pattern=r"^(episode|[a-f0-9]{32})$")):

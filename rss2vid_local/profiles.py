@@ -189,7 +189,7 @@ def _retarget_selection(job, groups, speaker_id):
     replacement = next(g for g in groups if g["id"] == speaker_id)
     if current.get("person_id") != replacement.get("person_id"):
         substitute = next((g["id"] for g in groups if g["id"] != speaker_id and current.get("person_id")
-                           and g.get("person_id") == current["person_id"] and not g.get("not_main")
+                           and g.get("person_id") == current["person_id"]
                            and g.get("portrait_confirmed")), "")
         visual["featured"] = [substitute if identity == speaker_id else identity for identity in visual["featured"]]
     return visual
@@ -209,7 +209,7 @@ def assign_person(store, job_id: str, revision: int, speaker_id: str, person_id:
     _copy_asset(profile_dir(store, profile["feed"]) / "assets",
                 store.job_dir(job_id) / "assets", person["portrait"])
     groups = [{**group, "person_id": person_id, "name": person["name"], "confirmed": True,
-               "portrait": person["portrait"], "portrait_confirmed": True, "crop": person["crop"]}
+               "portrait": person["portrait"], "portrait_confirmed": True, "crop": person["crop"], "not_main": False}
               if group["id"] == speaker_id else group for group in job["speakers"]]
     visual = _retarget_selection(job,groups,speaker_id)
     from .visuals import featured_people

@@ -129,7 +129,7 @@ def test_portrait_permission_scope_conflicts_and_missing_assets_are_explicit(tmp
     assert not store.get(same["id"])["speakers"][0]["portrait"]
 
 
-def test_mapping_keeps_explicit_fragment_exclusion_and_other_fragment_can_represent_person(tmp_path):
+def test_confirmed_mapping_replaces_legacy_minor_gate_and_photo_removal_is_explicit(tmp_path):
     from rss2vid_local.visuals import featured_people
     store = Store(tmp_path)
     value = job(store)
@@ -140,9 +140,11 @@ def test_mapping_keeps_explicit_fragment_exclusion_and_other_fragment_can_repres
         value = profiles.assign_person(store,value["id"],value["revision"],group["id"],person["id"])
     value["speakers"][0]["not_main"] = True
     value = store.edit(value["id"],value["revision"],{"speakers":value["speakers"]})
-    assert featured_people(value) == ["b"*32]
+    assert featured_people(value) == ["a"*32]
     mapped = profiles.assign_person(store,value["id"],value["revision"],"a"*32,person["id"])
-    assert mapped["speakers"][0]["not_main"] and mapped["visual"]["featured"] == ["b"*32]
+    assert not mapped["speakers"][0]["not_main"] and mapped["visual"]["featured"] == ["a"*32]
+    removed = profiles.replace_assignment(store,mapped["id"],mapped["revision"],"a"*32)
+    assert featured_people(removed) == ["b"*32]
 
 
 def test_profile_rights_and_show_audio_defaults_are_independent(tmp_path):

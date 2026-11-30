@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from "react";
 import {createRoot} from "react-dom/client";
-import {api, post, time, seconds, newId, Job, Feed, Status, Cue, Clip, Artifact, SpeakerSummary, ShowProfile, classicVisual} from "./types";
+import {api, post, time, seconds, newId, hasConfirmedPhoto, Job, Feed, Status, Cue, Clip, Artifact, SpeakerSummary, ShowProfile, classicVisual} from "./types";
 import "./style.css";
 import VisualControls from "./VisualControls";
 import CoverColors from "./CoverColors";
@@ -100,13 +100,16 @@ function App() {
     await editor.flush();
     audition.stop();
     selectedJob.current = id;
-    editor.load(await api<Job>(`/jobs/${id}`));
+    const saved=await api<Job>(`/jobs/${id}`);
+    editor.load(saved);
     setTab("studio");setFineTune(false); setClock(0); clipEnd.current = undefined;
     setSpeakerFilter("all");setTurnLimit(50);setMergeTargets({});
     setCueLimit(50);
     setPortraitRights({});
     setPortraitErrors({});
     setOtherVoices(false);setCorrections(false);sampleCustomized.current=false;
+    if(saved.workflow?.auto_preview)
+      editor.receive(await post<Job>(`/jobs/${id}/preview`,{revision:saved.revision}));
     try {
       const window=await api<{start_us:number;end_us:number}>(`/jobs/${id}/sample-window`);
       setSampleStart(window.start_us);sampleStartRef.current=window.start_us;
@@ -120,6 +123,11 @@ function App() {
 
   async function save() {
     await editor.flush();await refresh();
+  }
+
+  async function refreshPreview() {
+    const saved=await editor.flush();if(!saved)return;
+    editor.receive(await post<Job>(`/jobs/${saved.id}/preview`,{revision:saved.revision}));
   }
 
   function seek(us: number, end?: number) {
@@ -183,27 +191,6 @@ function App() {
   const visibleTurns = job?.speaker_turns?.filter(t => speakerFilter === "all" ||
     (speakerFilter === "unknown" ? !t.speaker_id : speakerFilter === "uncertain" ?
       uncertainTurn(t) : t.speaker_id === speakerFilter)) || [];
-  const speakerKey=(id:string)=>{
-    const speaker=job?.speakers?.find(group=>group.id===id);
-    return speaker?.person_id && speaker.confirmed && speaker.name && speaker.portrait && speaker.portrait_confirmed?
-      `person:${speaker.person_id}`:`group:${id}`;
-  };
-  const requested=(job?.visual?.featured || []).filter(Boolean).map(id=>{
-    const group=job?.speakers?.find(speaker=>speaker.id===id);
-    return group?.not_main?job?.speakers?.find(other=>!other.not_main &&
-      speakerKey(other.id)===speakerKey(id))?.id || "":id;
-  }).filter(Boolean);
-  const featured=requested.filter((id,index)=>requested.findIndex(other=>speakerKey(other)===speakerKey(id))===index);
-  const originalKeys=(job?.visual?.featured || []).filter(Boolean).map(speakerKey);
-  if(new Set(originalKeys).size<originalKeys.length) {
-    for(const group of job?.speakers || []) {
-      if(featured.length<3 && group.person_id && group.confirmed && group.portrait_confirmed &&
-        group.name && group.portrait && !group.not_main && !featured.some(id=>speakerKey(id)===speakerKey(group.id))) {
-        featured.push(group.id);
-      }
-    }
-  }
-
   return <div className="studio">
     <header className="topbar">
       <div className="wordmark"><strong>RSS2Vid <span>Studio</span></strong><small>LOCAL REVIEW &amp; PUBLISHING</small></div>
@@ -285,7 +272,11 @@ function App() {
               }}>Download unsaved edits</button>}
               <button className="quiet" disabled={busy} onClick={()=>void action(async()=>{
                 if (dirty && !window.confirm("Discard your unsaved local edits and reload the saved version?"))return;
-                editor.load(await api<Job>(`/jobs/${job.id}`),true);setError("");setNotice("Reloaded saved version.");
+                const saved=await api<Job>(`/jobs/${job.id}`);
+                editor.load(saved,true);
+                if(saved.workflow?.auto_preview)
+                  editor.receive(await post<Job>(`/jobs/${saved.id}/preview`,{revision:saved.revision}));
+                setError("");setNotice("Reloaded saved version.");
               })}>Reload saved version</button>
             </div>
           </section>
@@ -300,6 +291,7 @@ function App() {
           </div>)}
           <audio data-speaker-audition ref={audition.audio} hidden preload="none" />
           <PreviewFirst key={job.id} job={job} status={status} busy={busy} editable={editable}
+            outdated={dirty || saving} refreshPreview={()=>void action(refreshPreview)}
             action={action} flush={editor.flush} receive={editor.receive} change={change}
             play={group=>{
               const sample=group.samples[0];if(!sample)return;audio.current?.pause();
@@ -387,8 +379,9 @@ function App() {
                 const number=Math.max(0,...(job.speakers || []).map(s=>Number(s.label.replace("Speaker ",""))))+1;
                 change({speakers:[...(job.speakers || []),{id:newId(),label:`Speaker ${number}`,name:"",confirmed:false}]});
               }}>Add anonymous speaker for a correction</button>}
-            <p className="muted">Only voices with more than one minute of corrected speech appear here.
-              Type a name after listening; edits save automatically. Choose up to three people for the video here.</p>
+            <p className="muted">All confirmed photos appear here and in the video automatically.
+              Unmatched voices with more than one minute of corrected speech also appear here; shorter voices stay below.
+              Type a name after listening; edits save automatically.</p>
             {(()=>{
               const cards=(summary:SpeakerSummary)=>{
               const group=job.speakers?.find(s=>s.id===summary.id) || summary;
@@ -419,27 +412,9 @@ function App() {
                     change({speakers:job.speakers?.map(s=>s.id===group.id?
                       {...s,name:e.target.value,confirmed:!!e.target.value.trim(),portrait_confirmed:false}:s)});
                   }} /></label>
-                <label className="check"><input type="checkbox" aria-label={`Main speaker in video: ${group.label}`}
-                  checked={!group.not_main && featured.some(id=>speakerKey(id)===speakerKey(group.id))}
-                  disabled={busy || !!group.not_main}
-                  onChange={e=>{
-                    const visual=job.visual || classicVisual;
-                    if(e.target.checked && featured.length>=3) {
-                      void action(async()=>{throw new Error("Choose at most three main speakers; remove one first.");});return;
-                    }
-                    change({visual:{...visual,featured:e.target.checked?
-                      [...featured,group.id]:featured.filter(id=>speakerKey(id)!==speakerKey(group.id))}});
-                  }} />Main speaker in video</label>
-                {job.visual?.featured.includes(group.id)&&(!group.portrait||!group.portrait_confirmed||
-                  !group.confirmed||!group.name)&&<p className="muted">
-                  Selected, but no graphic appears until this voice has a named, confirmed local photo.</p>}
-                <label className="check"><input type="checkbox" aria-label={`Not a main speaker: ${group.label}`}
-                  checked={!!group.not_main} onChange={e=>change({
-                    speakers:job.speakers?.map(s=>s.id===group.id?{...s,not_main:e.target.checked}:s),
-                    ...(e.target.checked && job.visual ? {visual:{...job.visual,featured:featured.map(id=>id===group.id?
-                      job.speakers?.find(other=>other.id!==group.id && !other.not_main &&
-                        speakerKey(other.id)===speakerKey(group.id))?.id || "":id).filter(Boolean)}}:{})
-                  })} />Not a main speaker</label>
+                <p className="muted">{hasConfirmedPhoto(group)?
+                  "This confirmed photo appears automatically in the video. Remove the portrait below for no photo.":
+                  "No confirmed photo: this voice has no graphic. Attaching and confirming a photo includes it automatically."}</p>
                 <details className="portrait-review"><summary>Local portrait / shared crop</summary>
                   <p className="muted">Name the voice after listening; naming saves automatically. Photos are local, rights-cleared and supplied by you.
                     No confirmed photo: this person has no graphic, not even initials or an empty slot.</p>
@@ -482,7 +457,7 @@ function App() {
                           {...s,crop:{x:.5,y:.5,zoom:1,...s.crop,[field]:Number(e.target.value)}}:s)})} /></label>)}
                     <p className="muted">One crop is saved automatically for both formats.</p>
                     <button className="quiet" onClick={()=>change({speakers:job.speakers?.map(s=>s.id===group.id?
-                      {...s,portrait:"",portrait_confirmed:false,crop:{x:.5,y:.5,zoom:1}}:s)})}>Remove portrait for {group.label}</button>
+                      {...s,person_id:"",portrait:"",portrait_confirmed:false,crop:{x:.5,y:.5,zoom:1}}:s)})}>Remove portrait for {group.label}</button>
                   </>}
                 </details>
                 <details><summary>Merge a duplicate voice</summary>
@@ -501,7 +476,8 @@ function App() {
                   })}>Merge {group.label}</button></details>
               </article>;
               };
-              const main=(s:SpeakerSummary)=>s.total_us>60e6 && !job.speakers?.find(g=>g.id===s.id)?.not_main;
+              const main=(s:SpeakerSummary)=>hasConfirmedPhoto(job.speakers?.find(g=>g.id===s.id)) ||
+                s.total_us>60e6 && !job.speakers?.find(g=>g.id===s.id)?.not_main;
               const summaries=job.speaker_summaries || [];
               return <><div className="speaker-grid main-speakers">{summaries.filter(main).map(cards)}</div>
                 {!summaries.some(main) && <p>No voices exceed one minute yet. Short voices and corrections remain below.</p>}

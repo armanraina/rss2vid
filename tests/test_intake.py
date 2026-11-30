@@ -24,6 +24,24 @@ def test_guid_is_not_download_url():
     assert result["episodes"][0]["guid"] == "opaque identifier"
 
 
+@pytest.mark.parametrize("raw,expected",[("42",42),(" 007 ",7),("",None),("0",None),
+                                        ("-2",None),("1.5",None),("Episode 3",None),
+                                        ("9999999999",None),("４２",None)])
+def test_episode_number_requires_explicit_positive_itunes_item_value(raw,expected):
+    feed = (f'<rss xmlns:pod="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel>'
+            f'<pod:episode>99</pod:episode><item><title>Episode 88</title><guid>77</guid>'
+            f'<pod:episode>{raw}</pod:episode></item><item><title>Episode 66</title>'
+            '</item></channel></rss>').encode()
+    episodes = parse_feed(feed,"https://example.org/feed")["episodes"]
+    assert episodes[0].get("episode_number") == expected
+    assert episodes[1].get("episode_number") is None
+
+
+def test_wrong_itunes_namespace_is_not_episode_number_metadata():
+    feed = b'<rss xmlns:itunes="https://example.org/not-itunes"><channel><item><itunes:episode>42</itunes:episode></item></channel></rss>'
+    assert parse_feed(feed,"https://example.org/feed")["episodes"][0].get("episode_number") is None
+
+
 def test_show_artwork_is_retained_with_selected_episode():
     feed=b"""<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
     <channel><title>Show</title><itunes:image href="cover.png"/>

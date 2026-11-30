@@ -80,6 +80,15 @@ def contrast(first: str, second: str) -> float:
     return (b + .05) / (a + .05)
 
 
+def podcast_episode_number(value: object) -> int | None:
+    text = str(value).strip()
+    if re.fullmatch(r"[0-9]{1,9}",text):
+        number = int(text)
+        if number > 0:
+            return number
+    return None
+
+
 class Visual(Contract):
     preset: Literal["classic", "studio_ring", "margin_notes"] = "classic"
     background: str = Field(default="#101d27", pattern=r"^#[a-fA-F0-9]{6}$")
@@ -87,7 +96,7 @@ class Visual(Contract):
     caption_size: Literal["standard", "large"] = "standard"
     effect: Literal["soft_rim", "outline"] = "soft_rim"
     waveform: bool = True
-    featured: list[str] = Field(default_factory=list, max_length=3)
+    featured: list[str] = Field(default_factory=list, max_length=100)
 
     @field_validator("background", "accent")
     @classmethod

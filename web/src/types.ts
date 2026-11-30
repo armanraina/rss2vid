@@ -9,6 +9,8 @@ export interface Speaker {
   not_main?:boolean;
   person_id?:string;
 }
+export const hasConfirmedPhoto=(speaker?:Speaker)=>!!(speaker?.name && speaker.confirmed &&
+  speaker.portrait && speaker.portrait_confirmed);
 export interface SpeakerTurn { id: string; start_us: number; end_us: number; speaker_id: string; confirmed?:boolean }
 export interface Visual {
   preset:"classic"|"studio_ring"|"margin_notes";background:string;accent:string;
@@ -35,7 +37,8 @@ export interface VoiceMatching {
 }
 export interface Episode {
   feed: string; guid: string; title: string; show: string; description: string;
-  date: string; url: string; artwork?:string; enclosures: {url: string; type: string; length: string}[];
+  date: string; url: string; artwork?:string; episode_number?:number|null;
+  enclosures: {url: string; type: string; length: string}[];
 }
 export interface Feed { show: string; language: string; artwork: string; episodes: Episode[] }
 export interface Task {
@@ -58,6 +61,7 @@ export interface Job {
   show_profile?:ShowProfile;
   voice_undo?:string[];
   voice_matching?:VoiceMatching;
+  preview_key?:string|null;
   workflow?:{phase:string;auto_preview:boolean;preview_error?:string;preview_key?:string;preview_pending?:boolean};
   audio_mode?:"inherit"|AudioMode;
   audio_settings:{show_key:string;show_revision:number;show_mode:AudioMode;

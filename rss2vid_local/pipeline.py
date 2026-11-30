@@ -69,7 +69,10 @@ def snapshot(job: dict, output_id: str, sample: bool, sample_start_us: int | Non
         result["cues"] = [{key: cue[key] for key in ("start_us", "end_us", "text")}
                           for cue in result["cues"]]
         result["brand"] = {key: job["brand"][key] for key in ("show", "logo")}
-        result["profile"] = "h264-crf20-medium-aac192k-48k-30fps-photos-v4-person-safeareas"
+        from .models import podcast_episode_number
+        result["episode_number"] = (podcast_episode_number(job.get("episode",{}).get("episode_number"))
+                                    if output_id == "episode" else None)
+        result["profile"] = "h264-crf20-medium-aac192k-48k-30fps-photos-v5-photo-main-grid-rss-episode"
         if result["scene"]["settings"]["waveform"]:
             result["profile"] += "-speech-peaks-v1"
     from .audio import LIGHT_PROFILE, effective_mode
