@@ -89,13 +89,13 @@ def apply_show_profile(store, job: dict) -> dict:
     return job
 
 
-def add_person(store, feed: str, name: str, data: bytes, rights_confirmed: bool) -> dict:
+def add_person(store, feed: str, name: str, data: bytes, rights_confirmed: bool, *, crop=None) -> dict:
     if not rights_confirmed:
         raise ValueError("Confirm portrait image rights before saving a podcast person")
     if not name.strip() or name.strip().casefold() == "unknown":
         raise ValueError("Enter this person's name after listening, or leave the voice without a photo")
     portrait = save_image(profile_dir(store, feed) / "assets", data, portrait=True)
-    person = Person(name=name, portrait=portrait, rights_confirmed=True).model_dump()
+    person = Person(name=name, portrait=portrait, rights_confirmed=True, crop=Crop(**(crop or {}))).model_dump()
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
         value = _read(db, feed)
@@ -108,6 +108,19 @@ def add_person(store, feed: str, name: str, data: bytes, rights_confirmed: bool)
         value["people"].append(person)
         _write(db, value)
     return person
+
+
+def remove_person(store, feed: str, revision: int, person_id: str):
+    from .store import Conflict
+    with store.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        value = _read(db, feed)
+        if value["revision"] != revision:
+            raise Conflict("Podcast library changed; reload before removing a person")
+        if not any(person["id"] == person_id for person in value["people"]):
+            raise ValueError("Choose a saved person in this podcast")
+        value["people"] = [person for person in value["people"] if person["id"] != person_id]
+        _write(db, value)
 
 
 def assign_person(store, job_id: str, revision: int, speaker_id: str, person_id: str) -> dict:

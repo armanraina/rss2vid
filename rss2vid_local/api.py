@@ -184,7 +184,7 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
         return {"model_ready": (store.root / "model.json").is_file(),
                 "speaker_model_ready": speaker_ready, "speaker_model_error": speaker_error,
                 "tools": tools, "error": error, "free_gib": round(shutil.disk_usage(store.root).free / 1024**3, 1),
-                "uploads": False}
+                "uploads": True}
 
     @app.post("/api/feed")
     def feed(payload: UrlRequest):
@@ -285,7 +285,7 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
                 raise ValueError("Brand logo is not a managed asset")
         updated = store.edit(job_id, payload.revision, changes)
         if updated.get("show_branding") == "show" and any(
-                before.get(field) != updated.get(field) for field in ("brand", "visual")):
+                before.get(field) != updated.get(field) for field in ("brand", "visual", "show_branding")):
             from .profiles import remember_branding
             remember_branding(store, updated)
         return get_job(job_id)

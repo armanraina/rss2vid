@@ -22,7 +22,25 @@
    Double-click Start again to resume. No GitHub account, Copilot, Git, Node, external
    Python, or development server is used.
 
-Select an RSS episode you have permission to adapt and explicitly download it. Feed lookup
+Load an RSS feed, select an episode and choose **Start preview**. On first use, confirm
+recording/artwork rights and allow any missing public speech/voice models to download.
+Later episodes reuse that feed's rights and installed models. Download, transcription,
+voice grouping and a real speech-first sample run without additional stage clicks.
+Map detected voices to saved podcast people as soon as they appear; you need not wait
+for the first sample to finish. Unmapped voices have no graphic. **Edit script** is
+closed initially and presents speaker paragraphs, not timing rows. **Fine tune look,
+audio, clips and review** contains optional settings and recovery tools.
+
+New episodes inherit saved podcast icon, accent and look. **Podcast look** chooses
+whether edits become future defaults or stay episode-only. Portraits are kept in a
+podcast library, but you explicitly map each episode's anonymous voice groups to
+people; the app never guesses a face from a group number. An existing confirmed
+photo can be saved for future use with the matching **Save ... for this podcast**
+button. Consecutive edits coalesce short preview renders; they do not approve or
+upload anything. Opening an old project does not start processing.
+
+Choose **Render full video for review**, watch and approve the current final, then
+export locally or separately confirm an upload. Feed lookup
 and episode downloads need internet; once provisioned, transcription, speaker detection,
 caption/clip editing, rendering, review and approved export of downloaded audio run locally.
 In **Render audio**, The Arman and Akhil Show (Spreaker show 5817649) initially
@@ -32,7 +50,8 @@ change **Show audio default** for this feed. Updates preserve your later choices
 Cleanup uses local FFmpeg, not Copilot or a downloaded AI model. Original playback,
 transcription and speaker detection are unchanged; only deliberate new renders use
 the effective setting. Old files are not rewritten and changed final versions need
-review and approval. A ZIP built before these controls were added needs replacing
+review and approval. An active automatic sample refreshes after edits, but other
+episodes and existing full videos are not automatically rerendered. A ZIP built before these controls were added needs replacing
 with an updated build; an existing extracted application does not update itself.
 The optional copy/paste Copilot prompt is not needed for any of these steps. The app binds
 only to loopback and checks Host/Origin; use it on a trusted PC. If port 8766 is occupied,
@@ -62,7 +81,7 @@ API v3** in your own Windows session, not Copilot. No Google client is bundled.
    creator alone. For External/Testing, add the channel owner's Google account as a test user;
    YouTube grants expire after seven days in Testing. A distributor providing its own client
    handles Google's OAuth consent/verification requirements; its users do not need Cloud projects.
-2. **Channel owner:** Choose **YouTube account → Connect YouTube**, accept the data notice,
+2. **Channel owner:** Open **Publishing settings / YouTube account / Connect YouTube**, accept the data notice,
    choose the intended Google account/Brand channel in the system browser and confirm the
    displayed channel name and ID on the Windows desktop. Upload permission is for the video;
    read-only permission identifies the destination. Connect does not send media. For episodes

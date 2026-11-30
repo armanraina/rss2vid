@@ -44,7 +44,7 @@ def prepare_episode(store, job_id: str, progress, *, final: bool = False,
                if needed and not (store.root / name).is_file()]
     if missing and not model_consent:
         raise ValueError("First-time local model download needs explicit consent. Enable model download and retry preparation.")
-    _state(store, job_id, phase="models", auto_preview=not final, preview_error="")
+    _state(store, job_id, phase="models", auto_preview=not final, preview_error="", preview_pending=False)
     for name, download in missing:
         progress(0, "Downloading the consented local " + ("speech" if name == "model.json" else "voice") + " model")
         download(store.root)
@@ -53,6 +53,9 @@ def prepare_episode(store, job_id: str, progress, *, final: bool = False,
         if not job.get("visual"):
             job["visual"] = Visual(preset="studio_ring").model_dump()
             store.save_pipeline(job)
+        if job.get("show_branding") == "show":
+            from .profiles import remember_branding
+            remember_branding(store, job)
         job = _state(store, job_id, phase="download")
         download_source(store, job, progress)
     job = store.get(job_id)
@@ -72,9 +75,24 @@ def prepare_episode(store, job_id: str, progress, *, final: bool = False,
     snap = snapshot(job, "episode", not final)
     job = _state(store, job_id, phase="final" if final else "preview", preview_key=digest(snap))
     artifact = render(store, job, snap, progress)
-    if final or digest(snapshot(store.get(job_id), "episode", True)) == digest(snap):
+    if final:
         _state(store, job_id, phase="ready", preview_error="")
+    else:
+        complete_preview(store, job_id, snap)
     return artifact
+
+
+def complete_preview(store, job_id, snap):
+    job = store.get(job_id)
+    if not job.get("workflow", {}).get("auto_preview"):
+        return
+    try:
+        current = snapshot(job, "episode", True)
+    except ValueError:
+        request_preview(store, job_id)
+        return
+    if digest(current) == digest(snap):
+        _state(store, job_id, phase="ready", preview_error="")
 
 
 def request_preview(store, job_id: str):
@@ -90,6 +108,7 @@ def request_preview(store, job_id: str):
         except ValueError as error:
             stored = json.loads(row["data"])
             stored["workflow"]["preview_error"] = str(error)
+            stored["workflow"]["preview_pending"] = False
             db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(stored), job_id))
             db.execute("DELETE FROM preview_requests WHERE job_id=?", (job_id,))
             return
@@ -109,6 +128,7 @@ def request_preview(store, job_id: str):
                 active_match = True
         stored = json.loads(row["data"])
         stored["workflow"]["preview_error"] = ""
+        stored["workflow"]["preview_pending"] = not (current or active_match)
         db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(stored), job_id))
         if current or active_match:
             db.execute("DELETE FROM preview_requests WHERE job_id=?", (job_id,))
@@ -132,7 +152,7 @@ def reconcile_previews(store, *, now=None):
             job = json.loads(row["data"]) if row else {}
             if job.get("workflow", {}).get("auto_preview"):
                 snap = json.loads(request["snapshot"])
-                job["workflow"].update(phase="preview", preview_key=digest(snap))
+                job["workflow"].update(phase="preview", preview_key=digest(snap), preview_pending=False)
                 db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(job), request["job_id"]))
                 db.execute("INSERT INTO tasks(id,job_id,kind,input,status,created) VALUES(?,?,?,?,?,?)",
                            (identifier(), request["job_id"], "render",

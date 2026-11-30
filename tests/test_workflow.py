@@ -62,6 +62,8 @@ def test_preparation_runs_missing_stages_and_exposes_voices_before_real_sample(t
     def render(store, job, snap, progress):
         calls.append("render")
         assert store.get(job["id"])["workflow"]["phase"] == "preview"
+        from rss2vid_local.profiles import get_show_profile
+        assert get_show_profile(store, job["episode"]["feed"])["visual"]["preset"] == "studio_ring"
         assert store.get(job["id"])["speakers"]
         assert snap["sample"] and snap["start_us"] == 3_000_000
         store.edit(job["id"], job["revision"], {"title": "Newest title during encoding"})
@@ -152,3 +154,50 @@ def test_single_selection_starts_preparation_with_separate_model_consent(tmp_pat
         assert details["tasks"][0]["kind"] == "workflow"
         with app.state.store.connection() as db:
             assert json.loads(db.execute("SELECT input FROM tasks").fetchone()["input"])["model_consent"]
+
+
+def test_public_cancel_also_clears_pending_automatic_preview(tmp_path):
+    from fastapi.testclient import TestClient
+    from rss2vid_local.api import create_app
+    app = create_app(tmp_path, start_worker=False)
+    job = prepared(app.state.store)
+    app.state.store.edit(job["id"], job["revision"], {"title": "Pending preview"})
+    with TestClient(app, base_url="http://127.0.0.1:8765") as client:
+        client.headers["Origin"] = "http://127.0.0.1:8765"
+        assert client.post(f"/api/jobs/{job['id']}/cancel").status_code == 200
+        workflow.reconcile_previews(app.state.store, now=time.time()+2)
+        assert not app.state.store.tasks(job["id"])
+        assert not app.state.store.get(job["id"])["workflow"]["auto_preview"]
+
+
+@pytest.mark.integration
+def test_native_preview_and_final_are_real_immutable_outputs_without_models_or_uploads(tmp_path):
+    import array
+    import math
+    import wave
+    from rss2vid_local.media import capabilities, probe, validate_rendered_streams
+    store = Store(tmp_path)
+    job = prepared(store)
+    source = store.job_dir(job["id"]) / "synthetic.wav"
+    samples = array.array("h", (round(2500*math.sin(2*math.pi*220*i/48000)) for i in range(4*48000)))
+    with wave.open(str(source), "wb") as stream:
+        stream.setnchannels(1)
+        stream.setsampwidth(2)
+        stream.setframerate(48000)
+        stream.writeframes(samples.tobytes())
+    job.update(source=source.name, source_hash=file_hash(source), duration_us=4_000_000,
+               tool_signature=json.dumps(capabilities(), sort_keys=True),
+               cues=[Cue(start_us=1_000_000, end_us=3_000_000, text="Standalone timing fixture.").model_dump()])
+    store.save_pipeline(job)
+    before = (file_hash(source), job["cues"], job["speakers"])
+    sample = workflow.prepare_episode(store, job["id"], lambda *args: None)
+    duplicate = workflow.prepare_episode(store, job["id"], lambda *args: None)
+    final = workflow.prepare_episode(store, job["id"], lambda *args: None, final=True)
+    assert sample["id"] == duplicate["id"] and final["id"] != sample["id"]
+    for artifact, width, height, duration in ((sample, 960, 540, 3), (final, 1920, 1080, 4)):
+        path = store.job_dir(job["id"]) / artifact["directory"]
+        validate_rendered_streams(probe(path / "video.mp4"), width, height, duration)
+        assert artifact["decision"] == "needs review" and not artifact["history"]
+        assert "Standalone timing fixture." in (path / "captions.srt").read_text(encoding="utf-8")
+    current = store.get(job["id"])
+    assert (file_hash(source), current["cues"], current["speakers"]) == before

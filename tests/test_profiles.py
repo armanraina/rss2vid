@@ -114,9 +114,19 @@ def test_profile_api_add_maps_once_and_can_continue_without_photo(tmp_path):
         assert len(mapped["show_profile"]["people"]) == 1
         person_id = mapped["show_profile"]["people"][0]["id"]
         assert client.get(url + f"/people/{person_id}/portrait").status_code == 200
+        remembered = client.post(url + "/people/remember", json={
+            "revision": mapped["revision"], "speaker_id": "c"*32})
+        assert remembered.status_code == 200
+        mapped = remembered.json()
+        assert len(mapped["show_profile"]["people"]) == 1
         skipped = client.post(url + "/people/assign", json={
             "revision": mapped["revision"], "speaker_id": "c"*32, "person_id": ""})
         assert skipped.status_code == 200
         assert not skipped.json()["speakers"][0]["portrait"]
         assert not skipped.json()["visual"]["featured"]
         assert len(skipped.json()["show_profile"]["people"]) == 1
+        removed = client.request("DELETE", url + f"/people/{person_id}",
+                                 json={"revision": skipped.json()["show_profile"]["revision"]})
+        assert removed.status_code == 200
+        assert removed.json()["show_profile"]["people"] == []
+        assert (app.state.store.job_dir(value["id"]) / "assets" / mapped["speakers"][0]["portrait"]).is_file()

@@ -1,12 +1,15 @@
 import React, {useEffect, useRef, useState} from "react";
 import {createRoot} from "react-dom/client";
-import {api, post, time, seconds, newId, Job, Feed, Episode, Status, Cue, Clip, Artifact, SpeakerSummary, classicVisual} from "./types";
+import {api, post, time, seconds, newId, Job, Feed, Status, Cue, Clip, Artifact, SpeakerSummary, ShowProfile, classicVisual} from "./types";
 import "./style.css";
 import VisualControls from "./VisualControls";
 import CoverColors from "./CoverColors";
 import AudioControls from "./AudioControls";
 import {useJobEditor} from "./useJobEditor";
 import {useSpeakerAudition} from "./useSpeakerAudition";
+import PreviewFirst from "./PreviewFirst";
+import YouTubePanel from "./YouTubePanel";
+import BatchPanel from "./BatchPanel";
 
 function App() {
   const [ready, setReady] = useState(false);
@@ -16,6 +19,11 @@ function App() {
   const [url, setUrl] = useState("https://www.spreaker.com/show/5817649/episodes/feed");
   const [rights, setRights] = useState(false);
   const [language, setLanguage] = useState("en");
+  const [selectedEpisodes,setSelectedEpisodes]=useState<Record<number,string>>({});
+  const [loadedFeedUrl,setLoadedFeedUrl]=useState("");
+  const [feedRightsSaved,setFeedRightsSaved]=useState(false);
+  const [modelConsent,setModelConsent]=useState(false);
+  const [fineTune,setFineTune]=useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -79,6 +87,11 @@ function App() {
     return () => clearInterval(timer);
   }, [ready]);
 
+  useEffect(()=>{
+    if(job?.workflow?.phase && (!status?.model_ready || !status?.speaker_model_ready))
+      void api<Status>("/status").then(setStatus).catch(error=>setError(String(error)));
+  },[job?.workflow?.phase]);
+
   function change(update: Partial<Job>) {
     editor.change(update);setNotice("");
   }
@@ -88,7 +101,7 @@ function App() {
     audition.stop();
     selectedJob.current = id;
     editor.load(await api<Job>(`/jobs/${id}`));
-    setTab("studio"); setClock(0); clipEnd.current = undefined;
+    setTab("studio");setFineTune(false); setClock(0); clipEnd.current = undefined;
     setSpeakerFilter("all");setTurnLimit(50);setMergeTargets({});
     setCueLimit(50);
     setPortraitRights({});
@@ -127,9 +140,18 @@ function App() {
     if (job) change({clips:job.clips.map((c,i) => i === index ? {...c, ...update} : c)});
   }
 
-  async function selectEpisode(episode: Episode, enclosure: string) {
-    const created = await post<Job>("/jobs", {episode:{...episode,url:enclosure}, rights_confirmed:rights, language});
-    await refresh(); await open(created.id);
+  async function startSelection() {
+    await editor.flush();
+    const episodes=Object.entries(selectedEpisodes).map(([index,url])=>({...feed!.episodes[Number(index)],url}));
+    if(episodes.length===1){
+      const created=await post<Job>("/jobs",{episode:episodes[0],rights_confirmed:rights,language,
+        prepare:true,model_consent:modelConsent});
+      await refresh();await open(created.id);
+    }else{
+      await post("/batch",{episodes,rights_confirmed:rights,language});
+      setNotice(`${episodes.length} episodes queued for local full-video review. This does not authorize uploading.`);
+      await refresh();
+    }
   }
 
   async function render(output: string, sample: boolean) {
@@ -144,11 +166,14 @@ function App() {
       audio_revision:saved.audio_settings.show_revision,
       ...(sample?{sample_start_us:start,sample_duration_us:Math.round(sampleLength*1e6)}:{})});
     setTab("review");
+    if(!sample)setFineTune(true);
     await refresh();
   }
 
   const active = job?.tasks?.find(t => ["queued","running"].includes(t.status));
   const disabled = busy || !!active;
+  const editable=!active || active.kind==="render" || (active.kind==="workflow" &&
+    ["preview","ready"].includes(job?.workflow?.phase || ""));
   const needsSave = busy;
   const currentCue = job?.cues.find(c => c.start_us <= clock && c.end_us > clock);
   const uncertainTurn = (turn: {id:string;start_us:number;end_us:number;speaker_id:string}) =>
@@ -162,7 +187,7 @@ function App() {
   return <div className="studio">
     <header className="topbar">
       <div className="wordmark">rss<span>2</span>vid <small>LOCAL REVIEW STUDIO</small></div>
-      <div className="privacy"><span className="dot" /> Original voices. Human decisions. No uploads.</div>
+      <div className="privacy"><span className="dot" /> Local creation. You control publishing.</div>
     </header>
     <div className="banner" aria-live="polite">
       {error && <div role="alert" className="error">{error}</div>}
@@ -171,50 +196,66 @@ function App() {
     </div>
     {ready && <div className="shell">
       <aside className="sidebar">
-        <h2>Episode library</h2><p className="muted">One recording, thoughtfully reviewed.</p>
+        <h2>Episode library</h2><p className="muted">Pick a recording. Map voices. See your video.</p>
         <div className="resource">{status?.free_gib} GiB free
           <br />{status?.model_ready ? "Local speech model ready" : "Speech model not installed"}
           {status?.error && <p className="error">{status.error}</p>}
-          {!status?.model_ready && <p>Run <code>rss2vid-local model-download --consent</code> once, then refresh.</p>}
         </div>
         <label>RSS feed<input value={url} onChange={e=>setUrl(e.target.value)} type="url" /></label>
-        <button disabled={busy} onClick={()=>void action(async()=>setFeed(await post<Feed>("/feed",{url})))}>
+        <button disabled={busy} onClick={()=>void action(async()=>{
+          const next=await post<Feed>("/feed",{url});setFeed(next);setSelectedEpisodes({});
+          const selectedFeed=next.episodes[0]?.feed || url;setLoadedFeedUrl(selectedFeed);
+          const profile=await api<ShowProfile>(`/show-profile?feed=${encodeURIComponent(selectedFeed)}`);
+          setRights(profile.rights_confirmed);setFeedRightsSaved(profile.rights_confirmed);
+        })}>
           Load episode list
         </button>
-        <label>Recording language<input value={language} maxLength={3} onChange={e=>setLanguage(e.target.value)} /></label>
-        <label className="check"><input type="checkbox" checked={rights} onChange={e=>setRights(e.target.checked)} />
-          I have permission to adapt this recording and artwork.</label>
-        {feed && <div className="feed"><h3>{feed.show}</h3><p className="muted">{feed.episodes.length} episodes; no automatic downloads.</p>
-          {feed.episodes.map((episode,i)=><details key={i}><summary>{episode.title}</summary>
+        {feed && <div className="feed"><h3>{feed.show}</h3>
+          {!feedRightsSaved && <label className="check"><input type="checkbox" checked={rights} onChange={e=>setRights(e.target.checked)} />
+            I have permission to adapt this podcast's recordings and artwork. Remember for this feed.</label>}
+          {(!status?.model_ready || !status?.speaker_model_ready) && <label className="check"><input type="checkbox"
+            checked={modelConsent} onChange={e=>setModelConsent(e.target.checked)}/>
+            Allow a one-time public local speech/voice model download (about 550 MB). No account or audio upload.</label>}
+          <details><summary>Recording language</summary><label>Language code<input value={language} maxLength={3}
+            onChange={e=>setLanguage(e.target.value)}/></label></details>
+          <p className="muted">Select one for an automatic preview, or several for a local review batch.</p>
+          <button disabled={!rights || busy || !Object.keys(selectedEpisodes).length ||
+            ((!status?.model_ready || !status?.speaker_model_ready) &&
+              (Object.keys(selectedEpisodes).length>1 || !modelConsent))}
+            onClick={()=>void action(startSelection)}>{Object.keys(selectedEpisodes).length>1?"Queue local batch":"Start preview"}</button>
+          {Object.keys(selectedEpisodes).length>1 && (!status?.model_ready || !status?.speaker_model_ready) &&
+            <p className="muted">First-time setup: start one preview with model-download consent, then queue a batch.</p>}
+          {feed.episodes.map((episode,i)=><article key={i} className="episode-choice">
+            <label className="check"><input type="checkbox" aria-label={`Select ${episode.title}`}
+              checked={selectedEpisodes[i]!==undefined} disabled={busy || !episode.enclosures.length}
+              onChange={event=>setSelectedEpisodes(previous=>{
+                const next={...previous};if(event.target.checked)next[i]=episode.enclosures[0].url;else delete next[i];return next;
+              })}/>{episode.title}</label>
+            <details><summary>Episode details</summary>
             <p>{episode.date}</p><p>{episode.description}</p>
             {episode.enclosures.length === 0 && <p>No supported audio enclosure.</p>}
-            {episode.enclosures.map((enclosure,j)=><div key={j}>
-              <small>{new URL(enclosure.url, location.origin).hostname} / {enclosure.type} / {enclosure.length || "unknown"} bytes</small>
-              <button disabled={!rights || busy || dirty} onClick={()=>void action(()=>selectEpisode(episode,enclosure.url))}>Choose this episode</button>
-            </div>)}
-          </details>)}
+            {episode.enclosures.length>1 && <label>Audio enclosure<select value={selectedEpisodes[i] || episode.enclosures[0].url}
+              onChange={event=>setSelectedEpisodes({...selectedEpisodes,[i]:event.target.value})}>
+              {episode.enclosures.map(enclosure=><option key={enclosure.url} value={enclosure.url}>
+                {new URL(enclosure.url,location.origin).hostname} / {enclosure.type}</option>)}</select></label>}
+          </details></article>)}
         </div>}
         <h3>Your projects</h3>
         <nav className="projects">{jobs.map(j=><button key={j.id} className={j.id===job?.id?"chosen":""}
           disabled={busy} onClick={()=>void action(()=>open(j.id))}>
           {j.title}<small>{j.stage} / {time(j.duration_us)}</small>
         </button>)}</nav>
+        <details className="account-settings"><summary>Publishing settings</summary><YouTubePanel /></details>
       </aside>
       <main>
         {!job ? <section className="empty">
           <div className="eyebrow">RECORDING TO REVIEW</div><h1>Your voice.<br />A polished video.<br />Your final say.</h1>
           <p>Choose an RSS episode to create a landscape video and selected vertical clips.
             Transcription and rendering stay on this computer.</p>
-          <div className="steps"><span>01 Choose</span><span>02 Refine</span><span>03 Render</span><span>04 Review</span></div>
+          <div className="steps"><span>01 Choose</span><span>02 Match voices</span><span>03 Preview</span></div>
         </section> : <>
           <section className="episode-header"><div className="eyebrow">{job.stage} / {time(job.duration_us)} / revision {job.revision}</div>
             <h1>{job.title}</h1><div className="toolbar">
-              {!job.source && <button disabled={disabled} onClick={()=>void action(async()=>{
-                await post(`/jobs/${job.id}/prepare/download`); await refresh();
-              })}>Download selected audio</button>}
-              {job.source && <button disabled={disabled || !status?.model_ready || dirty} onClick={()=>void action(async()=>{
-                await post(`/jobs/${job.id}/prepare/transcribe`); await refresh();
-              })}>{job.cues.length ? "Transcribe again (history kept; groups reset)" : "Transcribe locally"}</button>}
               <span role="status" aria-label="Save status">{saving?"Saving...":dirty?editor.failed?"Edits not saved":"Unsaved edits":"Saved automatically"}</span>
               {editor.failed && <button disabled={busy} onClick={()=>void action(save)}>Retry save</button>}
               {dirty && editor.failed && <button className="quiet" onClick={()=>{
@@ -228,7 +269,8 @@ function App() {
               })}>Reload saved version</button>
             </div>
           </section>
-          {job.tasks?.slice(0,3).map(task=><div key={task.id} className="task">
+          {job.tasks?.filter((task,index)=>["queued","running"].includes(task.status) ||
+            index===0 && ["failed","interrupted"].includes(task.status)).map(task=><div key={task.id} className="task">
             <div><strong>{task.kind}</strong> / {task.status}<span>{task.message}</span></div>
             {["queued","running"].includes(task.status) ? <>
               <progress max={1} value={task.progress} />
@@ -237,6 +279,30 @@ function App() {
               <button disabled={disabled || dirty} onClick={()=>void action(async()=>{await post(`/jobs/${job.id}/retry/${task.id}`);await refresh();})}>Retry stage</button>}
           </div>)}
           <audio data-speaker-audition ref={audition.audio} hidden preload="none" />
+          <PreviewFirst key={job.id} job={job} status={status} busy={busy} editable={editable}
+            action={action} flush={editor.flush} receive={editor.receive} change={change}
+            play={group=>{
+              const sample=group.samples[0];if(!sample)return;audio.current?.pause();
+              audition.play(job.id,group.id,`${group.id}:${sample.turn_id}`,sample.start_us,sample.end_us);
+            }} renderFinal={()=>void action(()=>render("episode",false))}
+            resume={(rights_confirmed,model_consent)=>void action(async()=>{
+              const saved=await editor.flush();if(!saved)return;
+              editor.receive(await post<Job>(`/jobs/${saved.id}/workflow`,{revision:saved.revision,rights_confirmed,model_consent}));
+              setStatus(await api<Status>("/status"));
+            })}/>
+          {audition.state && <p role={audition.state.phase==="error"?"alert":"status"}>
+            {audition.state.phase==="error"?audition.state.error:audition.state.phase==="playing"?"Playing voice sample":""}
+            {["loading","playing"].includes(audition.state.phase) && <button className="quiet" onClick={audition.stop}>Stop voice sample</button>}</p>}
+          <details className="fine-tune" open={fineTune} onToggle={event=>setFineTune(event.currentTarget.open)}>
+          <summary>Fine tune look, audio, clips and review</summary>
+          <details><summary>Advanced preparation tools</summary><div className="toolbar">
+            {!job.source && <button disabled={disabled} onClick={()=>void action(async()=>{
+              await post(`/jobs/${job.id}/prepare/download`);await refresh();
+            })}>Download selected audio</button>}
+            {job.source && <button disabled={disabled || !status?.model_ready || dirty} onClick={()=>void action(async()=>{
+              await post(`/jobs/${job.id}/prepare/transcribe`);await refresh();
+            })}>{job.cues.length?"Transcribe again (history kept; groups reset)":"Transcribe locally"}</button>}
+          </div></details>
           {job.source && <section className="source-player">
             <audio key={job.id} ref={audio} controls preload="metadata" src={`/api/jobs/${job.id}/source`}
               onPlay={()=>audition.stop()}
@@ -277,7 +343,7 @@ function App() {
           <div className="tabs" role="tablist">{["studio","clips","review"].map(name=>
             <button role="tab" aria-selected={tab===name} key={name} onClick={()=>setTab(name)}>{name}</button>)}</div>
           <fieldset className={`editor-panels ${tab==="studio"?"studio-editor":""}`}
-            disabled={busy || (!!active && active.kind!=="render")}>
+            disabled={busy || !editable}>
           {tab==="studio" && <section className="panel speaker-panel">
             <h2>Name each voice once</h2>
             <p className="muted">Local diarization groups recurring voices, not real-world identities.
@@ -565,6 +631,10 @@ function App() {
           </section>}
           {tab==="studio" && <section className="panel brand">
             <h2>A restrained, recognizable identity</h2><p className="muted">Original recording, motion accents, waveform and timed captions. No synthetic hosts or generated imagery.</p>
+            <label>Podcast look<select value={job.show_branding || "episode"}
+              onChange={event=>change({show_branding:event.target.value as "show"|"episode"})}>
+              <option value="show">Remember this look and icon for new podcast episodes</option>
+              <option value="episode">Only change this episode</option></select></label>
             <VisualControls job={job} clock={sampleStart} disabled={busy || (!!active && active.kind!=="render")}
               change={change} action={action} flush={editor.flush} />
             <label>Episode title<input value={job.title} maxLength={200} onChange={e=>change({title:e.target.value})} /></label>
@@ -604,20 +674,23 @@ function App() {
             {!job.artifacts?.length && <p>No rendered versions yet. Render a sample or final file.</p>}
             <label className="check"><input type="checkbox" checked={showHistory} onChange={e=>setShowHistory(e.target.checked)} />Show stale version history</label>
             <div className="artifacts">{job.artifacts?.filter(a=>showHistory||!a.stale).map(artifact=><ArtifactReview key={artifact.id} artifact={artifact}
-              disabled={busy} decide={(decision,note)=>void action(async()=>{
+              disabled={busy} beforeUpload={editor.flush} decide={(decision,note)=>void action(async()=>{
                 await editor.flush();
                 await post(`/artifacts/${artifact.id}/decision`,{decision,note});await refresh();
               })} />)}</div>
           </section>}
           </fieldset>
+          </details>
         </>}
+        <details className="batch-settings"><summary>Batch queue and optional daily publishing</summary><BatchPanel feed={loadedFeedUrl}/></details>
       </main>
     </div>}
-    <footer>Made locally. Nothing is uploaded. Speaker identities and editorial choices remain yours.</footer>
+    <footer>Made locally. Uploads require your explicit authorization. Speaker identities and editorial choices remain yours.</footer>
   </div>;
 }
 
-function ArtifactReview({artifact,disabled,decide}:{artifact:Artifact;disabled:boolean;decide:(decision:string,note:string)=>void}) {
+function ArtifactReview({artifact,disabled,decide,beforeUpload}:{artifact:Artifact;disabled:boolean;
+  decide:(decision:string,note:string)=>void;beforeUpload:()=>Promise<unknown>}) {
   const [note,setNote]=useState(artifact.note);
   const [guides,setGuides]=useState(false);
   const video=useRef<HTMLVideoElement>(null);
@@ -641,6 +714,8 @@ function ArtifactReview({artifact,disabled,decide}:{artifact:Artifact;disabled:b
     <label>Review note<input value={note} maxLength={500} onChange={e=>setNote(e.target.value)} /></label>
     <div className="toolbar"><button disabled={disabled||artifact.stale||artifact.sample} onClick={()=>decide("approved",note)}>Approve this file</button>
       <button className="quiet danger" disabled={disabled||artifact.stale||artifact.sample} onClick={()=>decide("rejected",note)}>Reject this file</button></div>
+    {!artifact.sample && !artifact.stale && artifact.decision==="approved" &&
+      <YouTubePanel artifact={artifact} beforeUpload={beforeUpload}/>}
   </article>;
 }
 

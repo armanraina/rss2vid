@@ -224,16 +224,16 @@ class Store:
     def cancel(self, job_id: str):
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT data FROM jobs WHERE id=?", (job_id,)).fetchone()
-            if row:
-                job = json.loads(row["data"])
-                if job.get("workflow"):
-                    job["workflow"].update(auto_preview=False, phase="paused")
-                    db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(job), job_id))
-            db.execute("DELETE FROM preview_requests WHERE job_id=?", (job_id,))
             self.cancel_in(db, job_id)
 
     def cancel_in(self, db, job_id: str):
+        row = db.execute("SELECT data FROM jobs WHERE id=?", (job_id,)).fetchone()
+        if row:
+            job = json.loads(row["data"])
+            if job.get("workflow"):
+                job["workflow"].update(auto_preview=False, phase="paused", preview_pending=False)
+                db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(job), job_id))
+        db.execute("DELETE FROM preview_requests WHERE job_id=?", (job_id,))
         db.execute("UPDATE tasks SET status='cancelled' WHERE job_id=? AND status='queued'", (job_id,))
         db.execute("UPDATE tasks SET cancel=1 WHERE job_id=? AND status='running'", (job_id,))
 

@@ -7,6 +7,7 @@ export interface Crop {x:number;y:number;zoom:number}
 export interface Speaker {
   id:string;label:string;name:string;confirmed:boolean;portrait?:string;portrait_confirmed?:boolean;crop?:Crop;
   not_main?:boolean;
+  person_id?:string;
 }
 export interface SpeakerTurn { id: string; start_us: number; end_us: number; speaker_id: string; confirmed?:boolean }
 export interface Visual {
@@ -25,6 +26,8 @@ export interface Clip {
   selected: boolean; rejected: boolean; provenance: string; rationale: string;
 }
 export interface Brand { show: string; accent: string; logo: string }
+export interface Person {id:string;name:string;portrait:string;rights_confirmed:boolean}
+export interface ShowProfile {feed:string;revision:number;rights_confirmed:boolean;brand:Brand|null;visual:Visual|null;people:Person[]}
 export interface Episode {
   feed: string; guid: string; title: string; show: string; description: string;
   date: string; url: string; artwork?:string; enclosures: {url: string; type: string; length: string}[];
@@ -44,6 +47,9 @@ export interface Job {
   cues: Cue[]; clips: Clip[]; brand: Brand; episode: Episode; tasks?: Task[]; artifacts?: Artifact[];
   speakers?: Speaker[]; speaker_turns?: SpeakerTurn[]; speaker_summaries?: SpeakerSummary[];
   visual?:Visual;
+  show_branding?:"show"|"episode";
+  show_profile?:ShowProfile;
+  workflow?:{phase:string;auto_preview:boolean;preview_error?:string;preview_key?:string;preview_pending?:boolean};
   audio_mode?:"inherit"|AudioMode;
   audio_settings:{show_key:string;show_revision:number;show_mode:AudioMode;
     episode_mode:"inherit"|AudioMode;effective_mode:AudioMode};

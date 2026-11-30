@@ -74,8 +74,8 @@ def _run_task(root: Path, task_id: str):
         elif task["kind"] == "render":
             render(store, job, inputs["snapshot"], progress)
             if inputs.get("auto_preview"):
-                from .workflow import _state
-                _state(store, job["id"], phase="ready")
+                from .workflow import complete_preview
+                complete_preview(store, job["id"], inputs["snapshot"])
         elif task["kind"] in ("batch_render", "batch_private"):
             from .batch import Batch
             Batch(store).execute(task, progress)
@@ -147,7 +147,7 @@ def _work_loop(root: Path, parent_pid: int | None, drain: bool = False):
                         db.execute("UPDATE tasks SET heartbeat=? WHERE id=?", (time.time(), task["id"]))
                     # The constrained uploader checks cancellation between chunks and records the
                     # remote outcome. Do not kill it between an accepted final chunk and its receipt.
-                    if row["cancel"] and task["kind"] != "batch_private":
+                    if row["cancel"] and task["kind"] not in ("batch_private", "youtube-upload"):
                         cancelled = True
                         stop_owned(process)
                         store.finish(task["id"], "cancelled", "Cancelled; completed stages preserved")

@@ -5,7 +5,7 @@ from fastapi.responses import FileResponse
 from pydantic import Field
 
 from .models import Contract, file_hash
-from .profiles import add_person, assign_person, get_show_profile, profile_dir
+from .profiles import add_person, assign_person, get_show_profile, profile_dir, remove_person
 from .store import Conflict
 
 
@@ -13,6 +13,10 @@ class PersonAssignment(Contract):
     revision: int = Field(ge=0)
     speaker_id: str = Field(pattern=r"^[a-f0-9]{32}$")
     person_id: str = Field(default="", pattern=r"^(|[a-f0-9]{32})$")
+
+
+class LibraryRevision(Contract):
+    revision: int = Field(ge=0)
 
 
 def register_profile_routes(app, store, get_job):
@@ -47,6 +51,23 @@ def register_profile_routes(app, store, get_job):
             store.edit(job_id, payload.revision, {"speakers": groups, "visual": visual})
         return get_job(job_id)
 
+    @app.post("/api/jobs/{job_id}/people/remember")
+    def remember_person(job_id: str, payload: PersonAssignment):
+        job = store.get(job_id)
+        if job["revision"] != payload.revision:
+            raise Conflict("Episode changed; reload before saving this photo")
+        group = next((group for group in job.get("speakers", []) if group["id"] == payload.speaker_id), None)
+        if not group or not (group.get("name") and group.get("confirmed") and group.get("portrait_confirmed")):
+            raise ValueError("Confirm this person's name and portrait before saving it for the podcast")
+        path = store.job_dir(job_id) / "assets" / group["portrait"]
+        if not re.fullmatch(r"[a-f0-9]{64}\.png", group["portrait"]) or not path.is_file() or (
+                file_hash(path) + ".png" != group["portrait"]):
+            raise ValueError("Episode portrait is missing or changed; replace or remove it first")
+        person = add_person(store, job["episode"]["feed"], group["name"], path.read_bytes(), True,
+                            crop=group.get("crop"))
+        assign_person(store, job_id, payload.revision, payload.speaker_id, person["id"])
+        return get_job(job_id)
+
     @app.get("/api/jobs/{job_id}/people/{person_id}/portrait")
     def person_image(job_id: str, person_id: str):
         job = store.get(job_id)
@@ -58,3 +79,8 @@ def register_profile_routes(app, store, get_job):
         if not path.is_file() or file_hash(path) + ".png" != person["portrait"]:
             raise ValueError("Podcast portrait is unreadable; replace or remove it in the podcast library")
         return FileResponse(path, media_type="image/png")
+
+    @app.delete("/api/jobs/{job_id}/people/{person_id}")
+    def delete_person(job_id: str, person_id: str, payload: LibraryRevision):
+        remove_person(store, store.get(job_id)["episode"]["feed"], payload.revision, person_id)
+        return get_job(job_id)

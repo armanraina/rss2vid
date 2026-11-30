@@ -3,8 +3,10 @@ A local podcast video review studio, with the original batch GUI preserved below
 
 ## New local review app
 
-Select one RSS episode, transcribe on CPU, correct captions and speaker labels,
-choose vertical clips, then render and review the actual videos. Local review and export
+Enter an RSS feed, select an episode and **Start preview**. Studio downloads,
+transcribes and groups voices locally, then renders a speech-first preview using
+saved podcast settings. Match detected voices to saved photos while it encodes.
+Script editing and technical controls are optional. Local review and export
 need no account. [Connect YouTube on Windows](docs/windows-studio.md#optional-youtube-connection)
 only if you want to send reviewed videos or explicitly enroll a feed for private uploads.
 Only explicitly approved, current, checksum-verified files can be copied by the
@@ -31,11 +33,13 @@ Set-Location ..
 .\.venv\Scripts\python -m rss2vid_local doctor
 ```
 
-First-time speech recognition needs a public model download (approximately 486 MB).
-This downloads weights, **not** hosted inference; no audio or transcript is sent:
+First-time preparation needs public speech/voice models (approximately 533 MB total).
+Consent to their download once in the feed picker, or install them with the commands
+below. This downloads weights, **not** hosted inference; no recording is sent:
 
 ```powershell
 .\.venv\Scripts\python -m rss2vid_local model-download --consent
+.\.venv\Scripts\python -m rss2vid_local speaker-model-download --consent
 .\.venv\Scripts\python -m rss2vid_local serve
 ```
 
@@ -70,20 +74,34 @@ The bundled Noto Sans and Noto Serif fonts include their OFL notices. FFmpeg its
 
 ### Review workflow
 
-1. Load a public HTTPS RSS feed, inspect its audio enclosures, acknowledge recording/
-   artwork rights, and choose one episode. Download is a separate explicit action.
-2. Transcribe locally. In **Studio**, detect recurring voices, listen to samples,
-   then name each main voice once. Names, caption edits and visual settings save
-   automatically. **Unknown** stays unnamed; caption editing has no speaker selector.
-3. Suggest heuristic sentence-boundary clips, or create/edit your own contiguous
-   15-90-second clip. Heuristics are not semantic AI highlights. Select clips before
-   rendering; rejected suggestions remain saved.
-4. Choose a look in **Studio**. Samples start at detected speech; scrub the source
-   player or enter exact start/window seconds to sample another moment. Render
-   a sample or final file. Samples are non-final and cannot be approved.
-5. Watch the actual encoded files and inspect captions. Approve/reject each version
-   with a note. Export copies eligible files into a new local folder; it never
-   submits anything to YouTube, Instagram or another service.
+1. Load a public HTTPS RSS feed, select an episode and **Start preview**. This is the
+   single confirmation of the episode choice, not a series of per-stage buttons.
+   The first use asks for recording/artwork rights and any missing-model download
+   consent; later episodes of that feed reuse saved rights and installed models.
+2. Listen to a detected voice and click the matching saved person. New people/photos
+   can be saved here for this podcast. Unmapped voices have no graphic. Group numbers
+   never identify the same person in later episodes. Mapping is available before
+   the first sample finishes. Consecutive edits replace obsolete automatic samples;
+   manual full renders, approvals, exports and uploads are not cancelled by this mechanism.
+3. Watch the **actual encoded** short preview. **Edit script** opens speaker-attributed
+   paragraphs only when wanted; text edits retain IDs, attribution and timing.
+   **Fine tune look, audio, clips and review** contains the original advanced tools,
+   precise timing controls, heuristic clip suggestions and vertical rendering.
+4. Choose **Render full video for review**, watch the result and approve/reject that
+   version. Export copies approved files locally; optional YouTube upload has a
+   separate confirmation. Samples cannot be approved. No Instagram uploader exists.
+
+The warm single-episode path is four actions after entering the URL: load feed,
+select episode, Start preview, map one saved person. Each additional person is one
+mapping click; no download/transcribe/detect/sample action is needed. A first-time
+batch needs the models installed first (use Setup or one consented preview).
+
+**Podcast profiles:** new episodes inherit the saved show name, icon, accent and
+look. In fine tuning, **Podcast look / Remember this look and icon** saves future
+defaults; **Only change this episode** keeps an override. Existing episodes are not
+silently rewritten. Confirmed photos from old projects have an explicit **Save
+[name]'s confirmed photo for this podcast** action. Removing a library person keeps
+older episode photos intact. Opening/upgrading a project never starts preparation.
 
 Captions are cue-based, not fabricated word highlighting. Long cues are split for
 two-line display using approximate proportional timing; sidecars match the burned-in
@@ -108,9 +126,10 @@ Leave **Episode audio / Use show default** to inherit for landscape videos, Reel
 and samples. Choose **Original audio** there to override only this episode, or
 change **Show audio default** to revert the feed. Explicit episode choices survive
 show-default changes. These settings save locally; no account or model is needed.
-Changing effective audio makes affected versions stale and requires an explicit
-new render and final approval. Existing exports, files and decisions are not
-rewritten, and changing a setting never starts a render.
+Changing effective audio makes affected versions stale and requires a new final
+render and approval. The currently active automatic short preview refreshes after
+an edit; other episodes do not rerender. Existing exports, files and decisions are
+never rewritten.
 
 Light cleanup is the auditioned non-neural FFmpeg chain: `afftdn` (6 dB reduction,
 -45 dB fixed noise floor), gentle `dynaudnorm` leveling (250 ms frames, 21-frame
@@ -139,7 +158,8 @@ This downloads approximately 47 MB of verified pyannote segmentation ONNX and
 NVIDIA TitaNet-S embedding weights, with MIT/Apache-2.0 licenses. No additional
 account is needed; no audio or transcript leaves the computer.
 
-Open a transcribed episode's **Studio** tab and click **Detect speakers locally**.
+The automatic preview flow detects voices when missing. For manual recovery, open
+**Fine tune look, audio, clips and review / Studio / Detect speakers locally**.
 Existing recordings are never reprocessed just by opening or upgrading the app.
 Progress and failures appear with the other local tasks. Anonymous cards are ranked
 by speaking time and offer up to three short original-audio samples. Listen and enter

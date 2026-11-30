@@ -126,6 +126,8 @@ class Batch:
             checked_episode(ep, episodes[0].get("feed"))
             if selected.setdefault(episode_key(ep), ep["url"]) != ep["url"]:
                 raise ValueError("Choose only one enclosure per episode")
+        from .profiles import confirm_rights
+        confirm_rights(self.store, episodes[0]["feed"])
         jobs = [self.store.create(ep, language=language) for ep in episodes]
         if any(job["episode"]["url"] != ep["url"] for job, ep in zip(jobs, episodes)):
             raise Conflict("An existing Studio job has a different enclosure for this episode")
