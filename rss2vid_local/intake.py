@@ -1,3 +1,4 @@
+import calendar
 import html
 import http.client
 import ipaddress
@@ -139,6 +140,7 @@ def parse_feed(data: bytes, url: str) -> dict:
         episodes.append({"feed": url, "show": show[:100], "artwork": artwork, "index": index,
                          "guid": item.get("id", ""), "title": item.get("title", "Untitled")[:200],
                          "date": item.get("published", ""), "description": description,
+                         "published_at": calendar.timegm(item.published_parsed) if item.get("published_parsed") else None,
                          "enclosures": enclosures,
                          "url": enclosures[0]["url"] if len(enclosures) == 1 else ""})
     if not episodes:

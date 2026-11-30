@@ -49,6 +49,8 @@ def setup(data):
               "3  Download optional speaker models (~47 MB, MIT/Apache-2.0, GitHub)\n"
               "4  Check FFmpeg and fonts (doctor)\n"
               "5  Install libraries via Tsinghua University PyPI mirror (same pinned hashes)\n"
+              "6  Install/update daily Windows task for feeds you enrolled in Studio\n"
+              "7  Remove the daily Windows task for this data folder\n"
               "0  Exit")
         option = input("Choose: ").strip()
         if option == "0":
@@ -66,16 +68,25 @@ def setup(data):
                        "4": ("doctor",)}[option]
             if studio_command(data, *command):
                 print("Action failed. Check the error above before retrying.")
+        elif option in ("6", "7"):
+            if not PACKAGES.is_dir():
+                print("Install the processing libraries first.")
+                continue
+            action = "install" if option == "6" else "remove"
+            args = ["--at", input("Daily local time (HH:MM): ").strip()] if option == "6" else []
+            if subprocess.call([sys.executable, str(ROOT / "studio.py"), action, "--data", str(data), *args]):
+                print("Schedule change failed. Inspect the error above.")
         else:
             print("Choose a number from the menu.")
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["start", "setup"])
+    parser.add_argument("action", choices=["start", "setup", "scan", "install", "remove"])
     parser.add_argument("--data", type=Path, default=Path(os.environ["LOCALAPPDATA"]) / "rss2vid" / "Studio")
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--at", default="09:00", help="Daily local time when installing a Windows task")
     args = parser.parse_args()
     if TOOLS.is_dir():
         os.environ["PATH"] = str(TOOLS) + os.pathsep + os.environ.get("PATH", "")
@@ -86,6 +97,15 @@ def main():
         return
     if not PACKAGES.is_dir():
         raise SystemExit("First run: double-click Setup Studio.cmd and choose 1 to install the libraries.")
+    if args.action in ("scan", "install", "remove"):
+        from rss2vid_local.daily import manage_schedule, scan_once
+        try:
+            if args.action == "scan":
+                raise SystemExit(scan_once(args.data.resolve()))
+            manage_schedule(args.data.resolve(), args.action, args.at, launcher=__file__)
+        except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+            raise SystemExit(f"RSS2Vid: {exc}") from exc
+        return
     if not (ROOT / "web" / "dist" / "index.html").is_file():
         raise SystemExit("Built Studio UI missing. Extract the entire ZIP into a fresh folder.")
     print(f"Studio data: {args.data.resolve()}", flush=True)

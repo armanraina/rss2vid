@@ -78,3 +78,51 @@ not package installed dependencies, models or any local `.rss2vid` workspace.
 Maintainers can run `py -3.13 scripts\smoke_windows_studio.py dist\RSS2Vid-Studio-Windows-x64.zip --full`
 to verify an isolated extraction (provisions both models and renders original Windows
 synthetic speech). Omit `--full` to check launch/stop/relaunch without model downloads.
+
+## Batch and daily processing
+
+Select multiple episodes and confirm rights in the feed picker to queue full episodes.
+These manual jobs stay local: watch the finals in Studio before approving or exporting.
+The batch queue survives closing Studio. Provision the speech and speaker models first;
+unattended work never consents to model downloads for you.
+
+Daily uploads require **both** feed enrollment and a clock to invoke the scanner:
+
+1. Connect the intended YouTube channel, save a rights-confirmed show profile, load
+   the feed, then use **Enroll this feed for private uploads**. Check the channel ID,
+   audience, language, recording/artwork rights and private-upload consent. Confirm
+   the native approval dialog. Existing feed history is recorded, not processed.
+2. To run daily without Studio, open **Setup Studio.cmd**, choose **6** and enter a
+   local time such as `09:00`. This creates or updates one Windows Task Scheduler task
+   for this Windows account and data folder, not a cloud or Copilot automation.
+   The extracted app and its `tools` folder must stay in place. After an app update,
+   run option 6 from the new extracted folder to update the task's executable path.
+   For a one-time scan instead, from the extracted folder run
+   `runtime\python.exe studio.py scan`. Neither the UI nor a browser is needed.
+3. Newly discovered, unambiguous episodes dated **after enrollment** are rendered
+   using the saved show settings. Only a current full episode may be sent privately,
+   under the original channel/rights approval. **Review and publish yourself in
+   YouTube Studio.** There is no automatic public/unlisted publishing and a private
+   upload never marks a Studio artifact approved. Previously seen GUIDs/enclosures
+   are not uploaded again, even if a feed is reordered. Undated, ambiguous, or
+   older newly listed items are shown as skipped; use manual processing if needed.
+4. **Disable feed and stop pending uploads** stops future discovery and cancels that
+   enrollment's pending work. It cannot retract bytes already sent or remove a
+   completed private upload. Re-enabling creates a fresh baseline, not a backlog.
+   Setup option **7** removes the Windows clock only; it does not erase the feed's
+   consent or cancel already queued items. Disable feeds as well to revoke local rules.
+
+The task runs as the same signed-in Windows user, never wakes the PC, and requests a
+catch-up run when available. It cannot run while shut down, asleep, or signed out.
+It can only discover episodes still listed by the feed when it next runs. Plain cron
+does not normally make up missed runs. A running Studio worker and the headless
+scanner share a queue and a process lock; they do not encode or upload concurrently.
+
+Inspect **Episode queue** and each enrollment's last scan/error. A failed scan
+does not advance discovery. An interrupted or failed item needs explicit **Retry
+after resolving error**. Revoked credentials, a channel mismatch, rights/profile
+changes, missing models, network or disk errors do not fall back to another
+account, public visibility, or unreviewed archive uploads. Reconnect in Studio for
+credential errors; if the grant or saved profile changed, disable and re-enroll.
+Check YouTube Studio before retrying an uncertain transfer. The app cannot safely
+infer that an upload failed merely because its response was lost.

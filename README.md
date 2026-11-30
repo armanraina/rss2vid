@@ -4,7 +4,7 @@ A local podcast video review studio, with the original batch GUI preserved below
 ## New local review app
 
 Select one RSS episode, transcribe on CPU, correct captions and speaker labels,
-choose vertical clips, then render and review the actual videos. **Nothing uploads.**
+choose vertical clips, then render and review the actual videos. **Nothing uploads by default.**
 Only explicitly approved, current, checksum-verified files can be copied by the
 approved-export action. Changing video inputs makes older versions stale.
 
@@ -47,6 +47,18 @@ identified as cross-site. Ordinary browser navigation and local reads without
 an Origin header work normally.
 Closing the launcher stops its worker and owned child processes; restart it to
 retry an interrupted stage. Only one launcher can use a data directory.
+
+**Batch and daily processing:** multiselect episodes in the feed picker to queue local
+full-episode videos for review. Manual batches never upload. Daily private delivery
+requires separate, explicit enrollment for each feed and channel. See
+[standalone setup and recovery](docs/windows-studio.md#batch-and-daily-processing).
+For a development checkout, use the same interpreter and **absolute `--data` directory**
+as Studio: `python -m rss2vid_local.daily --data "<directory>" scan` scans once without
+starting a UI. Substitute `status` to inspect outcomes or `retry <item-id>` to retry
+a failed item. On Windows `install --at 09:00` and `remove` install/remove that
+directory's daily task. On Unix, configure cron yourself if desired, for example
+`0 9 * * * cd "/path/to/checkout" && "/path/to/venv/bin/python" -m rss2vid_local.daily --data "/path/to/studio-data" scan`.
+No schedule is created by installation, startup, enrollment, or running `scan`.
 
 Windows CTranslate2 needs the Visual C++ runtime. Budget about 8 GB RAM and at least
 10 GB working disk space; actual episode/model/render requirements vary. CPU INT8
