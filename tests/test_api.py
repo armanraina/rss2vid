@@ -165,6 +165,7 @@ def audition_job(client):
     return value,path
 
 
+@pytest.mark.integration
 def test_audition_returns_exact_bounded_audio_without_editing_job_or_main_source(client):
     import io
     import wave
@@ -187,6 +188,7 @@ def test_audition_returns_exact_bounded_audio_without_editing_job_or_main_source
     assert client.app.state.store.tasks(value["id"])==[]
 
 
+@pytest.mark.integration
 def test_audition_rejects_remote_origin_unbounded_ranges_and_changed_source(client):
     value,path=audition_job(client)
     url=f"/api/jobs/{value['id']}/audition"
