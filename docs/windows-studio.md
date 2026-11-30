@@ -118,7 +118,9 @@ It can only discover episodes still listed by the feed when it next runs. Plain 
 does not normally make up missed runs. A running Studio worker and the headless
 scanner share a queue and a process lock; they do not encode or upload concurrently.
 
-Inspect **Episode queue** and each enrollment's last scan/error. A failed scan
+Inspect **Episode queue** and each enrollment's last scan/error. The queue retains only
+the local transfer receipt and status, not Google's video ID or resumable upload URL.
+**Uploaded** means YouTube accepted the private upload, not that video processing is finished. A failed scan
 does not advance discovery. An interrupted or failed item needs explicit **Retry
 after resolving error**. Revoked credentials, a channel mismatch, rights/profile
 changes, missing models, network or disk errors do not fall back to another

@@ -3,7 +3,8 @@ import {api, post} from "./types";
 
 type Channel = {id:string; title:string};
 type Rule = {feed:string; enabled:number; channel:string; kids:number; last_scan:number|null; scan_error:string};
-type Item = {id:string; origin:string; feed:string; title:string; status:string; message:string; video_id:string|null};
+type Item = {id:string; origin:string; feed:string; title:string; status:string; message:string;
+  transfer_id:string|null; transfer_status:string|null};
 type State = {feeds:Rule[]; items:Item[]};
 const errorText = (error:unknown) => error instanceof Error ? error.message : String(error);
 
@@ -94,7 +95,7 @@ export default function BatchPanel({feed}:{feed:string}) {
       <h3>Episode queue</h3>
       {state.items.length===0 ? <p>No episodes queued.</p> : <ul>{state.items.map(i=><li key={i.id}>
         <strong>{i.title}</strong> &mdash; {i.origin==="manual" ? "Local batch" : "Daily feed"}: {i.status}.
-        {i.message && ` ${i.message}`} {i.video_id && ` Private video ID: ${i.video_id}`}
+        {i.message && ` ${i.message}`} {i.transfer_id && ` Private transfer: ${i.transfer_status} (local receipt ${i.transfer_id}).`}
         {i.status==="failed" && <button type="button" disabled={busy} onClick={()=>action(`/batch/${i.id}/retry`,{})}>
           Retry after resolving error</button>}
       </li>)}</ul>}

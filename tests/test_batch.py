@@ -69,7 +69,8 @@ def env(tmp_path, monkeypatch):
         if fixture.revoked:
             raise ValueError("Channel disconnected; reconnect before retrying")
         fixture.transfers.append(artifact_id)
-        return {"id": "test", "status": "uploaded", "video_id": "video-" + artifact_id}
+        return {"id": "local-" + artifact_id, "status": "uploaded", "video_id": "remote-video-id",
+                "uri": "https://example.test/secret-session", "confirmation_token": "fixture-confirmation"}
 
     monkeypatch.setattr(module, "time", SimpleNamespace(time=lambda: fixture.now))
     monkeypatch.setattr(module, "load_feed", load)
@@ -117,7 +118,12 @@ def test_baseline_age_enclosure_aliases_reorder_restarts_and_dedup(env):
     state = env.batch.state()
     assert len(env.transfers) == len(env.renders) == 1
     completed, = [i for i in state["items"] if i["status"] == "complete"]
-    assert completed["video_id"] == "video-" + env.transfers[0] and completed["title"] == "new episode"
+    assert completed["transfer_id"] == "local-" + env.transfers[0] and completed["title"] == "new episode"
+    assert completed["transfer_status"] == "uploaded"
+    with env.store.connection() as db:
+        rows = [dict(row) for row in db.execute("SELECT * FROM batch_items")]
+    for private_data in ("video_id", "remote-video-id", "secret-session", "fixture-confirmation"):
+        assert private_data not in json.dumps(rows) and private_data not in json.dumps(state)
     assert {i["title"] for i in state["items"] if i["status"] == "skipped"} == {
         "old-unlisted episode", "undated episode", "ambiguous episode"}
     assert PROOF not in json.dumps(state)
@@ -145,7 +151,7 @@ def test_manual_multiselect_never_uploads_or_becomes_scheduled(env):
     restart_drain(env)
     assert not env.transfers and len(env.renders) == 2
     assert {j["language"] for j in env.store.list()} == {"fr"}
-    assert all(i["artifact_id"] and not i["video_id"] for i in env.batch.state()["items"] if i["origin"] == "manual")
+    assert all(i["artifact_id"] and not i["transfer_id"] for i in env.batch.state()["items"] if i["origin"] == "manual")
 
 
 def test_disable_between_render_and_transfer_invalidates_old_generation(env):
@@ -218,6 +224,55 @@ def test_live_callback_rechecks_consent_between_transfer_chunks(env, monkeypatch
     assert not env.transfers
 
 
+@pytest.mark.parametrize("response", [{"id": "local", "status": "in_progress", "video_id": "remote"},
+                                      {"id": "https://example.test/secret-session", "status": "uploaded"}])
+def test_unconfirmed_or_invalid_receipt_never_marks_uploaded(env, monkeypatch, response):
+    enroll(env)
+    env.now += DAY * 2
+    env.items.append(episode("receipt", 2))
+    env.batch.scan()
+    monkeypatch.setattr(module, "transfer", lambda *args: response)
+    with pytest.raises(ValueError, match="confirmed local receipt"):
+        restart_drain(env)
+    restart_drain(env)
+    item, = env.batch.state()["items"]
+    assert item["status"] == "failed" and item["transfer_id"] is None and item["transfer_status"] is None
+
+
+def test_unexpected_transfer_exception_and_progress_do_not_echo_response_data(env, monkeypatch, capsys):
+    enroll(env)
+    env.now += DAY * 2
+    env.items.append(episode("error", 2))
+    env.batch.scan()
+    def broken_transfer(st, artifact, proof, enabled, progress):
+        progress(.4, "fixture-secret-session")
+        with st.connection() as db:
+            assert "fixture-secret-session" not in db.execute(
+                "SELECT message FROM tasks WHERE kind='batch_private'").fetchone()["message"]
+        raise RuntimeError("fixture-secret-session")
+    monkeypatch.setattr(module, "transfer", broken_transfer)
+    with pytest.raises(RuntimeError, match="check transfer history"):
+        restart_drain(env)
+    restart_drain(env)
+    assert "fixture-secret-session" not in capsys.readouterr().err
+    assert "fixture-secret-session" not in json.dumps(env.batch.state())
+
+
+def test_existing_queue_drops_remote_reference_without_reuploading(env):
+    ep, = env.load(FEED, env.store.root)["episodes"]
+    env.batch.queue_manual([ep], True, "en")
+    with env.store.connection() as db:
+        db.execute("ALTER TABLE batch_items DROP COLUMN transfer_id")
+        db.execute("ALTER TABLE batch_items DROP COLUMN transfer_status")
+        db.execute("ALTER TABLE batch_items ADD COLUMN video_id TEXT")
+        db.execute("UPDATE batch_items SET status='complete',video_id='old-remote-id'")
+    restored = Batch(Store(env.store.root))
+    item, = restored.state()["items"]
+    assert item["status"] == "complete" and item["transfer_id"] is None and not restored.advance()
+    with env.store.connection() as db:
+        assert "video_id" not in [r["name"] for r in db.execute("PRAGMA table_info(batch_items)")]
+
+
 def test_scan_failure_and_concurrent_disable_do_not_commit_stale_discoveries(env, monkeypatch):
     enroll(env)
     env.now += 2 * DAY
@@ -256,7 +311,7 @@ def private(store, artifact_id, proof, still_enabled, progress):
     assert still_enabled() and proof == 'opaque-fixture-consent'
     with (store.root / 'fake-transfer').open('x') as out:
         out.write(artifact_id)
-    return {'video_id': 'fixture-private-video'}
+    return {'id': 'fixture-local-receipt', 'status': 'uploaded'}
 batch.transfer = private
 """, encoding="utf-8")
     import os
@@ -265,7 +320,7 @@ batch.transfer = private
     assert scan_once(tmp_path) == 0
     assert scan_once(tmp_path) == 0
     final, = Batch(Store(tmp_path)).state()["items"]
-    assert final["status"] == "complete" and final["video_id"] == "fixture-private-video"
+    assert final["status"] == "complete" and final["transfer_id"] == "fixture-local-receipt"
     assert (tmp_path / "fake-transfer").read_text() == final["artifact_id"]
 
 
