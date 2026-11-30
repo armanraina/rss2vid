@@ -1,0 +1,71 @@
+# RSS2Vid Studio for Windows x64
+
+1. Extract **all** of `RSS2Vid-Studio-Windows-x64.zip` to a short, writable local folder
+   (for example `C:\Apps`, or your Downloads folder). Do not run it inside the ZIP.
+   The ZIP is unsigned. Obtain it from a trusted distributor and verify its published
+   SHA-256 with `Get-FileHash` before running it.
+2. Provide **FFmpeg and ffprobe** with libx264, AAC, libass and showwaves.
+   Get a current Windows x64 build via https://ffmpeg.org/download.html. Either put
+   its `ffmpeg.exe` and `ffprobe.exe` (and any DLLs that build needs) in a `tools`
+   folder beside `Start Studio.cmd`, or install them on PATH. The external Visual C++
+   2015-2022 (or newer compatible) **x64 Redistributable** may also be needed for native
+   libraries: https://aka.ms/vs/17/release/vc_redist.x64.exe. Restart Studio after installing.
+3. Double-click **Setup Studio.cmd**. Choose **1** to install pinned processing libraries
+   into this extracted copy, then **4** to check FFmpeg/fonts. Choose **2** for the public
+   speech model (~486 MB, MIT); optionally choose **3** for local speaker detection
+   (~47 MB, MIT segmentation + Apache-2.0 embedding). Choose **0** to exit.
+   Nothing downloads merely by opening Studio. Setup sends no recording or transcript.
+4. Double-click **Start Studio.cmd**. Your default browser opens the real review studio at
+   **http://127.0.0.1:8766/**; you can also open that address yourself. Leave the console
+   open. To stop, wait for current tasks to finish, then press **Enter** in that console.
+   Closing the browser alone does not stop jobs.
+   Double-click Start again to resume. No GitHub account, Copilot, Git, Node, external
+   Python, or development server is used.
+
+Select an RSS episode you have permission to adapt and explicitly download it. Feed lookup
+and episode downloads need internet; once provisioned, transcription, speaker detection,
+caption/clip editing, rendering, review and approved export of downloaded audio run locally.
+The optional copy/paste Copilot prompt is not needed for any of these steps. The app binds
+only to loopback and checks Host/Origin; use it on a trusted PC. If port 8766 is occupied,
+stop your own launcher or run `".\Start Studio.cmd" --port 8776` from cmd.exe.
+
+**Data and updates.** Jobs, models, reviews and exports live under
+`%LOCALAPPDATA%\rss2vid\Studio`, outside the installation. Back up that whole folder with
+Studio stopped. Extract a new version into a **fresh** folder and run Setup option 1 again;
+keep the same data folder to reuse models and projects. Do not copy one installation over
+another, run two instances on the same data, or move just the model files. Removing the
+extracted application does not remove this data. Interrupted jobs may need an explicit retry.
+Budget at least 8 GB RAM and 10 GB free working disk; long recordings require more.
+
+**What ships and what downloads.** The x64 ZIP is about 14 MB (~30 MB extracted before
+setup). The processing libraries download about 114 MiB and install about 330 MiB. The
+ZIP includes the studio, compiled React UI, two Noto
+fonts, official embedded CPython 3.13.17 and a private pip bootstrap, not the legacy app,
+user data, media binaries, processing wheels or downloaded models. Application and UI
+notices are in `licenses`; the fonts' OFL notices are beside the fonts, CPython's license
+is `runtime\LICENSE.txt`, and pip and its vendored licenses are in `runtime\bootstrap`.
+The exact wheel download size and SHA-256 pins are in `windows-requirements.lock`. Libraries
+(including PyAV's upstream native dependencies and faster-whisper's bundled VAD) come
+from their publishers via PyPI and keep their own licenses in
+`runtime\Lib\site-packages`. The separate FFmpeg distribution has its own license
+(often GPL with libx264) and size; allow several hundred MB for a full build. Obtain it
+directly rather than copying the old repo binary. The Microsoft VC++ redistributable is
+separately licensed and typically around 25 MB.
+Speech weights come from `Systran/faster-whisper-small` on Hugging Face; optional speaker
+weights come from the sherpa-onnx releases and NVIDIA NeMo. Neither requires sign-in.
+
+If PyPI is unreachable, Setup option **5** explicitly uses Tsinghua University's public
+PyPI mirror with the same official wheel hashes. For offline library setup, place the
+matching wheels in a `wheels` folder beside `Setup Studio.cmd` before choosing 1; pip will
+then use only that folder. On a connected Windows x64 PC, from the extracted folder run
+`runtime\python.exe -m pip download --only-binary=:all: --require-hashes -r windows-requirements.lock -d wheels`
+and transfer `wheels` privately. Models and feeds still need separate provisioning.
+
+**For distributors only:** from a rebuild checkout on Windows x64 with official Python
+3.13.17, Git and Node 22, run `py -3.13 scripts\build_windows_studio.py`. The builder
+creates `dist\RSS2Vid-Studio-Windows-x64.zip`, printing its SHA-256. It builds from a fresh
+copy of tracked Studio sources, contacts python.org, npm and PyPI for the build, and does
+not package installed dependencies, models or any local `.rss2vid` workspace.
+Maintainers can run `py -3.13 scripts\smoke_windows_studio.py dist\RSS2Vid-Studio-Windows-x64.zip --full`
+to verify an isolated extraction (provisions both models and renders original Windows
+synthetic speech). Omit `--full` to check launch/stop/relaunch without model downloads.

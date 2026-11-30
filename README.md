@@ -10,6 +10,10 @@ approved-export action. Changing video inputs makes older versions stale.
 
 ### Setup (Windows / Python 3.11)
 
+**Windows desktop users:** [Extract and launch the standalone Studio](docs/windows-studio.md).
+The portable ZIP includes the built UI and private Python runtime. The instructions
+below are for running from a development checkout instead.
+
 Install a current FFmpeg/ffprobe build on PATH with libx264, AAC, libass and
 showwaves. The new app deliberately ignores the legacy executable in this checkout.
 Use Node 22 for the frontend build. From this repository's worktree:

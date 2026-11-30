@@ -18,4 +18,5 @@ __pycache__/
 *.egg-info/
 web/node_modules/
 web/dist/
+/dist/
 !rss2vid_local/fonts/OFL.txt

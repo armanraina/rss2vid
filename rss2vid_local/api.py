@@ -97,7 +97,7 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
                 log = (store.root / "worker.log").open("a", encoding="utf-8")
                 processes.append(subprocess.Popen([sys.executable, "-m", "rss2vid_local.worker",
                                                      str(store.root), "--parent", str(os.getpid())],
-                                                    stdout=log, stderr=log))
+                                                    stdin=subprocess.DEVNULL, stdout=log, stderr=log))
                 log.close()
             yield
         finally:
