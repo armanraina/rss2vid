@@ -207,6 +207,8 @@ class Store:
 
     def recover(self):
         with self.connection() as db:
+            db.execute("UPDATE tasks SET status='interrupted',message='Open YouTube to confirm and resume' "
+                       "WHERE kind='youtube-upload' AND status='queued'")
             db.execute("UPDATE tasks SET status='interrupted',message='Worker stopped; retry stage' "
                        "WHERE status='running'")
 

@@ -46,6 +46,66 @@ another, run two instances on the same data, or move just the model files. Remov
 extracted application does not remove this data. Interrupted jobs may need an explicit retry.
 Budget at least 8 GB RAM and 10 GB free working disk; long recordings require more.
 
+### Optional YouTube connection
+
+Local creation and export do not need an account. Uploads use the **YouTube Data
+API v3** in your own Windows session, not Copilot. No Google client is bundled.
+
+1. **One-time app setup:** In [Google Cloud](https://console.cloud.google.com/), select a
+   project, enable **YouTube Data API v3**, configure the Google Auth Platform consent
+   audience, and create an OAuth client of type **Desktop app** (not Web, API key or
+   service account). Save its downloaded JSON as `%LOCALAPPDATA%\rss2vid\Studio\youtube-client.json`
+   for the ZIP launcher, or `youtube-client.json` inside `--data` for a source launch.
+   Alternatively set `RSS2VID_YOUTUBE_CLIENT` to its absolute path before starting.
+   Keep this file and the data directory private. Never paste passwords or tokens into Studio.
+   A [Personal audience](https://support.google.com/cloud/answer/15549945) is for the project
+   creator alone. For External/Testing, add the channel owner's Google account as a test user;
+   YouTube grants expire after seven days in Testing. A distributor providing its own client
+   handles Google's OAuth consent/verification requirements; its users do not need Cloud projects.
+2. **Channel owner:** Choose **YouTube account → Connect YouTube**, accept the data notice,
+   choose the intended Google account/Brand channel in the system browser and confirm the
+   displayed channel name and ID on the Windows desktop. Upload permission is for the video;
+   read-only permission identifies the destination. Connect does not send media. For episodes
+   [longer than 15 minutes](https://support.google.com/youtube/answer/71673), enable longer
+   uploads on that channel. This channel check is distinct from OAuth app verification.
+3. **Manual upload:** Watch and approve the current final render. Expand **Upload to YouTube**,
+   edit title/description, choose the correct made-for-kids setting and visibility (Private by
+   default; Unlisted and Public are explicit alternatives). Confirm the destination, metadata
+   and visibility in the Windows prompt. Only that checksum-verified MP4 and metadata are sent;
+   no source, transcript or sidecars. A receipt means YouTube accepted the transfer, **not**
+   that processing is complete. Open the receipt in Studio to check it. Keep the launcher open.
+4. **Daily feeds:** Only a separately enabled, rights-confirmed feed can send new full episodes
+   without per-file approval. Enrollment pins that feed, channel, audience and **Private**;
+   turn it off to stop future transfers. A scheduled upload is not a human review decision.
+   Disconnecting invalidates enrollment; reconnecting does not renew it.
+
+Retry interrupted transfers from the video's YouTube panel using the same metadata. Studio
+probes the existing upload session and resumes from Google's acknowledged byte, or recovers
+the receipt. Expired sessions or uncertain outcomes require checking YouTube Studio first;
+a new copy is never posted automatically. Only after verifying no copy exists on the
+confirmed channel, choose **I checked Studio: no copy exists** to unlock a fresh manual
+confirmation. Quota errors do not indicate success. Google's
+[current quota](https://developers.google.com/youtube/data/guides/quota_and_compliance_audits)
+defaults to 100 `videos.insert` calls per project per day; extra quota requires a compliance
+audit. **Unverified API projects no longer force uploads to private.**
+
+**Privacy:** Tokens and session URLs are encrypted with Windows current-user DPAPI; no refresh
+token is put in the browser or a job log. Use a trusted PC and a user-private data directory;
+Windows encryption is not a defense against programs running as you. Disconnect in **YouTube
+account** to disable future use, clear local grants and remote identifiers, and revoke Google's
+authorization. Revocation affects other grants by that account to the same Google project.
+If offline, also remove access in [Google Account connections](https://myaccount.google.com/connections).
+Disconnecting or cancelling does not undo bytes already sent or delete videos on YouTube.
+While running, Studio periodically rechecks a connected grant with Google; this does not
+send media. On next use after 30 days without a verified grant, Studio clears local account
+access. It drops remote receipt details after 30 days and retains local duplicate guards.
+
+**Optional live acceptance, by the owner:** Use a short original test render on a test channel.
+Verify the displayed channel ID, upload as Private, open its receipt and confirm channel,
+visibility and playback after processing. Retry the same version and confirm there is no
+second video. Disconnect and confirm uploads stop; remove the private test video yourself.
+Automated development tests instead use an isolated store, test bytes and a fake Google transport.
+
 **What ships and what downloads.** The x64 ZIP is about 14 MB (~30 MB extracted before
 setup). The processing libraries download about 114 MiB and install about 330 MiB. The
 ZIP includes the studio, compiled React UI, two Noto

@@ -3,7 +3,7 @@ from pathlib import Path
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Local podcast video review; no uploads")
+    parser = argparse.ArgumentParser(description="Local podcast video review with optional YouTube upload")
     parser.add_argument("--data", type=Path, default=Path(".rss2vid"))
     sub = parser.add_subparsers(dest="action")
     sub.add_parser("doctor")

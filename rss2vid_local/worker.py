@@ -68,6 +68,9 @@ def run_task(root: Path, task_id: str):
             diarize(store, job, progress)
         elif task["kind"] == "render":
             render(store, job, inputs["snapshot"], progress)
+        elif task["kind"] == "youtube-upload":
+            from .youtube import run_manual
+            run_manual(store, inputs["transfer_id"], progress)
         else:
             raise ValueError("Unsupported task")
         store.finish(task_id, "succeeded", "Complete")

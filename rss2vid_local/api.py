@@ -86,6 +86,9 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
 
     @asynccontextmanager
     async def lifespan(app):
+        from threading import Event, Thread
+        from .youtube_account import maintain_account
+        stop_maintenance = Event()
         lock = (store.root / "launcher.lock").open("a+b")
         try:
             lock.seek(0)
@@ -105,14 +108,19 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
                                                      str(store.root), "--parent", str(os.getpid())],
                                                     stdin=subprocess.DEVNULL, stdout=log, stderr=log))
                 log.close()
+                Thread(target=maintain_account, args=(store, stop_maintenance),
+                       name="youtube-grant-check", daemon=True).start()
             yield
         finally:
+            stop_maintenance.set()
             for process in processes:
                 stop_owned(process)
             lock.close()
 
     app = FastAPI(lifespan=lifespan)
     app.state.store = store
+    from .youtube_routes import youtube_router
+    app.include_router(youtube_router(store))
 
     @app.middleware("http")
     async def boundary(request: Request, call_next):
@@ -368,6 +376,8 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
             task = db.execute("SELECT * FROM tasks WHERE id=? AND job_id=?", (task_id, job_id)).fetchone()
         if not task or task["status"] not in ("failed", "cancelled", "interrupted"):
             raise ValueError("Only failed, cancelled or interrupted tasks may be retried")
+        if task["kind"] == "youtube-upload":
+            raise ValueError("Open the artifact's YouTube panel to confirm and resume this upload")
         inputs = json.loads(task["input"])
         if task["kind"] == "render":
             old = inputs["snapshot"]
