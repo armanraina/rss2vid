@@ -3,6 +3,7 @@ import {createRoot} from "react-dom/client";
 import {api, post, time, seconds, newId, Job, Feed, Episode, Status, Cue, Clip, Artifact, SpeakerSummary, classicVisual} from "./types";
 import "./style.css";
 import VisualControls from "./VisualControls";
+import CoverColors from "./CoverColors";
 import {useJobEditor} from "./useJobEditor";
 import {useSpeakerAudition} from "./useSpeakerAudition";
 
@@ -557,8 +558,13 @@ function App() {
               change={change} action={action} flush={editor.flush} />
             <label>Episode title<input value={job.title} maxLength={200} onChange={e=>change({title:e.target.value})} /></label>
             <label>Show name<input value={job.brand.show} maxLength={100} onChange={e=>change({brand:{...job.brand,show:e.target.value}})} /></label>
-            {(!job.visual || job.visual.preset==="classic") && <label>Accent color<input type="color" value={job.brand.accent}
-              onChange={e=>change({brand:{...job.brand,accent:e.target.value}})} /></label>}
+            {(!job.visual || job.visual.preset==="classic") && <div className="accent-control">
+              <label>Accent color<input type="color" value={job.brand.accent}
+                onChange={e=>change({brand:{...job.brand,accent:e.target.value}})} /></label>
+              <CoverColors key={job.id} jobId={job.id} background="#11141c" accent={job.brand.accent}
+                disabled={busy || (!!active && active.kind!=="render")}
+                choose={accent=>change({brand:{...job.brand,accent}})} />
+            </div>}
             <label>Local logo (PNG/JPEG, up to 10 MiB)<input type="file" accept="image/png,image/jpeg" disabled={busy} onChange={e=>{
               const file=e.target.files?.[0]; if(!file)return;
               void action(async()=>{

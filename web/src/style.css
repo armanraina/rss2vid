@@ -134,6 +134,16 @@ audio { width:100%; }
 .excerpt { background:var(--cp-surface-soft); padding:12px; border-radius:.625rem; font-size:13px; max-height:150px; overflow:auto; }
 .manual { margin-top:24px; border-top:1px solid var(--cp-border); }
 .brand label { max-width:650px; }
+.cover-colors {display:grid;gap:8px;max-width:650px}
+.cover-colors>button {justify-self:start}
+.cover-palette {display:flex;gap:10px;align-items:start}
+.cover-palette>img {width:48px;height:48px;object-fit:contain;border:1px solid var(--cp-border);border-radius:6px}
+.cover-swatches {display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.cover-swatch {display:grid;grid-template-columns:22px auto;gap:4px 8px;text-align:left;padding:7px}
+.cover-swatch>span {width:22px;height:22px;border:1px solid var(--cp-border-strong);border-radius:4px}
+.cover-swatch>small {grid-column:1/-1;font-weight:400;max-width:170px}
+.cover-swatch[aria-pressed="true"] {outline:2px solid var(--cp-accent);outline-offset:1px}
+.cover-swatch:disabled {opacity:1;color:var(--cp-text-muted)}
 .artifact { padding:24px 0; border-top:1px solid var(--cp-border); margin-top:24px; }
 .badge { border:1px solid var(--cp-border); padding:4px 10px; border-radius:.625rem; text-transform:capitalize; white-space:nowrap; }
 .video-frame { position:relative; max-width:900px; margin:16px 0; }

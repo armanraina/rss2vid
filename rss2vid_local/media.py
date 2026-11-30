@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import re
 import shutil
@@ -84,6 +85,30 @@ def probe(path: Path) -> dict:
         raise ValueError("Decoded duration must be positive and at most four hours")
     result["duration_us"] = round(duration * 1e6)
     return result
+
+
+def validate_rendered_streams(info: dict, width: int, height: int, duration: float):
+    video = next((stream for stream in info["streams"] if stream["codec_type"] == "video"), None)
+    audio = next((stream for stream in info["streams"] if stream["codec_type"] == "audio"), None)
+    if not video or not audio:
+        raise ValueError("Rendered file must contain audio and video streams")
+    if (video.get("width"), video.get("height"), video.get("codec_name"), video.get("pix_fmt"),
+            video.get("r_frame_rate"), audio.get("codec_name"), audio.get("sample_rate")) != (
+            width, height, "h264", "yuv420p", "30/1", "aac", "48000"):
+        raise ValueError("Rendered streams do not meet output profile")
+    try:
+        times = [float(stream[key]) for key in ("duration", "start_time") for stream in (video, audio)]
+        total = float(info["duration_us"]) / 1e6
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError("Rendered stream timing is missing or invalid") from error
+    if not all(math.isfinite(value) for value in [*times, total]):
+        raise ValueError("Rendered stream timing is invalid")
+    if abs(total - duration) > 1/30 + 1024/48000:
+        raise ValueError("Rendered duration is outside frame/AAC tolerance")
+    if abs(times[0] - times[1]) > .1:
+        raise ValueError("Audio/video duration drift exceeds 100 ms")
+    if abs(times[2] - times[3]) > .1:
+        raise ValueError("Audio/video start-time drift exceeds 100 ms")
 
 
 def wrapped(text: str, font, max_width: int) -> list[str]:
@@ -337,15 +362,7 @@ def render(store, job: dict, snap: dict, progress) -> dict:
     if process.returncode:
         raise ValueError("FFmpeg render failed: " + log.read_text(encoding="utf-8")[-1800:])
     info = probe(temp / "video.mp4")
-    video = next(s for s in info["streams"] if s["codec_type"] == "video")
-    audio = next(s for s in info["streams"] if s["codec_type"] == "audio")
-    if (video["width"], video["height"], video["codec_name"], video["pix_fmt"],
-            video["r_frame_rate"], audio["codec_name"]) != (width, height, "h264", "yuv420p", "30/1", "aac"):
-        raise ValueError("Rendered streams do not meet output profile")
-    if abs(info["duration_us"] / 1e6 - duration) > 1/30 + 1024/48000:
-        raise ValueError("Rendered duration is outside frame/AAC tolerance")
-    if abs(float(video["duration"]) - float(audio["duration"])) > .1:
-        raise ValueError("Audio/video duration drift exceeds 100 ms")
+    validate_rendered_streams(info, width, height, duration)
     command(["ffmpeg", "-v", "error", "-i", str(temp / "video.mp4"), "-frames:v", "1",
              "-y", str(temp / "preview.png")])
     for name in ("plate.png", "accent.png", "progress.png", "render-progress", "ffmpeg.log", "wave.mkv"):

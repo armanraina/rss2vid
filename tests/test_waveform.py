@@ -6,7 +6,7 @@ import struct
 import subprocess
 import wave
 
-import numpy as np
+import pytest
 from PIL import Image
 
 from rss2vid_local.media import capabilities, render
@@ -15,8 +15,11 @@ from rss2vid_local.pipeline import snapshot
 from rss2vid_local.store import Store
 from rss2vid_local.visuals import layout
 
+pytestmark=pytest.mark.integration
+
 
 def frame(video,at):
+    import numpy as np
     result=subprocess.run(["ffmpeg","-v","error","-ss",str(at),"-i",str(video),
                            "-frames:v","1","-f","image2pipe","-vcodec","png","pipe:1"],
                           capture_output=True,check=True)
@@ -24,6 +27,7 @@ def frame(video,at):
 
 
 def test_enabled_speech_waveform_has_distinct_peaks_quiet_silence_and_unchanged_audio(tmp_path):
+    import numpy as np
     store=Store(tmp_path)
     job=store.create({"feed":"fixture","url":"fixture","title":"Waveform fixture"})
     directory=store.job_dir(job["id"]);source=directory/"wave.wav"

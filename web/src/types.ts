@@ -27,7 +27,7 @@ export interface Clip {
 export interface Brand { show: string; accent: string; logo: string }
 export interface Episode {
   feed: string; guid: string; title: string; show: string; description: string;
-  date: string; url: string; enclosures: {url: string; type: string; length: string}[];
+  date: string; url: string; artwork?:string; enclosures: {url: string; type: string; length: string}[];
 }
 export interface Feed { show: string; language: string; artwork: string; episodes: Episode[] }
 export interface Task {

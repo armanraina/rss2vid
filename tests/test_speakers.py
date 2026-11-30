@@ -298,6 +298,7 @@ def test_new_default_does_not_redetect_existing_groups(grouped, monkeypatch):
     assert store.get(job["id"]) == before
 
 
+@pytest.mark.integration
 def test_tuning_benchmark_rejects_merging_every_voice():
     pytest.importorskip("sherpa_onnx")
     from scripts.verify_speaker_tuning import score
@@ -314,6 +315,7 @@ def test_tuning_benchmark_rejects_merging_every_voice():
     assert merged["merged_seconds"] == 2 and merged["distinct_merge_pairs"] == 4
 
 
+@pytest.mark.integration
 def test_tuning_benchmark_refuses_unapproved_audio_before_decoding(tmp_path):
     pytest.importorskip("sherpa_onnx")
     from scripts.verify_speaker_tuning import read_fixtures

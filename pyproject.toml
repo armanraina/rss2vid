@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=8,<10", "httpx>=0.28,<1"]
+test = ["pytest>=8,<10", "httpx>=0.28,<1", "numpy>=1.26,<3"]
 
 [project.scripts]
 rss2vid-local = "rss2vid_local.__main__:main"
@@ -29,3 +29,4 @@ rss2vid_local = ["fonts/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["integration: requires local FFmpeg or native model runtime; excluded from offline unit CI"]

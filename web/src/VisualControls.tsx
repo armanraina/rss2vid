@@ -1,5 +1,6 @@
 import {useState} from "react";
 import {Job,Visual,classicVisual,post,time} from "./types";
+import CoverColors from "./CoverColors";
 
 interface Props {
   job:Job;clock:number;disabled:boolean;change:(value:Partial<Job>)=>void;
@@ -35,8 +36,12 @@ export default function VisualControls({job,clock,disabled,change,action,flush}:
       <div className="boundary">
         <label>Solid background<input aria-label="Visual background" type="color" value={visual.background}
           disabled={disabled} onChange={e=>update({background:e.target.value})} /></label>
-        <label>Shared accent<input aria-label="Visual accent" type="color" value={visual.accent}
-          disabled={disabled} onChange={e=>update({accent:e.target.value})} /></label>
+        <div className="accent-control">
+          <label>Shared accent<input aria-label="Visual accent" type="color" value={visual.accent}
+            disabled={disabled} onChange={e=>update({accent:e.target.value})} /></label>
+          <CoverColors key={job.id} jobId={job.id} background={visual.background} accent={visual.accent}
+            disabled={disabled} choose={accent=>update({accent})} />
+        </div>
         <label>Caption size<select aria-label="Visual caption size" value={visual.caption_size} disabled={disabled}
           onChange={e=>update({caption_size:e.target.value==="large"?"large":"standard"})}>
           <option value="standard">Standard</option><option value="large">Large</option></select></label>

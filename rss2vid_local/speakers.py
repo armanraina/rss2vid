@@ -199,13 +199,13 @@ def summaries(job: dict) -> list[dict]:
 
 
 def diarize(store, job: dict, progress):
+    if job.get("speakers"):
+        raise ValueError("Speakers already detected; merge or reassign groups instead")
+    path, info = local_models(store.root)
     import wave
     import numpy as np
     import sherpa_onnx
     from .media import command
-    path, info = local_models(store.root)
-    if job.get("speakers"):
-        raise ValueError("Speakers already detected; merge or reassign groups instead")
     directory = store.job_dir(job["id"])
     source = directory / job["source"]
     if not job["source"] or not job["cues"] or not source.is_file() or file_hash(source) != job["source_hash"]:

@@ -199,6 +199,36 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
         start, end = sample_window(store.get(job_id), output_id)
         return {"start_us": start, "end_us": end}
 
+    @app.get("/api/jobs/{job_id}/cover-colors")
+    def cover_colors(job_id: str):
+        from .cover import cached_cover
+        store.get(job_id)
+        return cached_cover(store.job_dir(job_id))
+
+    @app.post("/api/jobs/{job_id}/cover-colors")
+    def suggest_cover_colors(job_id: str):
+        from .cover import save_cover
+        try:
+            job=store.get(job_id)
+            artwork=job["episode"].get("artwork","")
+            if not artwork:
+                artwork=load_feed(job["episode"]["feed"],store.root).get("artwork","")
+            if not artwork:
+                return {"colors":[],"image":"","message":"No podcast cover in this feed; the manual accent remains available."}
+            if not isinstance(artwork,str):
+                raise ValueError("Cover artwork URL must be text; the manual accent remains available.")
+            validate_url(artwork)
+            directory=store.job_dir(job_id)
+            temporary=directory/f"cover-download-{identifier()}.partial"
+            try:
+                stream_download(artwork,temporary,10*1024*1024,60)
+                return save_cover(directory,temporary.read_bytes())
+            finally:
+                temporary.unlink(missing_ok=True)
+        except OSError as error:
+            raise ValueError("Cannot download or cache the cover; check your connection, free space and file permissions. "
+                             "The manual accent remains available.") from error
+
     @app.patch("/api/jobs/{job_id}")
     def edit(job_id: str, payload: Edit):
         changes = payload.model_dump(exclude_none=True)

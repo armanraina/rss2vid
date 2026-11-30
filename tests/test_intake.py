@@ -24,6 +24,16 @@ def test_guid_is_not_download_url():
     assert result["episodes"][0]["guid"] == "opaque identifier"
 
 
+def test_show_artwork_is_retained_with_selected_episode():
+    feed=b"""<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+    <channel><title>Show</title><itunes:image href="cover.png"/>
+    <item><title>Episode</title><enclosure url="https://example.org/a.mp3" type="audio/mpeg"/>
+    </item></channel></rss>"""
+    result=parse_feed(feed,"https://example.org/feed.xml")
+    assert result["artwork"]=="https://example.org/cover.png"
+    assert result["episodes"][0]["artwork"]==result["artwork"]
+
+
 def test_entities_are_rejected():
     with pytest.raises(ValueError, match="DTD"):
         parse_feed(b'<!DOCTYPE rss [<!ENTITY x "boom">]><rss/>', "https://example.org")

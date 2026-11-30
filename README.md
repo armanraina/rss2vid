@@ -153,6 +153,15 @@ Merging conflicting groups never copies the losing group's portrait.
 
 Customize the solid background, shared accent, Standard/Large captions,
 Soft rim/Outline and waveform on/off. Low-contrast palettes are rejected.
+Beside the manual accent picker, **Suggest cover colors** reads the podcast/show
+cover locally and offers up to six representative swatches. Cached **Cover colors**
+appear directly; one click applies the existing shared video accent. Swatches below
+4.5:1 contrast on the chosen background explain why they are unavailable.
+Fetching suggestions never replaces your accent, logo, captions or background and
+does not invalidate approvals. Selecting a color saves normally and makes affected
+renders stale. Missing/unreadable/monochrome artwork never blocks the manual picker;
+colors are not invented. Cover downloads use the same public-HTTPS safeguards and
+10 MiB/16-megapixel limits, then palette processing uses a 256-pixel thumbnail.
 **Preview layouts at sample start** shows both styles at the chosen source moment,
 flushing pending edits first, without processing episode audio. Encoded samples are
 authoritative for the actual waveform, glow and caption transitions.
@@ -214,6 +223,33 @@ directory and rerender; the export guard refuses missing or changed checksums.
 Export errors do not produce a completed folder; `.partial` folders are not exports.
 
 ### Development / verification
+
+The existing suite covers review state, intake boundaries, timelines, speaker
+corrections and photo layouts. Additional isolated tests cover audition bounds,
+cache/source integrity, cover-color discovery and output codec/timing guardrails.
+Run offline unit and in-process API tests without FFmpeg, speech models or AI accounts
+after setup:
+
+```powershell
+.\.venv\Scripts\python -m pytest -m "not integration" -q
+```
+
+For a lightweight clean test environment, install `pytest`, `httpx`, `numpy`,
+`fastapi`, `uvicorn`, `pydantic`, `feedparser`, `defusedxml`, `Pillow`, `psutil` and
+`python-multipart`, then `python -m pip install -e . --no-deps`.
+The CI workflow records matching version bounds, runs those offline tests and
+separately builds/types-checks Studio. `integration`-marked cases require local
+FFmpeg or the native speaker runtime; model/FFmpeg/browser acceptance scripts below
+are separate from unit CI. Installing test dependencies can use the network;
+executing the offline suite does not fetch media or model weights.
+
+Final output is 1920x1080 landscape or 1080x1920 vertical, 30 fps H.264/YUV420,
+CRF 20/medium, and 48 kHz AAC at a 192 kb/s target. Samples deliberately use half
+resolution and are not exportable finals. Output checks reject wrong stream
+settings, non-finite timing and over-100-ms start/duration drift; container duration
+allows only frame/AAC padding. Quality inspection of synthetic finals also checks
+caption words, readable 48-72-pixel caption sizes, waveform motion and zero-offset
+audio agreement, not a claim about a real episode's editorial quality.
 
 ```powershell
 .\.venv\Scripts\python -m pytest tests -q

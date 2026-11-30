@@ -1,0 +1,63 @@
+import {chromium,expect} from "@playwright/test";
+import {readFileSync,writeFileSync} from "node:fs";
+import {join} from "node:path";
+
+const root=process.env.COVER_DATA;
+if(!root)throw Error("COVER_DATA must identify the isolated synthetic fixture.");
+const evidence=JSON.parse(readFileSync(join(root,"cover-verification.json"),"utf8"));
+if(!evidence.synthetic_fixture)throw Error("Do not run on user jobs.");
+const base=process.env.REVIEW_URL||"http://127.0.0.1:8766";
+const browser=await chromium.launch();const page=await browser.newPage({viewport:{width:1440,height:1100}});
+const url=`${base}/api/jobs/${evidence.job_id}`;
+const get=async()=>await(await page.request.get(url)).json();
+try {
+  const before=await get();
+  await page.goto(base);await page.locator("nav.projects button").filter({hasText:evidence.title}).click();
+  const picker=page.getByLabel("Visual accent",{exact:true});
+  const gold=page.getByRole("button",{name:"Use cover color #f4b942",exact:true});
+  await expect(gold).toBeVisible();
+  expect(await picker.inputValue()).toBe(evidence.original_accent);
+  expect((await get()).revision).toBe(before.revision);
+  await expect(page.getByRole("button",{name:"Use cover color #162d59",exact:true})).toBeDisabled();
+  await gold.click();
+  await expect(page.getByRole("status",{name:"Save status"})).toHaveText("Saved automatically");
+  expect((await get()).visual.accent).toBe("#f4b942");
+  expect((await get()).visual.background).toBe(before.visual.background);
+  await page.reload();await page.locator("nav.projects button").filter({hasText:evidence.title}).click();
+  await expect(picker).toHaveValue("#f4b942");
+  await page.getByRole("button",{name:"Choose Margin Notes",exact:true}).click();
+  await expect(page.getByRole("button",{name:"Use cover color #fff8e9",exact:true})).toBeDisabled();
+  await expect(page.locator(".cover-colors")).toContainText("contrast");
+  await page.getByRole("button",{name:"Choose Studio Ring",exact:true}).click();
+  await gold.click();
+  await expect(page.getByRole("status",{name:"Save status"})).toHaveText("Saved automatically");
+  const saved=await get();
+  await page.route(`${url}/cover-colors`,async route=>{
+    if(route.request().method()==="POST"){
+      await new Promise(resolve=>setTimeout(resolve,500));
+      await route.fulfill({status:400,contentType:"application/json",body:'{"detail":"Controlled unreadable cover; use the manual accent."}'});
+    }else await route.continue();
+  });
+  await page.getByRole("button",{name:"Suggest cover colors",exact:true}).click();
+  await expect(picker).toBeEnabled();
+  await expect(page.locator(".cover-colors").getByRole("alert")).toContainText("manual accent");
+  expect((await get()).revision).toBe(saved.revision);
+  await page.unroute(`${url}/cover-colors`);
+  await page.reload();await page.locator("nav.projects button").filter({hasText:evidence.title}).click();
+  await expect(gold).toBeVisible();
+  await expect(page.locator(".cover-colors").getByRole("alert")).toHaveCount(0);
+  await page.getByRole("button",{name:"Classic waveform (existing look)",exact:true}).click();
+  const classic=page.getByLabel("Accent color",{exact:true});
+  await expect(classic).toHaveValue(before.brand.accent);
+  await gold.click();
+  await expect(page.getByRole("status",{name:"Save status"})).toHaveText("Saved automatically");
+  expect((await get()).brand.accent).toBe("#f4b942");
+  expect((await get()).visual.accent).not.toBe("#f4b942");
+  await page.getByRole("button",{name:"Choose Studio Ring",exact:true}).click();await gold.click();
+  await expect(page.getByRole("status",{name:"Save status"})).toHaveText("Saved automatically");
+  await page.getByRole("button",{name:"Preview layouts at sample start",exact:true}).click();
+  await expect.poll(()=>page.getByAltText("Landscape visual preset preview").evaluate(i=>i.naturalWidth)).toBe(960);
+  await page.locator(".brand").screenshot({path:join(root,"cover-studio.png")});
+  evidence.browser_verified=true;
+  writeFileSync(join(root,"cover-verification.json"),JSON.stringify(evidence,null,2));
+} finally {await browser.close();}

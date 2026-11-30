@@ -127,6 +127,8 @@ def parse_feed(data: bytes, url: str) -> dict:
         raise ValueError("Feed exceeds 5,000 items")
     parsed = feedparser.parse(data)
     show = parsed.feed.get("title", "Podcast")
+    artwork = parsed.feed.get("image", {}).get("href", "")
+    artwork = urljoin(url, artwork) if artwork else ""
     episodes = []
     for index, item in enumerate(parsed.entries):
         enclosures = [{"url": e.get("href", ""), "type": e.get("type", ""),
@@ -134,7 +136,7 @@ def parse_feed(data: bytes, url: str) -> dict:
                       for e in item.get("enclosures", [])
                       if e.get("type", "").startswith("audio/")]
         description = html.unescape(re.sub("<[^>]*>", "", item.get("summary", "")))[:6000]
-        episodes.append({"feed": url, "show": show[:100], "index": index,
+        episodes.append({"feed": url, "show": show[:100], "artwork": artwork, "index": index,
                          "guid": item.get("id", ""), "title": item.get("title", "Untitled")[:200],
                          "date": item.get("published", ""), "description": description,
                          "enclosures": enclosures,
@@ -142,7 +144,7 @@ def parse_feed(data: bytes, url: str) -> dict:
     if not episodes:
         raise ValueError("No episodes found in this feed")
     return {"show": show, "language": parsed.feed.get("language", "en"),
-            "artwork": parsed.feed.get("image", {}).get("href", ""),
+            "artwork": artwork,
             "episodes": episodes}
 
 
