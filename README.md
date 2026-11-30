@@ -74,13 +74,44 @@ The bundled Noto Sans and Noto Serif fonts include their OFL notices. FFmpeg its
 Captions are cue-based, not fabricated word highlighting. Long cues are split for
 two-line display using approximate proportional timing; sidecars match the burned-in
 display cues. Vertical safe-area guides are conservative layout margins, not a
-guarantee about platform overlays. Audio content/timing is preserved; AAC encoding
-and resampling for MP4 are disclosed, so compressed output is not bit-identical.
+guarantee about platform overlays. Original voices and timing are preserved; optional
+render cleanup, AAC encoding and resampling mean output is not bit-identical.
 
 Optional manual Copilot assistance prepares a timestamped excerpt/prompt for you
 to copy into your existing chat. Doing that sends text to Copilot and may consume
 your allowance. Paste JSON back as unverified suggestions. There is no embedded
 Copilot SDK, undocumented endpoint, audio API, paid provider or automatic cloud call.
+
+### Show audio defaults and episode overrides
+
+**Render audio** shows the persisted show default, the episode choice and its
+effective value. The Arman and Akhil Show's Spreaker feed (show **5817649**) initially
+uses **Light noise reduction and leveling**, as selected after the recent-episode
+auditions. Other feeds initially use **Original audio**. The initial setting ships
+with Studio, including fresh standalone data; updates do not reset later choices.
+
+Leave **Episode audio / Use show default** to inherit for landscape videos, Reels
+and samples. Choose **Original audio** there to override only this episode, or
+change **Show audio default** to revert the feed. Explicit episode choices survive
+show-default changes. These settings save locally; no account or model is needed.
+Changing effective audio makes affected versions stale and requires an explicit
+new render and final approval. Existing exports, files and decisions are not
+rewritten, and changing a setting never starts a render.
+
+Light cleanup is the auditioned non-neural FFmpeg chain: `afftdn` (6 dB reduction,
+-45 dB fixed noise floor), gentle `dynaudnorm` leveling (250 ms frames, 21-frame
+smoothing, maximum 1.8x boost), 1.6:1 RMS compression, and peak limiting without
+automatic makeup gain. It is not RNNoise, an AI model, a fixed loudness target,
+or the constant gain used solely to volume-match blind auditions. Music, breaths
+and quiet speech can change; review an encoded sample rather than assuming every
+passage improves.
+
+Cleanup reads the unchanged source once per render, uses bounded neighboring
+context for excerpts, compensates denoiser latency and retains the end of the
+recording. Reels are not derived from an already-cleaned episode. Source playback,
+speaker auditions, transcription and diarization always use the original file.
+Caption times/sidecars stay unchanged. The render manifest records the effective
+audio profile; temporary cleaned audio is removed from completed output versions.
 
 ### Name speakers once
 
@@ -231,12 +262,18 @@ Export errors do not produce a completed folder; `.partial` folders are not expo
 The existing suite covers review state, intake boundaries, timelines, speaker
 corrections and photo layouts. Additional isolated tests cover audition bounds,
 cache/source integrity, cover-color discovery and output codec/timing guardrails.
+Show-audio tests cover fresh/reopened defaults, feed scope, overrides, conflicts
+and approval/export invalidation. Native audio tests exercise the exact cleanup
+chain, retained start/tail timing, and real landscape/Reel/sample AAC output.
 Run offline unit and in-process API tests without FFmpeg, speech models or AI accounts
 after setup:
 
 ```powershell
 .\.venv\Scripts\python -m pytest -m "not integration" -q
 ```
+
+With FFmpeg available, run the focused audio integration cases using
+`.\.venv\Scripts\python -m pytest tests\test_audio_render.py -q`.
 
 For a lightweight clean test environment, install `pytest`, `httpx`, `numpy`,
 `fastapi`, `uvicorn`, `pydantic`, `feedparser`, `defusedxml`, `Pillow`, `psutil` and

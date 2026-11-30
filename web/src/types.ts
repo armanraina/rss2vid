@@ -37,12 +37,16 @@ export interface Artifact {
   id: string; key: string; decision: string; note: string; stale: boolean; sample: boolean;
   snapshot: {title: string; output_id: string; start_us: number; end_us: number};
 }
+export type AudioMode = "original"|"light";
 export interface Job {
   id: string; title: string; revision: number; transcript_revision: number;
   language: string; stage: string; source: string; duration_us: number;
   cues: Cue[]; clips: Clip[]; brand: Brand; episode: Episode; tasks?: Task[]; artifacts?: Artifact[];
   speakers?: Speaker[]; speaker_turns?: SpeakerTurn[]; speaker_summaries?: SpeakerSummary[];
   visual?:Visual;
+  audio_mode?:"inherit"|AudioMode;
+  audio_settings:{show_key:string;show_revision:number;show_mode:AudioMode;
+    episode_mode:"inherit"|AudioMode;effective_mode:AudioMode};
 }
 export interface Status {
   model_ready: boolean; speaker_model_ready: boolean; speaker_model_error: string;

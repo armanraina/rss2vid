@@ -5,6 +5,7 @@ import uuid
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator, field_validator
+from .audio import EpisodeAudioMode
 
 
 def identifier() -> str:
@@ -185,6 +186,7 @@ class Edit(Contract):
     brand: Brand | None = None
     speakers: list[Speaker] | None = Field(default=None, max_length=100)
     visual: Visual | None = None
+    audio_mode: EpisodeAudioMode | None = None
 
 
 def validate_edit(cues: list[Cue], clips: list[Clip], duration: int):

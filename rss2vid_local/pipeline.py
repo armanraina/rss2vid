@@ -72,6 +72,9 @@ def snapshot(job: dict, output_id: str, sample: bool, sample_start_us: int | Non
         result["profile"] = "h264-crf20-medium-aac192k-48k-30fps-photos-v3"
         if result["scene"]["settings"]["waveform"]:
             result["profile"] += "-speech-peaks-v1"
+    from .audio import LIGHT_PROFILE, effective_mode
+    if effective_mode(job) == "light":
+        result["audio"] = {"mode": "light", "profile": LIGHT_PROFILE}
     return result
 
 

@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .models import Brand, Clip, Cue, digest, file_hash, identifier, validate_edit
+from .audio import SHOW_FEED, effective_mode, show_key
 
 
 class Conflict(ValueError):
@@ -30,7 +31,38 @@ class Store:
                     heartbeat REAL DEFAULT 0, cancel INTEGER DEFAULT 0);
                 CREATE TABLE IF NOT EXISTS artifacts(
                     id TEXT PRIMARY KEY, job_id TEXT NOT NULL, data TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS show_audio(
+                    feed TEXT PRIMARY KEY, revision INTEGER NOT NULL, mode TEXT NOT NULL);
             """)
+            db.execute("INSERT OR IGNORE INTO show_audio VALUES(?,0,'light')", (SHOW_FEED,))
+
+    def _audio_job(self, db, job: dict) -> dict:
+        key = show_key(job["episode"]["feed"])
+        row = db.execute("SELECT revision,mode FROM show_audio WHERE feed=?", (key,)).fetchone()
+        settings = {"show_key": key, "show_revision": row["revision"] if row else 0,
+                    "show_mode": row["mode"] if row else "original",
+                    "episode_mode": job.get("audio_mode", "inherit")}
+        value = {**job, "audio_settings": settings}
+        settings["effective_mode"] = effective_mode(value)
+        return value
+
+    def set_show_audio(self, job_id: str, revision: int, mode: str) -> dict:
+        if mode not in ("original", "light"):
+            raise ValueError("Choose original audio or light noise reduction and leveling")
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT data FROM jobs WHERE id=?", (job_id,)).fetchone()
+            if not row:
+                raise KeyError("Job not found")
+            job = self._audio_job(db, json.loads(row["data"]))
+            current = job["audio_settings"]
+            if current["show_revision"] != revision:
+                raise Conflict("Another edit changed this show's audio default. Reload before saving.")
+            if current["show_mode"] != mode:
+                db.execute("INSERT INTO show_audio VALUES(?,?,?) ON CONFLICT(feed) DO UPDATE "
+                           "SET revision=excluded.revision,mode=excluded.mode",
+                           (current["show_key"], revision + 1, mode))
+            return self._audio_job(db, job)
 
     @contextmanager
     def connection(self):
@@ -54,7 +86,7 @@ class Store:
         with self.connection() as db:
             existing = db.execute("SELECT data FROM jobs WHERE identity=?", (identity,)).fetchone()
             if existing:
-                return json.loads(existing["data"])
+                return self._audio_job(db, json.loads(existing["data"]))
             job = {"id": identifier(), "revision": 0, "transcript_revision": 0,
                    "title": episode["title"][:200], "episode": episode, "language": "en",
                    "stage": "Selected", "source": "", "source_hash": "", "duration_us": 0,
@@ -64,23 +96,24 @@ class Store:
             db.execute("INSERT INTO jobs VALUES(?,?,?)",
                        (job["id"], identity, json.dumps(job)))
         self.job_dir(job["id"])
-        return job
+        return self.get(job["id"])
 
     def get(self, job_id: str) -> dict:
         with self.connection() as db:
             row = db.execute("SELECT data FROM jobs WHERE id=?", (job_id,)).fetchone()
-        if not row:
-            raise KeyError("Job not found")
-        return json.loads(row["data"])
+            if not row:
+                raise KeyError("Job not found")
+            return self._audio_job(db, json.loads(row["data"]))
 
     def list(self) -> list[dict]:
         with self.connection() as db:
-            return [json.loads(row["data"]) for row in
+            return [self._audio_job(db, json.loads(row["data"])) for row in
                     db.execute("SELECT data FROM jobs ORDER BY rowid DESC")]
 
     def save_pipeline(self, job: dict):
+        stored = {key: value for key, value in job.items() if key != "audio_settings"}
         with self.connection() as db:
-            db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(job), job["id"]))
+            db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(stored), job["id"]))
 
     def edit(self, job_id: str, revision: int, changes: dict) -> dict:
         with self.connection() as db:
@@ -96,6 +129,8 @@ class Store:
                                 (job_id,)).fetchone()
             if active:
                 raise Conflict("Wait for source/transcription/speaker preparation before editing")
+            if "audio_mode" in changes and changes["audio_mode"] not in ("inherit", "original", "light"):
+                raise ValueError("Choose inherited, original or light episode audio")
             old_cues = job["cues"]
             previous_groups = {group["id"]: group for group in job.get("speakers", [])}
             if any(key in changes and changes[key] != job.get(key, []) for key in ("speakers", "speaker_turns")):
@@ -124,7 +159,7 @@ class Store:
                           [Clip(**c) for c in job["clips"]], job["duration_us"])
             job["revision"] += 1
             db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(job), job_id))
-        return job
+            return self._audio_job(db, job)
 
     def enqueue(self, job_id: str, kind: str, inputs: dict) -> str:
         with self.connection() as db:

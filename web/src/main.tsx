@@ -4,6 +4,7 @@ import {api, post, time, seconds, newId, Job, Feed, Episode, Status, Cue, Clip, 
 import "./style.css";
 import VisualControls from "./VisualControls";
 import CoverColors from "./CoverColors";
+import AudioControls from "./AudioControls";
 import {useJobEditor} from "./useJobEditor";
 import {useSpeakerAudition} from "./useSpeakerAudition";
 
@@ -140,6 +141,7 @@ function App() {
       if(audio.current){programmedSeek.current=true;audio.current.currentTime=start/1e6;}
     }
     await post(`/jobs/${saved.id}/render`, {output_id:output, sample, revision:saved.revision,
+      audio_revision:saved.audio_settings.show_revision,
       ...(sample?{sample_start_us:start,sample_duration_us:Math.round(sampleLength*1e6)}:{})});
     setTab("review");
     await refresh();
@@ -160,7 +162,7 @@ function App() {
   return <div className="studio">
     <header className="topbar">
       <div className="wordmark">rss<span>2</span>vid <small>LOCAL REVIEW STUDIO</small></div>
-      <div className="privacy"><span className="dot" /> Original audio. Human decisions. No uploads.</div>
+      <div className="privacy"><span className="dot" /> Original voices. Human decisions. No uploads.</div>
     </header>
     <div className="banner" aria-live="polite">
       {error && <div role="alert" className="error">{error}</div>}
@@ -249,7 +251,7 @@ function App() {
                   e.currentTarget.pause(); clipEnd.current=undefined;
                 }
               }} />
-            <div className="live-caption"><small>Source playback / editable caption text</small><p>{currentCue?.text || "Listen, then refine the transcript."}</p></div>
+            <div className="live-caption"><small>Original source playback / editable caption text (render cleanup is not applied here)</small><p>{currentCue?.text || "Listen, then refine the transcript."}</p></div>
             <div className="boundary sample-controls">
               <label>Sample start (seconds)<input aria-label="Sample start" type="number" step=".001" min="0"
                 max={seconds(job.duration_us)} value={seconds(sampleStart)} onChange={e=>{
@@ -263,6 +265,15 @@ function App() {
             </div>
             <p className="muted">{sampleMessage} Sample navigation does not change final ranges or approvals.</p>
           </section>}
+          <AudioControls job={job} disabled={disabled} onChange={change} onShowDefault={(mode,revision)=>
+            void action(async()=>{
+              const saved=await editor.flush();if(!saved)return;
+              const updated=await api<Job>(`/jobs/${saved.id}/show-audio`,{method:"PATCH",
+                body:JSON.stringify({revision,mode})});
+              editor.receive(updated);
+              setNotice("Show audio default saved. Existing files are unchanged; render and approve a new version.");
+              await refresh();
+            })} />
           <div className="tabs" role="tablist">{["studio","clips","review"].map(name=>
             <button role="tab" aria-selected={tab===name} key={name} onClick={()=>setTab(name)}>{name}</button>)}</div>
           <fieldset className={`editor-panels ${tab==="studio"?"studio-editor":""}`}

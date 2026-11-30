@@ -252,6 +252,8 @@ def render(store, job: dict, snap: dict, progress) -> dict:
     if temp.exists():
         shutil.rmtree(temp)
     temp.mkdir()
+    from .audio import render_input
+    audio_source, audio_start, audio_end = render_input(source, temp, snap, job["duration_us"], progress)
     font_dir = temp / "fonts"
     font_dir.mkdir()
     shutil.copyfile(FONT, font_dir / FONT.name)
@@ -290,7 +292,7 @@ def render(store, job: dict, snap: dict, progress) -> dict:
         accent = snap["brand"]["accent"].replace("#", "0x")
     wave_enabled = not geometry or snap["scene"]["settings"]["waveform"]
     progress(0, "Preparing audio-driven waveform")
-    wave_filter = (f"atrim=start={snap['start_us']/1e6}:end={snap['end_us']/1e6},"
+    wave_filter = (f"atrim=start={audio_start/1e6}:end={audio_end/1e6},"
                    f"asetpts=PTS-STARTPTS,aresample=48000,"
                    f"{'volume=3,asoftclip=type=tanh:threshold=0.9:output=0.9,' if geometry else ''}"
                    f"showwaves=s={max(1,wave_w//12) if geometry and geometry['notes'] else wave_w}x{wave_h}:"
@@ -302,11 +304,11 @@ def render(store, job: dict, snap: dict, progress) -> dict:
     # Separate waveform decoding avoids shared audio/video framesync stalls at EOF.
     if wave_enabled:
         command(["ffmpeg", "-nostdin", "-v", "error", "-y", "-protocol_whitelist", "file,pipe",
-                 "-i", str(source), "-filter_complex", f"[0:a:0]{wave_filter}[wave]",
+                 "-i", str(audio_source), "-filter_complex", f"[0:a:0]{wave_filter}[wave]",
                  "-map", "[wave]", "-an", "-c:v", "ffv1", "-t", str(duration), "wave.mkv"],
                 timeout=3600, cwd=temp, guard_path=temp)
     filters = (
-        f"[0:a:0]atrim=start={snap['start_us']/1e6}:end={snap['end_us']/1e6},"
+        f"[0:a:0]atrim=start={audio_start/1e6}:end={audio_end/1e6},"
         "asetpts=PTS-STARTPTS,aresample=48000[aout];"
         f"[1:v][4:v]overlay=x={round(width*.1)}:y={wave_y}:eof_action=repeat[base];"
         f"[base][2:v]overlay=x='mod(t*80,{width+round(width*.15)})-{round(width*.15)}'"
@@ -314,9 +316,9 @@ def render(store, job: dict, snap: dict, progress) -> dict:
         f"[motion][3:v]overlay=x='-{width}+{width}*t/{duration}':y={height-8}"
         ":eof_action=repeat[bar];[bar]subtitles=captions.ass:fontsdir=fonts[vout]")
     args = [executable("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", "-y",
-            "-protocol_whitelist", "file,pipe", "-i", str(source)]
+            "-protocol_whitelist", "file,pipe", "-i", str(audio_source)]
     if geometry:
-        filters = (f"[0:a:0]atrim=start={snap['start_us']/1e6}:end={snap['end_us']/1e6},"
+        filters = (f"[0:a:0]atrim=start={audio_start/1e6}:end={audio_end/1e6},"
                    "asetpts=PTS-STARTPTS,aresample=48000[aout];")
         filters += (f"[1:v][2:v]overlay=x={wave_x}:y={wave_y}:eof_action=repeat[base];"
                     if wave_enabled else "[1:v]null[base];")
@@ -365,7 +367,8 @@ def render(store, job: dict, snap: dict, progress) -> dict:
     validate_rendered_streams(info, width, height, duration)
     command(["ffmpeg", "-v", "error", "-i", str(temp / "video.mp4"), "-frames:v", "1",
              "-y", str(temp / "preview.png")])
-    for name in ("plate.png", "accent.png", "progress.png", "render-progress", "ffmpeg.log", "wave.mkv"):
+    for name in ("plate.png", "accent.png", "progress.png", "render-progress", "ffmpeg.log", "wave.mkv",
+                 "render-audio.wav"):
         (temp / name).unlink(missing_ok=True)
     shutil.rmtree(font_dir)
     hashes = {p.name: file_hash(p) for p in temp.iterdir() if p.is_file()}

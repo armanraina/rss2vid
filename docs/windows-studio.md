@@ -25,6 +25,15 @@
 Select an RSS episode you have permission to adapt and explicitly download it. Feed lookup
 and episode downloads need internet; once provisioned, transcription, speaker detection,
 caption/clip editing, rendering, review and approved export of downloaded audio run locally.
+In **Render audio**, The Arman and Akhil Show (Spreaker show 5817649) initially
+inherits **Light noise reduction and leveling**; other feeds start with Original.
+Use **Episode audio / Original audio** for a reversible per-episode override, or
+change **Show audio default** for this feed. Updates preserve your later choices.
+Cleanup uses local FFmpeg, not Copilot or a downloaded AI model. Original playback,
+transcription and speaker detection are unchanged; only deliberate new renders use
+the effective setting. Old files are not rewritten and changed final versions need
+review and approval. A ZIP built before these controls were added needs replacing
+with an updated build; an existing extracted application does not update itself.
 The optional copy/paste Copilot prompt is not needed for any of these steps. The app binds
 only to loopback and checks Host/Origin; use it on a trusted PC. If port 8766 is occupied,
 stop your own launcher or run `".\Start Studio.cmd" --port 8776` from cmd.exe.

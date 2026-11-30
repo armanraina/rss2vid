@@ -22,6 +22,7 @@ from .speakers import local_models, merge_groups, reassign_turn, summaries
 from .pipeline import sample_window
 from .worker import stop_owned
 from .auditions import audition
+from .audio import AudioMode
 
 
 class Selection(Contract):
@@ -36,6 +37,7 @@ class RenderRequest(Contract):
     revision: int = Field(ge=0)
     sample_start_us: int | None = Field(default=None, ge=0, strict=True)
     sample_duration_us: int = Field(default=10_000_000, ge=1_000_000, le=30_000_000, strict=True)
+    audio_revision: int | None = Field(default=None, ge=0, strict=True)
 
 
 class Decision(Contract):
@@ -45,6 +47,10 @@ class Decision(Contract):
 
 class Revision(Contract):
     revision: int = Field(ge=0)
+
+
+class ShowAudioRequest(Revision):
+    mode: AudioMode
 
 
 class ImportRequest(Revision):
@@ -198,6 +204,11 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
     def default_sample(job_id: str, output_id: str = Query("episode", pattern=r"^(episode|[a-f0-9]{32})$")):
         start, end = sample_window(store.get(job_id), output_id)
         return {"start_us": start, "end_us": end}
+
+    @app.patch("/api/jobs/{job_id}/show-audio")
+    def show_audio(job_id: str, payload: ShowAudioRequest):
+        store.set_show_audio(job_id, payload.revision, payload.mode)
+        return get_job(job_id)
 
     @app.get("/api/jobs/{job_id}/cover-colors")
     def cover_colors(job_id: str):
@@ -368,6 +379,9 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
     @app.post("/api/jobs/{job_id}/render")
     def compose(job_id: str, payload: RenderRequest):
         job = store.get(job_id)
+        if (payload.audio_revision is not None
+                and payload.audio_revision != job["audio_settings"]["show_revision"]):
+            raise Conflict("The show's audio default changed. Reload before rendering.")
         if job["revision"] != payload.revision:
             raise Conflict("Save/reload edits before rendering")
         if not payload.sample and (payload.sample_start_us is not None or payload.sample_duration_us != 10_000_000):
