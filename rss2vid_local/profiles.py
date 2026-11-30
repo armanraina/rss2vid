@@ -131,7 +131,7 @@ def prepare_feed_icon(store, job: dict, *, explicit=False) -> dict:
         if cached is None:
             artwork = job["episode"].get("artwork","")
             if not artwork and explicit:
-                artwork = load_feed(job["episode"]["feed"]).get("artwork","")
+                artwork = load_feed(job["episode"]["feed"],store.root).get("artwork","")
             if not artwork:
                 return {**job,"icon_notice":"No RSS channel icon is saved for this episode; continuing with the typographic layout."}
             stream_download(artwork,temporary,10*1024*1024,60)

@@ -109,18 +109,61 @@ def test_automatic_icon_cache_resolution_does_not_change_pinned_show_choices(tmp
     assert job(store,"daily-next")["brand"]["logo"] == prepared["brand"]["logo"]
 
 
-def test_explicit_rss_icon_choice_can_refresh_legacy_missing_artwork(tmp_path,monkeypatch):
-    store = Store(tmp_path)
+@pytest.mark.parametrize("artwork_result",["available","missing","unavailable","feed_unavailable"])
+def test_legacy_icon_api_uses_real_feed_loader_and_preserves_overrides(tmp_path,monkeypatch,artwork_result):
+    from fastapi.testclient import TestClient
+    from test_profiles import create_profile_app
+    from rss2vid_local.intake import FEED_LIMIT
+    from rss2vid_local.models import Visual
+    app = create_profile_app(tmp_path)
+    store = app.state.store
     value = job(store)
+    value.update(show_branding="episode",audio_mode="original")
+    value["brand"].update(show="Episode branding override",accent="#83e6c2")
+    value["visual"] = Visual(preset="margin_notes").model_dump()
+    store.save_pipeline(value)
     profiles.confirm_rights(store,FEED)
+    profile = profiles.get_show_profile(store,FEED)
+    artwork = "https://example.org/channel.png"
+    image = "" if artwork_result == "missing" else f'<image><url>{artwork}</url></image>'
+    feed = (f'<rss version="2.0"><channel><title>Changed feed title</title>{image}'
+            '<item><title>Another episode</title><guid>other</guid>'
+            '<enclosure url="https://example.org/other.mp3" type="audio/mpeg"/>'
+            '</item></channel></rss>').encode()
     calls = []
-    def feed(url):
+    def download(url,target,limit,deadline,progress=None):
         calls.append(url)
-        return {"artwork":"https://example.org/channel.png"}
-    monkeypatch.setattr("rss2vid_local.intake.load_feed",feed)
-    monkeypatch.setattr("rss2vid_local.intake.stream_download",
-                        lambda url,target,*a,**k:target.write_bytes(picture()))
+        if url == FEED:
+            assert target.parent == store.root and (limit,deadline) == (FEED_LIMIT,300)
+            if artwork_result == "feed_unavailable":
+                raise ValueError("Download failed: HTTP 503")
+            target.write_bytes(feed)
+        else:
+            assert url == artwork and (limit,deadline) == (10*1024*1024,60)
+            if artwork_result == "unavailable":
+                raise ValueError("Download failed: HTTP 404")
+            target.write_bytes(picture())
+    monkeypatch.setattr("rss2vid_local.intake.stream_download",download)
     assert not profiles.prepare_feed_icon(store,value)["brand"]["logo"]
     assert not calls
-    assert profiles.prepare_feed_icon(store,value,explicit=True)["brand"]["logo"]
-    assert calls == [FEED]
+    with TestClient(app,base_url="http://127.0.0.1:8765",
+                    headers={"Origin":"http://127.0.0.1:8765"},
+                    raise_server_exceptions=False) as client:
+        response = client.post(f"/api/jobs/{value['id']}/feed-icon",json={"revision":value["revision"]})
+    assert response.status_code == 200,response.text
+    selected = response.json()
+    assert selected["icon_mode"] == "auto"
+    assert {**selected["brand"],"logo":""} == value["brand"]
+    for key in ("episode","visual","audio_mode","show_branding","speakers","speaker_turns","cues"):
+        assert selected[key] == value[key]
+        assert store.get(value["id"])[key] == value[key]
+    if artwork_result == "available":
+        assert selected["brand"]["logo"] and not selected["icon_notice"]
+        assert (store.job_dir(value["id"])/"assets"/selected["brand"]["logo"]).is_file()
+    else:
+        assert not selected["brand"]["logo"] and selected["icon_notice"]
+    assert store.get(value["id"])["brand"] == selected["brand"]
+    assert profiles.get_show_profile(store,FEED) == profile
+    assert calls == ([FEED] if artwork_result in ("missing","feed_unavailable") else [FEED,artwork])
+    assert not list(store.root.glob("feed-*.xml"))
+    assert not list(profiles.profile_dir(store,FEED).glob("feed-icon-*.partial"))
