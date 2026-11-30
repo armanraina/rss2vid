@@ -81,14 +81,15 @@ class Store:
         path.mkdir(parents=True, exist_ok=True)
         return path
 
-    def create(self, episode: dict) -> dict:
+    def create(self, episode: dict, *, job_id: str | None = None, language: str = "en") -> dict:
         identity = digest([episode["feed"], episode.get("guid") or episode["url"]])
         with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
             existing = db.execute("SELECT data FROM jobs WHERE identity=?", (identity,)).fetchone()
             if existing:
                 return self._audio_job(db, json.loads(existing["data"]))
-            job = {"id": identifier(), "revision": 0, "transcript_revision": 0,
-                   "title": episode["title"][:200], "episode": episode, "language": "en",
+            job = {"id": job_id or identifier(), "revision": 0, "transcript_revision": 0,
+                   "title": episode["title"][:200], "episode": episode, "language": language,
                    "stage": "Selected", "source": "", "source_hash": "", "duration_us": 0,
                    "cues": [], "clips": [], "brand": Brand(show=episode.get("show", "Podcast")[:100]
                                                          or "Podcast").model_dump(),
@@ -125,7 +126,8 @@ class Store:
             if job["revision"] != revision:
                 raise Conflict("Another edit changed this job. Reload before saving.")
             active = db.execute("SELECT 1 FROM tasks WHERE job_id=? AND kind IN "
-                                "('download','transcribe','diarize') AND status IN ('queued','running')",
+                                "('download','transcribe','diarize','batch_render','batch_private') "
+                                "AND status IN ('queued','running')",
                                 (job_id,)).fetchone()
             if active:
                 raise Conflict("Wait for source/transcription/speaker preparation before editing")
@@ -164,13 +166,16 @@ class Store:
     def enqueue(self, job_id: str, kind: str, inputs: dict) -> str:
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
-            busy = db.execute("SELECT 1 FROM tasks WHERE job_id=? "
-                              "AND status IN ('queued','running')", (job_id,)).fetchone()
-            if busy:
-                raise Conflict("This job already has queued or running work")
-            task_id = identifier()
-            db.execute("INSERT INTO tasks(id,job_id,kind,input,status,created) VALUES(?,?,?,?,?,?)",
-                       (task_id, job_id, kind, json.dumps(inputs), "queued", time.time()))
+            return self.enqueue_in(db, job_id, kind, inputs)
+
+    def enqueue_in(self, db, job_id: str, kind: str, inputs: dict) -> str:
+        busy = db.execute("SELECT 1 FROM tasks WHERE job_id=? "
+                          "AND status IN ('queued','running')", (job_id,)).fetchone()
+        if busy:
+            raise Conflict("This job already has queued or running work")
+        task_id = identifier()
+        db.execute("INSERT INTO tasks(id,job_id,kind,input,status,created) VALUES(?,?,?,?,?,?)",
+                   (task_id, job_id, kind, json.dumps(inputs), "queued", time.time()))
         return task_id
 
     def tasks(self, job_id: str) -> list[dict]:
@@ -179,10 +184,12 @@ class Store:
                 "SELECT id,kind,status,progress,message,cancel FROM tasks WHERE job_id=? "
                 "ORDER BY created DESC LIMIT 30", (job_id,))]
 
-    def claim(self) -> dict | None:
+    def claim(self, *, batch_only: bool = False) -> dict | None:
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT * FROM tasks WHERE status='queued' ORDER BY created LIMIT 1").fetchone()
+            scope = " AND kind IN ('batch_render','batch_private')" if batch_only else ""
+            row = db.execute("SELECT * FROM tasks WHERE status='queued'" + scope +
+                             " ORDER BY created LIMIT 1").fetchone()
             if not row:
                 return None
             db.execute("UPDATE tasks SET status='running',heartbeat=? WHERE id=?",
@@ -201,14 +208,17 @@ class Store:
 
     def cancel(self, job_id: str):
         with self.connection() as db:
-            db.execute("UPDATE tasks SET status='cancelled' WHERE job_id=? AND status='queued'",
-                       (job_id,))
-            db.execute("UPDATE tasks SET cancel=1 WHERE job_id=? AND status='running'", (job_id,))
+            self.cancel_in(db, job_id)
 
-    def recover(self):
+    def cancel_in(self, db, job_id: str):
+        db.execute("UPDATE tasks SET status='cancelled' WHERE job_id=? AND status='queued'", (job_id,))
+        db.execute("UPDATE tasks SET cancel=1 WHERE job_id=? AND status='running'", (job_id,))
+
+    def recover(self, *, batch_only: bool = False):
         with self.connection() as db:
+            scope = " AND kind IN ('batch_render','batch_private')" if batch_only else ""
             db.execute("UPDATE tasks SET status='interrupted',message='Worker stopped; retry stage' "
-                       "WHERE status='running'")
+                       "WHERE status='running'" + scope)
 
     def add_artifact(self, job_id: str, snap: dict, directory: Path, hashes: dict) -> dict:
         manifest = directory / "manifest.json"

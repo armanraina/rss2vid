@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 import subprocess
@@ -35,6 +36,15 @@ def stop_owned(process: subprocess.Popen):
 
 
 def run_task(root: Path, task_id: str):
+    # Survive an abruptly killed supervisor: a replacement worker must not recover/claim
+    # while an orphan child is still using the source files or transferring bytes.
+    with (root / "worker-task.lock").open("a+b") as lock:
+        while not _try_lock(lock):
+            time.sleep(.2)
+        _run_task(root, task_id)
+
+
+def _run_task(root: Path, task_id: str):
     from .intake import MEDIA_LIMIT, stream_download
     from .media import capabilities, probe, render
     from .models import file_hash
@@ -43,6 +53,8 @@ def run_task(root: Path, task_id: str):
     store = Store(root)
     with store.connection() as db:
         task = dict(db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone())
+    if task["status"] != "running":
+        raise ValueError("This task no longer belongs to the running worker")
     job = store.get(task["job_id"])
     progress = lambda value, message: store.progress(task_id, value, message)
     try:
@@ -68,6 +80,9 @@ def run_task(root: Path, task_id: str):
             diarize(store, job, progress)
         elif task["kind"] == "render":
             render(store, job, inputs["snapshot"], progress)
+        elif task["kind"] in ("batch_render", "batch_private"):
+            from .batch import Batch
+            Batch(store).execute(task, progress)
         else:
             raise ValueError("Unsupported task")
         store.finish(task_id, "succeeded", "Complete")
@@ -78,11 +93,22 @@ def run_task(root: Path, task_id: str):
         raise
 
 
-def _work_loop(root: Path, parent_pid: int | None):
+def _work_loop(root: Path, parent_pid: int | None, drain: bool = False):
+    from .batch import Batch
     store = Store(root)
-    store.recover()
-    for job in store.list():
-        for manifest in store.job_dir(job["id"]).glob("outputs/*/manifest.json"):
+    batch = Batch(store)
+    with (root / "worker-task.lock").open("a+b") as lock:
+        while not _try_lock(lock):
+            if parent_pid is not None and not psutil.pid_exists(parent_pid):
+                return
+            time.sleep(.2)
+        store.recover(batch_only=drain)
+    with store.connection() as db:
+        query = ("SELECT DISTINCT job_id FROM batch_items WHERE status IN ('working','queued') "
+                 "AND job_id IS NOT NULL" if drain else "SELECT id FROM jobs")
+        job_ids = [r[0] for r in db.execute(query)]
+    for job_id in job_ids:
+        for manifest in store.job_dir(job_id).glob("outputs/*/manifest.json"):
             if manifest.parent.name.endswith(".partial"):
                 continue
             data = json.loads(manifest.read_text(encoding="utf-8"))
@@ -90,18 +116,22 @@ def _work_loop(root: Path, parent_pid: int | None):
             hashes = {**data["hashes"], "manifest.json": file_hash(manifest)}
             if all((manifest.parent / n).is_file() and file_hash(manifest.parent / n) == h
                    for n, h in hashes.items()):
-                store.add_artifact(job["id"], data["snapshot"], manifest.parent, hashes)
+                store.add_artifact(job_id, data["snapshot"], manifest.parent, hashes)
     while True:
         if parent_pid is not None and not psutil.pid_exists(parent_pid):
             return
-        task = store.claim()
+        task = store.claim(batch_only=drain)
         if not task:
+            if batch.advance():
+                continue
+            if drain:
+                return
             time.sleep(.4)
             continue
         log = store.job_dir(task["job_id"]) / f"task-{task['id']}.log"
         with log.open("w", encoding="utf-8") as output:
             process = subprocess.Popen([sys.executable, "-m", "rss2vid_local.worker",
-                                        str(root), task["id"]], stdout=output, stderr=output,
+                                        str(root), task["id"]], stdin=subprocess.DEVNULL, stdout=output, stderr=output,
                                        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
             cancelled = False
             try:
@@ -113,7 +143,9 @@ def _work_loop(root: Path, parent_pid: int | None):
                     with store.connection() as db:
                         row = db.execute("SELECT cancel FROM tasks WHERE id=?", (task["id"],)).fetchone()
                         db.execute("UPDATE tasks SET heartbeat=? WHERE id=?", (time.time(), task["id"]))
-                    if row["cancel"]:
+                    # The constrained uploader checks cancellation between chunks and records the
+                    # remote outcome. Do not kill it between an accepted final chunk and its receipt.
+                    if row["cancel"] and task["kind"] != "batch_private":
                         cancelled = True
                         stop_owned(process)
                         store.finish(task["id"], "cancelled", "Cancelled; completed stages preserved")
@@ -128,32 +160,36 @@ def _work_loop(root: Path, parent_pid: int | None):
                 stop_owned(process)
 
 
-def worker(root: Path, parent_pid: int | None = None):
-    root.mkdir(parents=True, exist_ok=True)
-    lock = (root / "worker.lock").open("a+b")
-    began = time.monotonic()
+def _try_lock(lock):
     try:
         if os.name == "nt":
             import msvcrt
             lock.seek(0)
-            if lock.read(1) == b"":
-                lock.write(b"0")
-                lock.flush()
-            while True:
-                try:
-                    lock.seek(0)
-                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-                    break
-                except OSError:
-                    if time.monotonic() - began > 5:
-                        raise ValueError("Another worker owns this data directory")
-                    time.sleep(.2)
+            # Windows permits locking beyond EOF. Reading an already locked byte is not permitted.
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
         else:
             import fcntl
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        _work_loop(root, parent_pid)
-    finally:
-        lock.close()
+        return True
+    except OSError as exc:
+        if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+            raise
+        return False
+
+
+def worker(root: Path, parent_pid: int | None = None, *, drain: bool = False):
+    root.mkdir(parents=True, exist_ok=True)
+    with (root / "worker.lock").open("a+b") as lock:
+        while not _try_lock(lock):
+            if drain:
+                return False  # Studio/another drain already consumes the same durable queue.
+            if parent_pid is None:
+                raise ValueError("Another worker owns this data directory")
+            if not psutil.pid_exists(parent_pid):
+                return False
+            time.sleep(.2)
+        _work_loop(root, parent_pid, drain)
+        return True
 
 
 if __name__ == "__main__":

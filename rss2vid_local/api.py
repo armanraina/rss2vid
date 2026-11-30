@@ -359,7 +359,7 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
     @app.post("/api/jobs/{job_id}/cancel")
     def cancel(job_id: str):
         store.get(job_id)
-        store.cancel(job_id)
+        batch.cancel_job(job_id)
         return {"cancelled": True}
 
     @app.post("/api/jobs/{job_id}/retry/{task_id}")
@@ -368,6 +368,8 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
             task = db.execute("SELECT * FROM tasks WHERE id=? AND job_id=?", (task_id, job_id)).fetchone()
         if not task or task["status"] not in ("failed", "cancelled", "interrupted"):
             raise ValueError("Only failed, cancelled or interrupted tasks may be retried")
+        if task["kind"] in ("batch_render", "batch_private"):
+            raise ValueError("Retry this item from the batch queue so its enrollment is rechecked")
         inputs = json.loads(task["input"])
         if task["kind"] == "render":
             old = inputs["snapshot"]
@@ -490,6 +492,8 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
         directory = store.export(job_id)
         return {"directory": str(directory), "message": "Approved files copied locally; nothing uploaded"}
 
+    from .batch_api import register_batch
+    batch = register_batch(app, store)
     static = Path(__file__).parent.parent / "web" / "dist"
     if static.is_dir():
         app.mount("/", StaticFiles(directory=static, html=True), name="review")
