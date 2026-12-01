@@ -29,22 +29,52 @@ export default function LibraryApp(){
   const [enclosures,setEnclosures]=useState<Record<string,string>>({});
   const [privateReview,setPrivateReview]=useState<PrivateSelection>(),[audience,setAudience]=useState("");
   const [failedArtwork,setFailedArtwork]=useState(""),[artworkNotice,setArtworkNotice]=useState({feed:"",message:""});
+  const [loadingLibrary,setLoadingLibrary]=useState(false),[catalogFeed,setCatalogFeed]=useState<string>();
+  const libraryFlight=useRef<{feed:string;controller:AbortController;promise:Promise<Library>}|undefined>(undefined);
   const resolvedArtwork=useRef(new Set<string>());
   const feedRef=useRef(feed);feedRef.current=feed;
-  async function refresh(){
+  async function refresh(afterWrite=false):Promise<Library>{
     const current=feedRef.current;
-    const value=await api<Library>(`/library${current?`?feed=${encodeURIComponent(current)}`:""}`);
-    if(current===feedRef.current){setLibrary(value);setLoadError("");if(!current&&value.shows[0])setFeed(value.shows[0].feed);}
-    return value;
+    const previous=libraryFlight.current;
+    if(previous?.feed===current){
+      // Mutations need one fresh read after an older poll, even if that poll failed.
+      return afterWrite?previous.promise.then(()=>refresh(),()=>refresh()):previous.promise;
+    }
+    previous?.controller.abort();
+    const controller=new AbortController(),timeout=AbortSignal.timeout(60000);
+    setLoadingLibrary(true);
+    const promise=(async()=>{
+      try{
+        const value=await api<Library>(`/library${current?`?feed=${encodeURIComponent(current)}`:""}`,
+          {signal:AbortSignal.any([controller.signal,timeout])});
+        if(!controller.signal.aborted&&current===feedRef.current){
+          setLibrary(value);setCatalogFeed(current);setLoadError("");
+          if(!current&&value.shows[0])setFeed(value.shows[0].feed);
+        }
+        return value;
+      }catch(error){
+        const failure=timeout.aborted?new Error("The saved catalog did not finish loading within 60 seconds. Your episodes are unchanged."):error;
+        if(!controller.signal.aborted&&current===feedRef.current)setLoadError(errorText(failure));
+        throw failure;
+      }finally{
+        if(libraryFlight.current?.controller===controller){
+          libraryFlight.current=undefined;setLoadingLibrary(false);
+        }
+      }
+    })();
+    libraryFlight.current={feed:current,controller,promise};
+    return promise;
   }
   async function readStatus(){try{setStatus(await api("/status"));setStatusError("");}
     catch(error){setStatusError(errorText(error));}}
   useEffect(()=>{void readStatus();},[]);
   useEffect(()=>{
     let active=true,timer:ReturnType<typeof setTimeout>;
-    async function read(){try{await refresh();}catch(error){if(active)setLoadError(errorText(error));}
+    const current=feedRef.current;
+    async function read(){try{await refresh();}catch{/* refresh reports failures without clearing the saved catalog. */}
       finally{if(active)timer=setTimeout(read,5000);}}
-    void read();return()=>{active=false;clearTimeout(timer);};
+    void read();return()=>{active=false;clearTimeout(timer);
+      if(libraryFlight.current?.feed===current)libraryFlight.current.controller.abort();};
   },[feed]);
   useEffect(()=>{
     setProfile(undefined);setRights(false);setSelecting(false);clearSelection();
@@ -66,6 +96,7 @@ export default function LibraryApp(){
   const artworkKey=`${feed}:${show?.artwork_key||""}`;
   const artworkMessage=artworkNotice.feed===feed?artworkNotice.message:show?.artwork_notice;
   const allRows=library?.episodes.filter(row=>row.feed===feed)||[];
+  const catalogReady=!!library&&(catalogFeed===""||catalogFeed===feed);
   const rows=allRows.filter(row=>filter==="all"||filter==="attention"&&["held","failed"].includes(row.status)||
     filter==="review"&&["review","ready"].includes(row.status)||filter==="uploaded"&&row.status==="uploaded"||
     filter==="preparing"&&["preparing","uploading"].includes(row.status));
@@ -80,7 +111,7 @@ export default function LibraryApp(){
   async function startPreparation(){
     const ids=[...selected];await post("/library/prepare",{feed,identities:ids,language,
       rights_confirmed:!!profile?.rights_confirmed||rights,model_consent:models,enclosures});
-    const next=await refresh();setSelecting(false);clearSelection();
+    const next=await refresh(true);setSelecting(false);clearSelection();
     if(ids.length===1){const row=next.episodes.find(row=>row.identity===ids[0]);if(row?.job_id)open(row.job_id);}
     else setNotice(`${ids.length} episodes selected for local preparation. Holds affect only the episode that needs attention. Nothing is uploaded.`);
     void readStatus();
@@ -114,7 +145,7 @@ export default function LibraryApp(){
     <main className="library-main">
       {episode?<Suspense fallback={<p role="status">Opening episode workspace...</p>}><EpisodeWorkspace key={episode.id} id={episode.id} initialOutput={episode.output} clipId={episode.clip}
         rows={allRows} openAudio={episode.openAudio} onFeed={setFeed} onOpenCamera={id=>open(id,"camera")}
-        status={status} onBack={()=>{setEpisode(null);history.replaceState(null,"",location.pathname+location.search);void refresh().catch(error=>setLoadError(errorText(error)));}}/>
+        status={status} onBack={()=>{setEpisode(null);history.replaceState(null,"",location.pathname+location.search);void refresh(true).catch(()=>{});}}/>
       </Suspense>:
       <>
         <section className="podcast-hero" aria-label="Saved podcast">
@@ -124,11 +155,12 @@ export default function LibraryApp(){
             <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="2">
               <rect x="11" y="3" width="10" height="17" rx="5"/><path d="M7 14v2a9 9 0 0 0 18 0v-2M16 25v5M11 30h10"/></svg>}</div>
           <div className="podcast-identity"><p className="eyebrow">Podcast library</p>
-            <h1>{show?.title||"Your next episode starts here"}</h1>
+            <h1>{show?.title||(library?"Your next episode starts here":"Podcast library")}</h1>
             {library?.shows.length?<label className="show-picker">Saved podcast<select aria-label="Saved podcast" value={feed}
               onChange={event=>{setFeed(event.target.value);setTab("episodes");}}>
               {library.shows.map(show=><option key={show.feed} value={show.feed}>{show.title}</option>)}</select></label>:
-              <p>Save an RSS feed once. Prepare, review and publish from one episode list.</p>}
+              <p>{library?"Save an RSS feed once. Prepare, review and publish from one episode list.":
+                loadingLibrary?"Loading your saved podcasts...":"Your saved catalog is not loaded."}</p>}
             {feed&&<small className="feed-address">{feed}</small>}
             {(artworkMessage||failedArtwork===artworkKey)&&<small className="muted">
               {artworkMessage||"Podcast icon unavailable. Refresh RSS or check the podcast icon setting."}</small>}</div>
@@ -137,12 +169,12 @@ export default function LibraryApp(){
             {feed&&<button className="quiet" disabled={busy} onClick={()=>void action(async()=>{
               const value=await post<{artwork:ShowArtwork}>("/library/feeds",{url:feed});
               setArtworkNotice({feed,message:value.artwork.artwork_notice});setFailedArtwork("");
-              await refresh();setNotice("Podcast refreshed. Existing numbers, choices and outputs are preserved.");
+              await refresh(true);setNotice("Podcast refreshed. Existing numbers, choices and outputs are preserved.");
             })}>Refresh RSS</button>}</div>
         </section>
         {(addFeed||library&&!library.shows.length)&&<form className="panel feed-form" onSubmit={event=>{
           event.preventDefault();void action(async()=>{const value=await post<Library&{selected_feed:string}>("/library/feeds",{url});
-            setLibrary(value);setFeed(value.selected_feed);
+            setLibrary(value);setCatalogFeed(value.selected_feed);setFeed(value.selected_feed);
             setAddFeed(false);setTab("episodes");});}}>
           <label>Podcast RSS URL<input required type="url" placeholder="https://example.org/podcast/feed" value={url}
             onChange={event=>setUrl(event.target.value)}/></label>
@@ -152,7 +184,10 @@ export default function LibraryApp(){
         {error&&<p role="alert" className="error">{error}</p>}
         {notice&&<p role="status" className="success">{notice}</p>}
         {loadError&&<div className="error" role="alert">{loadError} {library?"Your saved catalog below is unchanged.":"Retry loading your saved catalog; Add podcast is still available."}
-          <button className="quiet" onClick={()=>void refresh().catch(error=>setLoadError(errorText(error)))}>Retry library</button></div>}
+          <button className="quiet" disabled={loadingLibrary} onClick={()=>void refresh().catch(()=>{})}>
+            {loadingLibrary?"Loading library...":"Retry library"}</button></div>}
+        {loadingLibrary&&(!catalogReady||loadError)&&<p role="status">
+          {catalogReady?"Updating the saved catalog. Your current list stays available.":"Loading your saved podcast library..."}</p>}
         <nav className="library-tabs" aria-label="Podcast sections">
           {[["episodes","Episodes"],["reels","Reels to review"],["people","People"],["settings","Settings"]].map(([value,label])=>
             <button key={value} className="quiet" aria-current={tab===value?"page":undefined} disabled={!feed&&value!=="reels"}
@@ -161,20 +196,21 @@ export default function LibraryApp(){
         <Suspense fallback={<p role="status">Opening section...</p>}>
           {tab==="defaults"?<section className="panel"><ProductionSettings feed="" scope="app"/></section>:
           tab==="settings"&&feed?<section className="panel"><ProductionSettings key={feed} feed={feed}
-            onChange={async()=>{await refresh();}}/></section>:
+            onChange={async()=>{await refresh(true);}}/></section>:
           tab==="people"&&feed?<ShowPeople key={feed} feed={feed} rows={allRows}/>:
           tab==="reels"?<ReelInbox onOpen={(id,clip)=>open(id,"reels",clip)}/>:<>
-            <div className="section-heading library-heading"><h2>Episodes <small>{allRows.length}</small></h2>
+            <div className="section-heading library-heading"><h2>Episodes {catalogReady&&<small>{allRows.length}</small>}</h2>
               <button className="quiet" disabled={busy||!allRows.length} aria-pressed={selecting}
                 aria-label={selecting?"Done selecting episodes":"Select episodes"}
                 onClick={()=>{setSelecting(!selecting);clearSelection();}}>{selecting?"Done":"Select episodes"}</button></div>
             {show&&<CameraPicker key={feed} feed={feed} rows={allRows} disabled={busy} action={action} onAttached={id=>open(id,"camera")}/>}
             <div className="library-filters" aria-label="Filter episodes">
-              <label>Show episodes<select value={filter} disabled={busy}
+              <label>Show episodes<select value={filter} disabled={busy||!catalogReady}
                 onChange={event=>{setFilter(event.target.value);clearSelection();}}>
                 {[["all",`All episodes (${allRows.length})`],["attention",`Needs attention (${counts.attention})`],
                   ["review",`Ready to review (${counts.review})`],["preparing",`In progress (${counts.preparing})`],
-                  ["uploaded",`Uploaded (${counts.uploaded})`]].map(([value,label])=><option key={value} value={value}>{label}</option>)}
+                  ["uploaded",`Uploaded (${counts.uploaded})`]].map(([value,label])=><option key={value} value={value}>
+                    {catalogReady?label:label.replace(/ \(\d+\)$/,"")}</option>)}
               </select></label>
               {selecting&&<div className="selection-tools" aria-label="Episode selection controls">
                 <button className="quiet" disabled={busy||!rows.length} onClick={()=>{
@@ -227,18 +263,17 @@ export default function LibraryApp(){
                 const result=await post<{count:number}>("/batch/private/confirm",{job_ids:selection.map(row=>row.job_id).filter(Boolean),
                   channel_id:privateReview.channel.id,made_for_kids:audience==="yes",selection_key:privateReview.selection_key});
                 setNotice(`${result.count} reviewed full videos authorized for private transfer to ${privateReview.channel.title}.`);
-                setSelecting(false);clearSelection();await refresh();
+                setSelecting(false);clearSelection();await refresh(true);
               })}>Confirm {privateReview.count} private transfers to {privateReview.channel.title}</button>
               <button className="quiet" onClick={()=>setPrivateReview(undefined)}>Cancel transfer review</button>
             </section>}
-            <section className="episode-library" aria-label="Saved episodes">
-              {!library&&!loadError&&<p role="status">Loading saved podcast library...</p>}
-              {library&&!rows.length&&<p className="empty-library">{allRows.length?"No episodes match this filter.":"No saved episodes yet. Add or refresh a podcast above."}</p>}
-              <EpisodeLibraryRows rows={rows} selecting={selecting} selected={selected} busy={busy} onOpen={rowAction} onAudio={rowAudio}
+            <section className="episode-library" aria-label="Saved episodes" aria-busy={loadingLibrary}>
+              {catalogReady&&!rows.length&&<p className="empty-library">{allRows.length?"No episodes match this filter.":"No saved episodes yet. Add or refresh a podcast above."}</p>}
+              <EpisodeLibraryRows rows={catalogReady?rows:[]} selecting={selecting} selected={selected} busy={busy} onOpen={rowAction} onAudio={rowAudio}
                 onSelect={(identity,checked)=>{setPrivateReview(undefined);setPrepare(false);setSelected(checked?
                   [...selected,identity]:selected.filter(id=>id!==identity));}}
                 onRecover={row=>void action(async()=>{await post(`/batch/${row.item_id}/${row.status==="held"?"release":"retry"}`);
-                  await refresh();})}/>
+                  await refresh(true);})}/>
             </section>
           </>}
         </Suspense>
