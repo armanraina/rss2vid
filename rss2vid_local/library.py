@@ -4,7 +4,7 @@ import time
 
 from .audio import show_key
 from .catalog import episode_identity, resolve
-from .models import digest
+from .show_artwork import artwork_info
 
 
 def remember_feed(store, url, result):
@@ -86,7 +86,7 @@ def library(store, feed=None, *, projection=None):
                 episode_number=episode.get("episode_number"),episode_header=episode.get("episode_header",""),
                 number_source=episode.get("episode_number_source"),enclosures=episode.get("enclosures",[]))
         shows = [{"feed":key,"title":value["title"],"error":value.get("error",""),
-                  "has_artwork":(store.root/"shows"/digest(key)/"cover-colors.json").is_file()}
+                  **artwork_info(store,db,key)}
                  for key,value in feeds.items()]
     episodes = [row for row in rows.values() if not requested or row["feed"]==requested]
     episodes.sort(key=lambda row:(row["date"] or "",row["episode_number"] or 0,row["identity"]),reverse=True)

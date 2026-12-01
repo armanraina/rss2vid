@@ -1,6 +1,6 @@
 import {lazy,Suspense,useEffect,useRef,useState} from "react";
 import {api,post,ShowProfile,Status,time} from "./types";
-import {Channel,errorText,Library,LibraryEpisode,LibraryStatus,nextAction,Production,statusLabel} from "./libraryTypes";
+import {Channel,errorText,Library,LibraryEpisode,LibraryStatus,nextAction,Production,ShowArtwork,statusLabel} from "./libraryTypes";
 
 const EpisodeWorkspace=lazy(()=>import("./EpisodeWorkspace"));
 const ProductionSettings=lazy(()=>import("./ProductionSettings"));
@@ -24,6 +24,8 @@ export default function LibraryApp(){
   const [profile,setProfile]=useState<ShowProfile>(),[language,setLanguage]=useState("en");
   const [enclosures,setEnclosures]=useState<Record<string,string>>({});
   const [privateReview,setPrivateReview]=useState<PrivateSelection>(),[audience,setAudience]=useState("");
+  const [failedArtwork,setFailedArtwork]=useState(""),[artworkNotice,setArtworkNotice]=useState({feed:"",message:""});
+  const resolvedArtwork=useRef(new Set<string>());
   const feedRef=useRef(feed);feedRef.current=feed;
   async function refresh(){
     const current=feedRef.current;
@@ -47,6 +49,18 @@ export default function LibraryApp(){
       .catch(error=>{if(active)setError(errorText(error));});return()=>{active=false;};
   },[feed]);
   const show=library?.shows.find(show=>show.feed===feed);
+  useEffect(()=>{
+    if(!feed||episode||!show||resolvedArtwork.current.has(feed))return;
+    resolvedArtwork.current.add(feed);let active=true;
+    void post<ShowArtwork>("/library/artwork/resolve",{url:feed}).then(value=>{
+      if(!active)return;
+      setLibrary(current=>current?{...current,shows:current.shows.map(show=>show.feed===feed?{...show,...value}:show)}:current);
+      setArtworkNotice({feed,message:value.artwork_notice});
+    }).catch(error=>{if(active)setArtworkNotice({feed,message:`Podcast icon unavailable: ${errorText(error)}`});});
+    return()=>{active=false;};
+  },[feed,episode,show?.feed]);
+  const artworkKey=`${feed}:${show?.artwork_key||""}`;
+  const artworkMessage=artworkNotice.feed===feed?artworkNotice.message:show?.artwork_notice;
   const allRows=library?.episodes.filter(row=>row.feed===feed)||[];
   const rows=allRows.filter(row=>filter==="all"||filter==="attention"&&["held","failed"].includes(row.status)||
     filter==="review"&&["review","ready"].includes(row.status)||filter==="uploaded"&&row.status==="uploaded"||
@@ -91,19 +105,26 @@ export default function LibraryApp(){
       </Suspense>:
       <>
         <section className="podcast-hero" aria-label="Saved podcast">
-          <div className="podcast-avatar" aria-hidden="true">{show?.has_artwork?
-            <img src={`/api/library/artwork?feed=${encodeURIComponent(feed)}`} alt=""/>:"RSS"}</div>
+          <div className="podcast-avatar" aria-hidden="true">{show?.has_artwork&&failedArtwork!==artworkKey?
+            <img key={artworkKey} src={`/api/library/artwork?feed=${encodeURIComponent(feed)}&v=${encodeURIComponent(show.artwork_key)}`}
+              alt="" onError={()=>setFailedArtwork(artworkKey)}/>:
+            <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="2">
+              <rect x="11" y="3" width="10" height="17" rx="5"/><path d="M7 14v2a9 9 0 0 0 18 0v-2M16 25v5M11 30h10"/></svg>}</div>
           <div className="podcast-identity"><p className="eyebrow">Podcast library</p>
             <h1>{show?.title||"Your next episode starts here"}</h1>
             {library?.shows.length?<label className="show-picker">Saved podcast<select aria-label="Saved podcast" value={feed}
               onChange={event=>{setFeed(event.target.value);setTab("episodes");}}>
               {library.shows.map(show=><option key={show.feed} value={show.feed}>{show.title}</option>)}</select></label>:
               <p>Save an RSS feed once. Prepare, review and publish from one episode list.</p>}
-            {feed&&<small className="feed-address">{feed}</small>}</div>
+            {feed&&<small className="feed-address">{feed}</small>}
+            {(artworkMessage||failedArtwork===artworkKey)&&<small className="muted">
+              {artworkMessage||"Podcast icon unavailable. Refresh RSS or check the podcast icon setting."}</small>}</div>
           <div className="hero-actions"><button className="quiet" disabled={busy} onClick={()=>{setAddFeed(!addFeed);setUrl("");}}>
             {addFeed?"Close add podcast":"Add podcast"}</button>
             {feed&&<button className="quiet" disabled={busy} onClick={()=>void action(async()=>{
-              await post("/library/feeds",{url:feed});await refresh();setNotice("Podcast refreshed. Existing numbers, choices and outputs are preserved.");
+              const value=await post<{artwork:ShowArtwork}>("/library/feeds",{url:feed});
+              setArtworkNotice({feed,message:value.artwork.artwork_notice});setFailedArtwork("");
+              await refresh();setNotice("Podcast refreshed. Existing numbers, choices and outputs are preserved.");
             })}>Refresh RSS</button>}</div>
         </section>
         {(addFeed||library&&!library.shows.length)&&<form className="panel feed-form" onSubmit={event=>{

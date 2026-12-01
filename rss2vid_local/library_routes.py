@@ -1,4 +1,3 @@
-import base64
 from typing import Literal
 
 from fastapi import APIRouter, Form, UploadFile
@@ -67,7 +66,9 @@ def library_router(store):
         validate_url(payload.url)
         value = load_feed(payload.url,store.root)
         remember_feed(store,payload.url,value)
-        return {**library(store,payload.url),"selected_feed":show_key(payload.url)}
+        from .show_artwork import resolve_artwork
+        artwork = resolve_artwork(store,payload.url,refresh=True)
+        return {**library(store,payload.url),"selected_feed":show_key(payload.url),"artwork":artwork}
 
     @router.post("/prepare")
     def prepare(payload: PrepareSelection):
@@ -184,10 +185,13 @@ def library_router(store):
 
     @router.get("/artwork")
     def artwork(feed: str):
-        from .cover import cached_cover
-        image = cached_cover(profile_dir(store,feed))
-        if not image.get("image"):
-            raise KeyError("No cached RSS artwork")
-        return Response(base64.b64decode(image["image"].partition(",")[2]),media_type="image/png")
+        from .show_artwork import artwork_bytes
+        return Response(artwork_bytes(store,feed),media_type="image/png",
+                        headers={"Cache-Control":"no-cache"})
+
+    @router.post("/artwork/resolve")
+    def resolve_icon(payload: FeedRequest):
+        from .show_artwork import resolve_artwork
+        return resolve_artwork(store,payload.url)
 
     return router

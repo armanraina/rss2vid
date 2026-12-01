@@ -86,16 +86,60 @@ def seed(root):
     return result
 
 
+def seed_artwork_cases(root):
+    import io
+    from PIL import Image,ImageDraw
+    from rss2vid_local.cover import save_cover
+    from rss2vid_local.images import save_image
+    from rss2vid_local.models import Brand
+    from rss2vid_local.profiles import _read,_write,profile_dir
+    root = Path(root)
+    evidence = json.loads((root/"evidence.json").read_text())
+    if evidence.get("synthetic") is not True or evidence.get("feed")!=FEED:
+        raise ValueError("Artwork cases require the marked synthetic fixture")
+    store = Store(root)
+    for suffix,title,color,mode in (("","Studio verification fixture","#b12f4b","auto"),
+            ("/custom","Z custom icon fixture","#214775","custom"),
+            ("/disabled","Z disabled icon fixture","#475621","none"),
+            ("/missing","Z missing icon fixture","#214775","auto")):
+        feed = FEED+suffix
+        if suffix:
+            remember_feed(store,feed,{"show":title,"artwork":""})
+            confirm_rights(store,feed)
+        if suffix=="/missing":
+            continue
+        directory = profile_dir(store,feed)
+        directory.mkdir(parents=True,exist_ok=True)
+        image = Image.new("RGB",(256,256),color)
+        draw = ImageDraw.Draw(image)
+        draw.rounded_rectangle((94,38,162,165),radius=34,fill="#f3eadb")
+        draw.arc((65,60,191,205),0,180,fill="#f3eadb",width=12)
+        draw.line((128,200,128,228),fill="#f3eadb",width=12)
+        output = io.BytesIO()
+        image.save(output,format="PNG")
+        save_cover(directory,output.getvalue())
+        if mode!="auto":
+            with store.connection() as db:
+                profile = _read(db,feed)
+                profile.update(icon_mode=mode)
+                if mode=="custom":
+                    profile["brand"] = Brand(logo=save_image(directory/"assets",output.getvalue())).model_dump()
+                _write(db,profile)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--root",type=Path,required=True)
     parser.add_argument("--static",type=Path)
     parser.add_argument("--port",type=int,default=8777)
     parser.add_argument("--serve",action="store_true")
+    parser.add_argument("--artwork-cases",action="store_true")
     args = parser.parse_args()
     if args.serve and not args.static:
         parser.error("--serve requires the matching --static UI build")
     evidence = seed(args.root)
+    if args.artwork_cases:
+        seed_artwork_cases(args.root)
     if args.serve:
         import uvicorn
         from starlette.routing import Mount

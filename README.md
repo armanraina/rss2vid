@@ -123,9 +123,15 @@ locally and reused across episodes. This never changes the accent. Custom icons,
 automatically** restores the feed default. Missing/bad artwork gives a notice and
 a clean no-icon preview, not a blocked job. Historical empty icons have no recorded
 remove intent; choose Remove logo once to explicitly retain no icon.
+The library header follows the podcast's same custom/RSS/no-icon choice, including
+older saved shows. It reuses local artwork; selected-feed resolution and explicit RSS
+refresh can cache permitted RSS artwork without preparing an episode. Library polling
+does not download images, and switching podcasts never retains the previous icon.
 
 Matching multiple fragments to the same saved **person** groups them into one video
 tile; each fragment still has its own audition, change/separate selector and undo.
+Confirmed people occupy one compact row each. Open **Edit** for fragment corrections;
+portrait crop and save-to-People controls appear once per person.
 Overlapping fragments of that person activate the same tile, and duplicate legacy
 selections no longer crowd out a third selected person. Names or identical photos
 alone never merge people. Both photo presets reserve measured title and portrait
@@ -215,7 +221,7 @@ Loading, Stop and errors stay beside the card; auditions never move the main
 playhead or the visual sample window. The app decodes at most 30 seconds, retains
 up to 32 excerpts in memory and leaves the source/job untouched.
 
-Every episode voice with a named, confirmed photo appears in the normal list and
+Every episode person with a named, confirmed photo appears once in the normal list and
 the video automatically. There is no separate main-speaker checkbox or three-person
 limit. Readiness-relevant unmatched voices appear alongside the correction actions; shorter
 voices can stay under **Other voices**. The duration threshold only organizes unmatched cards, never graphics. Choose
@@ -436,7 +442,11 @@ In another terminal:
 
 ```powershell
 node scripts\verify_library.mjs http://127.0.0.1:8777 .rss2vid\library-evidence
+node scripts\verify_compact_voices.mjs http://127.0.0.1:8777 .rss2vid\voice-evidence
 ```
+
+Add `--artwork-cases` to the synthetic server command to exercise selected podcast
+icons, then run `node scripts\verify_library_artwork.mjs http://127.0.0.1:8777 .rss2vid\icon-evidence`.
 
 Stop the fixture server with Ctrl+C afterward. The browser verifier refuses a server
 without its synthetic-fixture marker. It checks stable rows, one/many preparation,

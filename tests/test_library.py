@@ -87,6 +87,134 @@ def test_unloaded_legacy_show_is_visible_without_network(tmp_path, monkeypatch):
     assert value["shows"][0]["feed"] == FEED
 
 
+def icon_bytes(color):
+    import io
+    from PIL import Image
+    output = io.BytesIO()
+    Image.new("RGB",(24,24),color).save(output,format="PNG")
+    return output.getvalue()
+
+
+@pytest.mark.parametrize("saved_feed",[False,True])
+def test_header_uses_confirmed_custom_show_icon_without_color_cache(tmp_path,monkeypatch,saved_feed):
+    from rss2vid_local.images import save_image
+    from rss2vid_local.library import library,remember_feed
+    from rss2vid_local.profiles import confirm_rights,remember_branding
+    store = Store(tmp_path)
+    job = store.create(episode(1))
+    job["brand"]["logo"] = save_image(store.job_dir(job["id"])/"assets",icon_bytes("red"))
+    job["icon_mode"] = "custom"
+    confirm_rights(store,FEED)
+    remember_branding(store,job)
+    if saved_feed:
+        remember_feed(store,FEED,{"show":"Fixture podcast","artwork":"https://example.org/rss.png"})
+    monkeypatch.setattr("rss2vid_local.intake.load_feed",lambda *a: pytest.fail("No network on header GET"))
+    value = library(store)["shows"][0]
+    assert value["has_artwork"]
+    assert value["artwork_key"] == job["brand"]["logo"]
+    from rss2vid_local.cover import save_cover
+    from rss2vid_local.profiles import profile_dir
+    from rss2vid_local.production import save_settings
+    save_cover(profile_dir(store,FEED),icon_bytes("blue"))
+    with TestClient(create_app(tmp_path,start_worker=False),base_url="http://127.0.0.1:8765") as client:
+        response = client.get("/api/library/artwork",params={"feed":FEED})
+        assert response.status_code == 200,response.text
+        assert response.content == (store.job_dir(job["id"])/"assets"/job["brand"]["logo"]).read_bytes()
+        save_settings(store,"show",FEED,0,{"icon_mode":"auto"})
+        automatic = client.get("/api/library/artwork",params={"feed":FEED})
+        assert automatic.status_code == 200,automatic.text
+        assert automatic.content != response.content
+
+
+@pytest.mark.parametrize("saved_feed",[False,True])
+def test_header_reuses_automatic_rss_cache_from_older_jobs(tmp_path,monkeypatch,saved_feed):
+    from rss2vid_local.cover import save_cover
+    from rss2vid_local.library import library,remember_feed
+    from rss2vid_local.profiles import confirm_rights
+    store = Store(tmp_path)
+    job = store.create(episode(1))
+    confirm_rights(store,FEED)
+    save_cover(store.job_dir(job["id"]),icon_bytes("blue"))
+    if saved_feed:
+        remember_feed(store,FEED,{"show":"Fixture podcast","artwork":"https://example.org/rss.png"})
+    monkeypatch.setattr("rss2vid_local.intake.stream_download",lambda *a: pytest.fail("Reuse local RSS cache"))
+    assert library(store)["shows"][0]["has_artwork"]
+    with TestClient(create_app(tmp_path,start_worker=False),base_url="http://127.0.0.1:8765") as client:
+        response = client.get("/api/library/artwork",params={"feed":FEED})
+        assert response.status_code == 200,response.text
+        from PIL import Image
+        import io
+        assert Image.open(io.BytesIO(response.content)).getpixel((0,0))[:3] == (0,0,255)
+
+
+def test_automatic_icon_download_is_permissioned_explicit_and_bounded(tmp_path,monkeypatch):
+    from rss2vid_local.library import library,remember_feed
+    from rss2vid_local.profiles import confirm_rights,get_show_profile
+    store = Store(tmp_path)
+    remember_feed(store,FEED,{"show":"Fixture podcast","artwork":"https://example.org/rss.png"})
+    calls = []
+    def download(url,path,limit,timeout):
+        calls.append((url,limit,timeout))
+        path.write_bytes(icon_bytes("blue"))
+    monkeypatch.setattr("rss2vid_local.intake.stream_download",download)
+    with TestClient(create_app(tmp_path,start_worker=False),base_url="http://127.0.0.1:8765",
+                    headers={"Origin":"http://127.0.0.1:8765"}) as client:
+        assert not library(store)["shows"][0]["has_artwork"]
+        response = client.post("/api/library/artwork/resolve",json={"url":FEED})
+        assert response.status_code == 200,response.text
+        assert not response.json()["has_artwork"]
+        assert not calls
+        confirm_rights(store,FEED)
+        before = get_show_profile(store,FEED)
+        response = client.post("/api/library/artwork/resolve",json={"url":FEED})
+        assert response.status_code == 200,response.text
+        assert response.json()["has_artwork"]
+        assert calls == [("https://example.org/rss.png",10*1024*1024,60)]
+        assert client.get("/api/library/artwork",params={"feed":FEED}).status_code == 200
+        client.post("/api/library/artwork/resolve",json={"url":FEED})
+        assert len(calls) == 1
+        assert get_show_profile(store,FEED) == before
+        assert not store.list()
+
+
+@pytest.mark.parametrize("mode",["none","custom"])
+def test_header_does_not_substitute_rss_art_when_icon_is_off_or_custom_missing(tmp_path,monkeypatch,mode):
+    from rss2vid_local.cover import save_cover
+    from rss2vid_local.library import library
+    from rss2vid_local.profiles import confirm_rights,_read,_write
+    store = Store(tmp_path)
+    job = store.create(episode(1))
+    confirm_rights(store,FEED)
+    with store.connection() as db:
+        profile = _read(db,FEED)
+        profile["icon_mode"] = mode
+        _write(db,profile)
+    save_cover(store.job_dir(job["id"]),icon_bytes("blue"))
+    monkeypatch.setattr("rss2vid_local.intake.stream_download",lambda *a: pytest.fail("Respect selected icon mode"))
+    assert not library(store)["shows"][0]["has_artwork"]
+    with TestClient(create_app(tmp_path,start_worker=False),base_url="http://127.0.0.1:8765") as client:
+        assert client.get("/api/library/artwork",params={"feed":FEED}).status_code == 404
+
+
+def test_optional_icon_network_failure_is_visible_without_breaking_local_library(tmp_path,monkeypatch):
+    from rss2vid_local.library import remember_feed
+    from rss2vid_local.profiles import confirm_rights
+    store = Store(tmp_path)
+    remember_feed(store,FEED,{"show":"Fixture podcast","artwork":"https://example.org/rss.png"})
+    confirm_rights(store,FEED)
+    def offline(*args):
+        raise ValueError("Offline artwork fixture")
+    monkeypatch.setattr("rss2vid_local.intake.stream_download",offline)
+    with TestClient(create_app(tmp_path,start_worker=False),base_url="http://127.0.0.1:8765",
+                    headers={"Origin":"http://127.0.0.1:8765"}) as client:
+        response = client.post("/api/library/artwork/resolve",json={"url":FEED})
+        assert response.status_code == 200,response.text
+        assert not response.json()["has_artwork"]
+        assert "Offline artwork fixture" in response.json()["artwork_notice"]
+        assert client.get("/api/library").status_code == 200
+        assert client.get("/api/library/artwork",params={"feed":FEED}).status_code == 404
+
+
 def test_hierarchical_settings_preserve_old_choices_and_reset_one_field(tmp_path):
     from rss2vid_local.production import read_settings, save_settings
     store = Store(tmp_path)

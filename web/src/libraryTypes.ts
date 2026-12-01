@@ -7,7 +7,8 @@ export type LibraryEpisode={identity:string;feed:string;job_id:string|null;title
   episode_number:number|null;episode_header:string;number_source:string|null;status:LibraryStatus;
   duration_us:number;message:string;item_id:string|null;artifact_id:string|null;progress?:number;
   enclosures:{url:string;type:string;length:string}[]};
-export type Library={shows:{feed:string;title:string;error:string;has_artwork:boolean}[];
+export type ShowArtwork={has_artwork:boolean;artwork_key:string;artwork_notice:string};
+export type Library={shows:({feed:string;title:string;error:string}&ShowArtwork)[];
   episodes:LibraryEpisode[];counts:Partial<Record<LibraryStatus,number>>};
 export type ProductionValue=string|boolean;
 export type Production={revision:number;values:Record<string,ProductionValue>;sources:Record<string,string>;
