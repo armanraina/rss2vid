@@ -75,22 +75,30 @@ export interface Status {
   model_ready: boolean; speaker_model_ready: boolean; speaker_model_error: string;
   error: string; free_gib: number; tools: Record<string,string>;
 }
+export type JobSummary = Pick<Job,"id"|"title"|"stage"|"duration_us">;
 
 export class ApiError extends Error {
   constructor(message:string,public status:number) {super(message);}
 }
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(`/api${path}`, {
-    ...options,
-    headers: options.body instanceof FormData ? options.headers :
-      {"Content-Type": "application/json", ...options.headers},
-  });
-  const data = await response.json();
-  if (!response.ok) {
-    const detail = data.detail;
-    throw new ApiError(typeof detail === "string" ? detail : JSON.stringify(detail),response.status);
+  const signal=options.signal ?? ((!options.method || options.method==="GET")?AbortSignal.timeout(15000):undefined);
+  try {
+    const response = await fetch(`/api${path}`, {
+      ...options,signal,
+      headers: options.body instanceof FormData ? options.headers :
+        {"Content-Type": "application/json", ...options.headers},
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      const detail = data.detail;
+      throw new ApiError(typeof detail === "string" ? detail : JSON.stringify(detail),response.status);
+    }
+    return data as T;
+  } catch(error) {
+    if(signal?.reason?.name==="TimeoutError")
+      throw new Error("The local application did not respond within 15 seconds. Retry, or check that the launcher is still running.");
+    throw error;
   }
-  return data as T;
 }
 
 export const post = <T,>(path: string, value: unknown = {}) =>

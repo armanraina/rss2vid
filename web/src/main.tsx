@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from "react";
 import {createRoot} from "react-dom/client";
-import {api, post, time, seconds, newId, hasConfirmedPhoto, Job, Feed, Status, Cue, Clip, Artifact, SpeakerSummary, ShowProfile, Numbering, classicVisual} from "./types";
+import {api, post, time, seconds, newId, hasConfirmedPhoto, Job, JobSummary, Feed, Status, Cue, Clip, Artifact, SpeakerSummary, ShowProfile, Numbering, classicVisual} from "./types";
 import "./style.css";
 import VisualControls from "./VisualControls";
 import CoverColors from "./CoverColors";
@@ -13,8 +13,11 @@ import BatchPanel from "./BatchPanel";
 import NumberingSettings from "./NumberingSettings";
 
 function App() {
-  const [ready, setReady] = useState(false);
-  const [jobs, setJobs] = useState<Job[]>([]);
+  const [jobsLoaded, setJobsLoaded] = useState(false);
+  const [jobsError,setJobsError]=useState("");
+  const [statusError,setStatusError]=useState("");
+  const [checkingStatus,setCheckingStatus]=useState(true);
+  const [jobs, setJobs] = useState<JobSummary[]>([]);
   const [status, setStatus] = useState<Status>();
   const [feed, setFeed] = useState<Feed>();
   const [url, setUrl] = useState("https://www.spreaker.com/show/5817649/episodes/feed");
@@ -62,35 +65,50 @@ function App() {
     finally { setBusy(false); }
   }
 
+  async function loadJobs() {
+    try {setJobs(await api<JobSummary[]>("/jobs?summary=true"));setJobsError("");}
+    catch(error) {setJobsError(error instanceof Error?error.message:String(error));}
+    finally {setJobsLoaded(true);}
+  }
+
+  async function loadStatus() {
+    setCheckingStatus(true);setStatusError("");
+    try {setStatus(await api<Status>("/status"));}
+    catch(error) {setStatusError(error instanceof Error?error.message:String(error));}
+    finally {setCheckingStatus(false);}
+  }
+
   async function refresh(id = selectedJob.current) {
-    setJobs(await api<Job[]>("/jobs"));
-    if (id && !dirtyRef.current) {
-      const current = await api<Job>(`/jobs/${id}`);
-      if (selectedJob.current === id && !dirtyRef.current) {
-        editor.receive(current);
+    const listing=loadJobs();
+    try {
+      if(id && !dirtyRef.current) {
+        const current=await api<Job>(`/jobs/${id}?editor=true`);
+        if(selectedJob.current===id && !dirtyRef.current)editor.receive(current);
       }
-    }
+    } finally {await listing;}
   }
 
   useEffect(() => {
-    void action(async () => {
-      setStatus(await api<Status>("/status"));
-      setJobs(await api<Job[]>("/jobs"));
-      setReady(true);
-    });
+    void loadStatus();
+    void loadJobs();
   }, []);
 
   useEffect(() => {
-    if (!ready) return;
-    const timer = setInterval(() => {
-      void refresh().catch(e => setError(String(e)));
-    }, 2000);
-    return () => clearInterval(timer);
-  }, [ready]);
+    if (!jobsLoaded) return;
+    let stopped=false;
+    let timer:ReturnType<typeof setTimeout>;
+    async function poll() {
+      try {await refresh();}
+      catch(error) {setError(error instanceof Error?error.message:String(error));}
+      finally {if(!stopped)timer=setTimeout(()=>void poll(),2000);}
+    }
+    timer=setTimeout(()=>void poll(),2000);
+    return () => {stopped=true;clearTimeout(timer);};
+  }, [jobsLoaded]);
 
   useEffect(()=>{
-    if(job?.workflow?.phase && (!status?.model_ready || !status?.speaker_model_ready))
-      void api<Status>("/status").then(setStatus).catch(error=>setError(String(error)));
+    if(job?.workflow?.phase && !checkingStatus && (!status?.model_ready || !status?.speaker_model_ready))
+      void loadStatus();
   },[job?.workflow?.phase]);
 
   function change(update: Partial<Job>) {
@@ -101,7 +119,7 @@ function App() {
     await editor.flush();
     audition.stop();
     selectedJob.current = id;
-    const saved=await api<Job>(`/jobs/${id}`);
+    const saved=await api<Job>(`/jobs/${id}?editor=true`);
     editor.load(saved);
     setTab("studio");setFineTune(false); setClock(0); clipEnd.current = undefined;
     setSpeakerFilter("all");setTurnLimit(50);setMergeTargets({});
@@ -213,14 +231,15 @@ function App() {
     <div className="banner" aria-live="polite">
       {error && <div role="alert" className="error">{error}</div>}
       {notice && <div className="success">{notice}</div>}
-      {!ready && !error && <p>Connecting to RSS2Vid Studio...</p>}
     </div>
-    {ready && <div className="shell">
+    <div className="shell">
       <aside className="sidebar">
         <h2>Episode library</h2><p className="muted">Pick a recording. Map voices. See your video.</p>
-        <div className="resource">{status?.free_gib} GiB free
-          <br />{status?.model_ready ? "Local speech model ready" : "Speech model not installed"}
+        <div className="resource">{checkingStatus?"Checking local setup...":status?`${status.free_gib} GiB free`:"Local setup check unavailable"}
+          {status && <><br />{status.model_ready ? "Local speech model ready" : "Speech model not installed"}</>}
           {status?.error && <p className="error">{status.error}</p>}
+          {statusError && <p role="alert" className="error">{statusError}</p>}
+          {statusError && <button disabled={checkingStatus} onClick={()=>void loadStatus()}>Retry setup checks</button>}
         </div>
         <label>RSS feed<input value={url} onChange={e=>setUrl(e.target.value)} type="url" /></label>
         <button disabled={busy} onClick={()=>void action(async()=>{
@@ -266,6 +285,9 @@ function App() {
           </details></article>)}
         </div>}
         <h3>Your projects</h3>
+        {!jobsLoaded && <p role="status">Loading project list...</p>}
+        {jobsError && <><p role="alert" className="error">{jobsError}</p>
+          <button onClick={()=>void loadJobs()}>Retry project list</button></>}
         <nav className="projects">{jobs.map(j=><button key={j.id} className={j.id===job?.id?"chosen":""}
           disabled={busy} onClick={()=>void action(()=>open(j.id))}>
           {j.title}<small>{j.stage} / {time(j.duration_us)}</small>
@@ -296,7 +318,7 @@ function App() {
               }}>Download unsaved edits</button>}
               <button className="quiet" disabled={busy} onClick={()=>void action(async()=>{
                 if (dirty && !window.confirm("Discard your unsaved local edits and reload the saved version?"))return;
-                const saved=await api<Job>(`/jobs/${job.id}`);
+                const saved=await api<Job>(`/jobs/${job.id}?editor=true`);
                 editor.load(saved,true);
                 if(saved.workflow?.auto_preview)
                   editor.receive(await post<Job>(`/jobs/${saved.id}/preview`,{revision:saved.revision}));
@@ -709,7 +731,7 @@ function App() {
         </>}
         <details className="batch-settings"><summary>Batch queue and optional daily publishing</summary><BatchPanel feed={loadedFeedUrl}/></details>
       </main>
-    </div>}
+    </div>
     <footer>Made locally. Uploads require your explicit authorization. Speaker identities and editorial choices remain yours.</footer>
   </div>;
 }

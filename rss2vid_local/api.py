@@ -202,8 +202,8 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
         return set_offset(store,payload.feed,payload.revision,payload.offset)
 
     @app.get("/api/jobs")
-    def jobs():
-        return store.list()
+    def jobs(summary: bool = False):
+        return store.project_summaries() if summary else store.list()
 
     @app.post("/api/jobs")
     def select(payload: Selection):
@@ -237,7 +237,7 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
         return get_job(job_id)
 
     @app.get("/api/jobs/{job_id}")
-    def get_job(job_id: str):
+    def get_job(job_id: str, editor: bool = False):
         from .catalog import settings
         from .profiles import get_show_profile, previous_assignment
         from .voice_matching import describe
@@ -246,7 +246,8 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
             preview_key = digest(snapshot(job,"episode",True))
         except ValueError:
             preview_key = None
-        return {**job, "preview_key":preview_key, "numbering":settings(store,job["episode"]["feed"]),
+        return {**{key:value for key,value in job.items() if not editor or key!="history"},
+                "preview_key":preview_key, "numbering":settings(store,job["episode"]["feed"]),
                 "speaker_summaries": summaries(job),
                  "voice_undo": [g["id"] for g in job.get("speakers", []) if previous_assignment(job, g["id"])],
                  "voice_matching": describe(store,job),

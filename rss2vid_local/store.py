@@ -134,6 +134,13 @@ class Store:
             return [self._audio_job(db, json.loads(row["data"])) for row in
                     db.execute("SELECT data FROM jobs ORDER BY rowid DESC")]
 
+    def project_summaries(self) -> list[dict]:
+        with self.connection() as db:
+            return [dict(row) for row in db.execute(
+                "SELECT id, json_extract(data,'$.title') AS title, "
+                "json_extract(data,'$.stage') AS stage, "
+                "json_extract(data,'$.duration_us') AS duration_us FROM jobs ORDER BY rowid DESC")]
+
     def save_pipeline(self, job: dict):
         stored = {key: value for key, value in job.items() if key != "audio_settings"}
         with self.connection() as db:
@@ -287,14 +294,17 @@ class Store:
         with self.connection() as db:
             values = [json.loads(r["data"]) for r in
                       db.execute("SELECT data FROM artifacts WHERE job_id=? ORDER BY rowid DESC", (job_id,))]
+        current_keys = {}
         for artifact in values:
             snap = artifact["snapshot"]
-            try:
-                artifact["stale"] = digest(snapshot(job, snap["output_id"], snap["sample"],
-                    snap["start_us"] if snap["sample"] else None,
-                    snap["end_us"] - snap["start_us"] if snap["sample"] else 10_000_000)) != artifact["key"]
-            except ValueError:
-                artifact["stale"] = True
+            inputs = (snap["output_id"], snap["sample"], snap["start_us"] if snap["sample"] else None,
+                      snap["end_us"] - snap["start_us"] if snap["sample"] else 10_000_000)
+            if inputs not in current_keys:
+                try:
+                    current_keys[inputs] = digest(snapshot(job, *inputs))
+                except ValueError:
+                    current_keys[inputs] = None
+            artifact["stale"] = current_keys[inputs] != artifact["key"]
             artifact["sample"] = snap["sample"]
         return values
 

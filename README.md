@@ -51,6 +51,10 @@ Mutations require the exact local Origin or browser-provided `Sec-Fetch-Site:
 same-origin`; requests from other websites are rejected, including media reads
 identified as cross-site. Ordinary browser navigation and local reads without
 an Origin header work normally.
+The feed controls open without waiting for local setup checks or the project list.
+Those load independently; failures show **Retry setup checks** or **Retry project list**
+instead of blocking the application. Unresponsive local reads time out after 15 seconds.
+Project polling uses library summaries, waits for each refresh to finish, and never starts a render.
 Closing the launcher stops its worker and owned child processes; restart it to
 retry an interrupted stage. Only one launcher can use a data directory.
 

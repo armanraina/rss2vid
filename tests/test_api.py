@@ -70,6 +70,65 @@ def test_source_artifact_paths_are_managed(client):
     assert client.get("/api/artifacts/missing/video.mp4").status_code == 404
 
 
+def test_project_summaries_do_not_return_draft_history(client, monkeypatch):
+    store = client.app.state.store
+    job = store.create({"feed":"f","url":"u","title":"Library fixture"})
+    job.update(duration_us=45_000_000, history=[{"text":"x"*1_000_000}])
+    store.save_pipeline(job)
+    original = store.list
+    full_reads = []
+    monkeypatch.setattr(store, "list", lambda: full_reads.append(True) or [])
+    response = client.get("/api/jobs?summary=true")
+    assert response.status_code == 200
+    assert full_reads == [], "Summary must not materialize full drafts"
+    assert response.json() == [{"id":job["id"], "title":job["title"],
+                                "stage":job["stage"], "duration_us":45_000_000}]
+    assert len(response.content) < 300
+    monkeypatch.setattr(store, "list", original)
+    assert client.get("/api/jobs").json()[0]["history"] == job["history"]
+
+
+def test_editor_read_omits_unused_history_without_deleting_it(client):
+    store = client.app.state.store
+    job = store.create({"feed":"f","url":"u","title":"Editor fixture"})
+    job["history"] = [{"text":"x"*1_000_000}]
+    store.save_pipeline(job)
+    response = client.get(f"/api/jobs/{job['id']}?editor=true")
+    assert response.status_code == 200
+    assert "history" not in response.json()
+    assert "voice_undo" in response.json()
+    assert store.get(job["id"])["history"] == job["history"]
+    assert client.get(f"/api/jobs/{job['id']}").json()["history"] == job["history"]
+
+
+def test_artifact_listing_reuses_only_request_local_range_checks(client, monkeypatch):
+    from rss2vid_local import pipeline
+    store = client.app.state.store
+    job = store.create({"feed":"f","url":"u","title":"Range fixture"})
+    job.update(source_hash="source",source="fixture.wav",duration_us=20_000_000)
+    store.save_pipeline(job)
+    full = snapshot(job,"episode",False)
+    short = snapshot(job,"episode",True,0)
+    for index in range(4):
+        store.add_artifact(job["id"],{**full,"title":f"Old title {index}"},
+                           store.job_dir(job["id"])/str(index),{})
+    store.add_artifact(job["id"],short,store.job_dir(job["id"])/"sample",{})
+    current = store.add_artifact(job["id"],full,store.job_dir(job["id"])/"current",{})
+    calls = []
+    def checked(*args):
+        calls.append(args[1:])
+        return snapshot(*args)
+    monkeypatch.setattr(pipeline,"snapshot",checked)
+    values = store.artifacts(job["id"])
+    assert len(calls) == 2
+    assert next(a for a in values if a["id"] == current["id"])["stale"] is False
+    assert sum(a["stale"] for a in values) == 4
+    job["title"] = "Changed after previous request"
+    store.save_pipeline(job)
+    assert all(a["stale"] for a in store.artifacts(job["id"]))
+    assert len(calls) == 4
+
+
 def test_approved_export_checks_actual_checksum(client):
     store = client.app.state.store
     job = store.create({"feed": "f", "url": "u", "guid": "g", "title": "Fixture"})
