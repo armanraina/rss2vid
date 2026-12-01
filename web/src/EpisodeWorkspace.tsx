@@ -179,7 +179,7 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",open
         <p className="eyebrow">Full episode</p>
         <h2>{active?active.kind==="youtube-upload"?"Transferring to YouTube":"Preparing locally":
           final?.decision==="approved"?"Ready to publish":final?"Ready for your review":
-          needsPreparation?"Prepare your episode":"Your preview is ready"}</h2>
+          needsPreparation?"Prepare your episode":"Ready to prepare full video"}</h2>
         {job.library_item?.origin==="daily"&&["held","failed"].includes(job.library_item.status)&&<>
           <p className="warning">This episode belongs to your previously authorized private-publishing policy.
             Resuming it keeps that existing policy, not a new upload permission.</p>

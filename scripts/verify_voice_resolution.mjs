@@ -136,6 +136,8 @@ try {
       if(i<3)await expect(page.locator(".voice-review-prompt")).toBeVisible();
     }
     await expect(page.getByRole("heading",{name:"Speakers matched",exact:true})).toBeVisible();
+    await expect(page.getByText("Map voices below now; you do not need to wait for encoding.",{exact:true})).toHaveCount(0);
+    await expect(page.getByRole("heading",{name:"Ready to prepare full video",exact:true})).toBeVisible();
     await expect(page.locator(".voice-review-prompt")).toHaveCount(0);
     await expect(page.locator(".voice-fragment,.voice-map")).toHaveCount(0);
     await expect(page.getByRole("complementary",{name:"Next episode action",exact:true})).toBeVisible();

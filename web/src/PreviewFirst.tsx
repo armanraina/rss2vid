@@ -155,7 +155,7 @@ export default function PreviewFirst({job,status,busy,editable,outdated,refreshP
   return <>
     {!hidePlayer&&<section className="panel primary-preview" aria-label="Video preview">
       <div className="section-heading"><h2>Your video preview</h2>
-        <span className="badge">{current?.sample?"Speech-first sample":current?"Full episode":"Preparing locally"}</span></div>
+        <span className="badge">{current?.sample?"Speech-first sample":current?"Full episode":waiting?"Preparing locally":"No current preview"}</span></div>
       {previewError && <p className="error" role="alert">{previewError}</p>}
       {playbackError&&<p className="error" role="alert">{playbackError}</p>}
       {job.icon_notice && <p className="muted">{job.icon_notice}</p>}
@@ -167,7 +167,7 @@ export default function PreviewFirst({job,status,busy,editable,outdated,refreshP
           "A current preview is not ready yet."}</p>
           {!!job.artifacts?.some(item=>item.snapshot.output_id==="episode") &&
             <p>The previous video is out of date and is not shown as your current preview.</p>}
-          {!!groups.length && <p>Map voices below now; you do not need to wait for encoding.</p>}</div>}
+          {!!groups.length&&!ready && <p>Map voices below now; you do not need to wait for encoding.</p>}</div>}
       <p className="muted">Original voices, timed captions and a waveform. Edits automatically refresh this short encoded preview;
         they never approve or upload a file.</p>
       {!waiting && !current && job.workflow?.auto_preview &&
