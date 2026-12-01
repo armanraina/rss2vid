@@ -87,6 +87,8 @@ class VisualPreview(Revision):
 
 def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastAPI:
     store = Store(root)
+    from .storage_usage import UsageCache
+    storage_usage = UsageCache(store.root)
     origin = f"http://127.0.0.1:{port}"
     processes = []
 
@@ -175,7 +177,7 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
         return JSONResponse({"detail": str(error)}, status_code=404)
 
     @app.get("/api/status")
-    def status():
+    def status(storage: bool = False):
         import shutil
         try:
             tools = capabilities()
@@ -191,10 +193,19 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
                 speaker_ready = True
             except ValueError as e:
                 speaker_error = str(e)
-        return {"model_ready": (store.root / "model.json").is_file(),
+        try:
+            free = shutil.disk_usage(store.root).free
+        except OSError:
+            free = None
+            error = (error + " Drive free space could not be read.").strip()
+        result = {"model_ready": (store.root / "model.json").is_file(),
                 "speaker_model_ready": speaker_ready, "speaker_model_error": speaker_error,
-                "tools": tools, "error": error, "free_gib": round(shutil.disk_usage(store.root).free / 1024**3, 1),
+                "tools": tools, "error": error, "free_gib": round(free / 1024**3, 1) if free is not None else None,
+                "free_bytes": free,
                 "uploads": True}
+        if storage:
+            result["storage"] = storage_usage.read()
+        return result
 
     @app.post("/api/feed")
     def feed(payload: UrlRequest):

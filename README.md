@@ -72,6 +72,12 @@ Project polling uses lightweight library summaries and never starts a render.
 Saved videos are marked for version checking when opened, not optimistically called
 current or approved. Episode review/export and transfer preflight still check the
 exact current render and approval independently.
+Open **Local setup and diagnostics** to measure **Studio data** beside **Drive free**.
+This on-demand, briefly cached logical-size estimate counts the managed data folder
+(including media, models, imports, renders and exports), not external recordings
+or installation/runtime files outside it. Hard links count once; links/junctions
+are not followed. Unreadable/changing files and scan limits show an explicit partial
+or unavailable result rather than zero. Files being written can change the estimate.
 Closing the launcher stops its worker and owned child processes; restart it to
 retry an interrupted stage. Only one launcher can use a data directory.
 

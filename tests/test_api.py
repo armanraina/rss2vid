@@ -1,3 +1,5 @@
+import json
+
 from fastapi.testclient import TestClient
 import pytest
 from rss2vid_local.api import create_app
@@ -24,6 +26,35 @@ def test_local_reads_need_no_launch_token_or_cookie(client):
     client.cookies.set("review_session", "old-session")
     assert client.get("/api/jobs").status_code == 200
     assert "set-cookie" not in client.get("/api/jobs").headers
+
+
+def test_storage_diagnostics_are_explicit_cached_and_path_free(client, monkeypatch):
+    from types import SimpleNamespace
+    from rss2vid_local import storage_usage
+    calls = []
+    monkeypatch.setattr("rss2vid_local.api.capabilities", lambda: {})
+    monkeypatch.setattr("shutil.disk_usage", lambda root: SimpleNamespace(free=12345))
+    monkeypatch.setattr(storage_usage, "measure_usage", lambda root: calls.append(root) or {
+        "state":"complete","bytes":123,"files":1,"excluded_links":0,"errors":0,
+        "limited":False,"measured_at":1234567890})
+    assert calls == []
+    regular = client.get("/api/status").json()
+    assert calls == [] and "storage" not in regular and regular["free_bytes"] == 12345
+    detailed = client.get("/api/status?storage=true").json()
+    assert detailed["storage"]["bytes"] == 123 and not detailed["storage"]["cached"]
+    assert client.get("/api/status?storage=true").json()["storage"]["cached"]
+    assert len(calls) == 1
+    assert str(client.app.state.store.root) not in json.dumps(detailed)
+
+
+def test_unavailable_drive_space_is_not_reported_as_zero(client, monkeypatch):
+    monkeypatch.setattr("rss2vid_local.api.capabilities", lambda: {})
+    def unavailable(root):
+        raise OSError("Synthetic unavailable drive")
+    monkeypatch.setattr("shutil.disk_usage", unavailable)
+    value = client.get("/api/status").json()
+    assert value["free_bytes"] is None and value["free_gib"] is None
+    assert "Drive free space could not be read" in value["error"]
 
 
 @pytest.mark.parametrize("headers", [

@@ -1,5 +1,5 @@
 import {lazy,Suspense,useEffect,useRef,useState} from "react";
-import {api,post,ShowProfile,Status} from "./types";
+import {api,diskSize,post,ShowProfile,Status} from "./types";
 import {Channel,EpisodeOutput,errorText,Library,LibraryEpisode,Production,ShowArtwork} from "./libraryTypes";
 import CameraPicker from "./CameraPicker";
 import EpisodeLibraryRows from "./EpisodeLibraryRows";
@@ -20,6 +20,8 @@ function initialEpisode(){const params=new URLSearchParams(location.hash.slice(1
 export default function LibraryApp(){
   const [library,setLibrary]=useState<Library>(),[loadError,setLoadError]=useState(""),[status,setStatus]=useState<Status>();
   const [statusError,setStatusError]=useState(""),[feed,setFeed]=useState(""),[tab,setTab]=useState("episodes");
+  const [checkingStatus,setCheckingStatus]=useState(false),statusRequest=useRef(0);
+  const measuringStorage=useRef(false);
   const [episode,setEpisode]=useState(initialEpisode),[filter,setFilter]=useState("all");
   const [selected,setSelected]=useState<string[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState("");
   const [selecting,setSelecting]=useState(false);
@@ -65,8 +67,18 @@ export default function LibraryApp(){
     libraryFlight.current={feed:current,controller,promise};
     return promise;
   }
-  async function readStatus(){try{setStatus(await api("/status"));setStatusError("");}
-    catch(error){setStatusError(errorText(error));}}
+  async function readStatus(storage=false){
+    if(measuringStorage.current)return;
+    if(storage)measuringStorage.current=true;
+    const request=++statusRequest.current;setCheckingStatus(true);
+    try{
+      const value=await api<Status>(`/status${storage?"?storage=true":""}`);
+      if(request===statusRequest.current){
+        setStatus(previous=>({...value,storage:value.storage??previous?.storage}));setStatusError("");
+      }
+    }catch(error){if(request===statusRequest.current)setStatusError(errorText(error));}
+    finally{if(storage)measuringStorage.current=false;if(request===statusRequest.current)setCheckingStatus(false);}
+  }
   useEffect(()=>{void readStatus();},[]);
   useEffect(()=>{
     let active=true,timer:ReturnType<typeof setTimeout>;
@@ -97,6 +109,8 @@ export default function LibraryApp(){
   const artworkMessage=artworkNotice.feed===feed?artworkNotice.message:show?.artwork_notice;
   const allRows=library?.episodes.filter(row=>row.feed===feed)||[];
   const catalogReady=!!library&&(catalogFeed===""||catalogFeed===feed);
+  const usage=status?.storage,freeBytes=status?.free_bytes!==undefined?status.free_bytes:
+    typeof status?.free_gib==="number"?status.free_gib*1024**3:undefined;
   const rows=allRows.filter(row=>filter==="all"||filter==="attention"&&["held","failed"].includes(row.status)||
     filter==="review"&&["review","ready"].includes(row.status)||filter==="uploaded"&&row.status==="uploaded"||
     filter==="preparing"&&["preparing","uploading"].includes(row.status));
@@ -277,12 +291,22 @@ export default function LibraryApp(){
             </section>
           </>}
         </Suspense>
-        <details className="local-setup"><summary>Local setup and diagnostics</summary>
-          <p>{status?`${status.free_gib} GiB free · speech model ${status.model_ready?"ready":"not installed"} · voice model ${status.speaker_model_ready?"ready":"not installed"}`:
+        <details className="local-setup" onToggle={event=>{if(event.currentTarget.open)void readStatus(true);}}>
+          <summary>Local setup and diagnostics</summary>
+          <p className="storage-summary">Studio data: <strong>{usage?diskSize(usage.bytes):checkingStatus?"measuring...":"not measured"}</strong>
+            {usage?.state==="partial"?" (partial estimate)":""}{" · "}Drive free: <strong>{diskSize(freeBytes)}</strong></p>
+          <p>{status?`Speech model ${status.model_ready?"ready":"not installed"} · voice model ${status.speaker_model_ready?"ready":"not installed"}`:
             "Setup checks are independent of your library."}</p>
+          <p>Managed data only: downloaded media, models, imports, videos, cache, database and exports inside Studio's data folder.
+            Logical file-size estimate; hard-linked files count once. External recordings, linked folders and installation/runtime files outside that folder are excluded.
+            Files being written can change the estimate.</p>
+          {usage&&<p>{Number.isFinite(usage.measured_at)?`Measured ${new Date(usage.measured_at*1000).toLocaleString()}. `:""}
+            {usage.cached?"Cached measurement. ":""}{usage.excluded_links?`${usage.excluded_links} linked entries excluded. `:""}
+            {usage.reason&&<span role="status">{usage.reason}</span>}</p>}
           {(statusError||status?.error||status?.speaker_model_error)&&<p role="alert" className="warning">
             {statusError||status?.error||status?.speaker_model_error}</p>}
-          <button className="quiet" onClick={()=>void readStatus()}>Check local setup</button>
+          {checkingStatus&&<p role="status">Checking local setup...</p>}
+          <button className="quiet" disabled={checkingStatus} onClick={()=>void readStatus(true)}>Check local setup</button>
         </details>
       </>}
     </main>

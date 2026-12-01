@@ -83,7 +83,9 @@ export interface Job {
 }
 export interface Status {
   model_ready: boolean; speaker_model_ready: boolean; speaker_model_error: string;
-  error: string; free_gib: number; tools: Record<string,string>;
+  error: string; free_gib: number|null; free_bytes?:number|null; tools: Record<string,string>;
+  storage?:{state:"complete"|"partial"|"unavailable";bytes:number|null;files:number;excluded_links:number;
+    errors:number;limited:boolean;measured_at:number;cached:boolean;reason?:string};
 }
 export type JobSummary = Pick<Job,"id"|"title"|"stage"|"duration_us">;
 
@@ -114,6 +116,13 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
 export const post = <T,>(path: string, value: unknown = {}) =>
   api<T>(path, {method: "POST", body: JSON.stringify(value)});
 export const seconds = (us: number) => Math.round(us / 1000) / 1000;
+export const diskSize = (bytes:number|null|undefined) => {
+  if(typeof bytes!=="number"||!Number.isFinite(bytes)||bytes<0)return "unavailable";
+  if(bytes===0)return "0 B";
+  const units=["B","KiB","MiB","GiB","TiB","PiB"];
+  const unit=Math.min(units.length-1,Math.max(0,Math.floor(Math.log(bytes)/Math.log(1024))));
+  return `${(bytes/1024**unit).toLocaleString(undefined,{maximumFractionDigits:unit?2:0})} ${units[unit]}`;
+};
 export const time = (us: number) => {
   const s = Math.floor(us / 1e6);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
