@@ -64,8 +64,14 @@ identified as cross-site. Ordinary browser navigation and local reads without
 an Origin header work normally.
 The library opens without waiting for local setup checks.
 Those load independently; failures show explicit retry controls
-instead of blocking the application. Unresponsive local reads time out after 15 seconds.
-Project polling uses library summaries, waits for each refresh to finish, and never starts a render.
+instead of blocking the application. Most local reads time out after 15 seconds.
+The saved catalog has a bounded 60-second wait; Retry joins the existing request
+instead of starting duplicate work, and transient errors retain the last loaded list.
+An unavailable catalog is not displayed as an empty podcast.
+Project polling uses lightweight library summaries and never starts a render.
+Saved videos are marked for version checking when opened, not optimistically called
+current or approved. Episode review/export and transfer preflight still check the
+exact current render and approval independently.
 Closing the launcher stops its worker and owned child processes; restart it to
 retry an interrupted stage. Only one launcher can use a data directory.
 

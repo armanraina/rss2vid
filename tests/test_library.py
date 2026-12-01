@@ -87,6 +87,87 @@ def test_unloaded_legacy_show_is_visible_without_network(tmp_path, monkeypatch):
     assert value["shows"][0]["feed"] == FEED
 
 
+def test_catalog_saved_video_is_not_an_authoritative_approval_check(tmp_path, monkeypatch):
+    from rss2vid_local.batch import Batch
+    from rss2vid_local.batch_library import library_state
+    from rss2vid_local.library import library
+    from rss2vid_local.pipeline import snapshot
+    store = Store(tmp_path)
+    Batch(store)
+    job = store.create(episode(1))
+    job.update(source="fixture.wav", source_hash="fixture", duration_us=90_000_000)
+    store.save_pipeline(job)
+    directory = store.job_dir(job["id"]) / "output"
+    directory.mkdir()
+    artifact = store.add_artifact(job["id"], snapshot(store.get(job["id"]), "episode", False), directory, {})
+    store.decide(artifact["id"], "approved", "Synthetic review")
+    assert library_state(store, FEED)["counts"]["ready"] == 1
+    with monkeypatch.context() as checks:
+        checks.setattr("rss2vid_local.batch_library.snapshot", lambda *a: pytest.fail("No full render plan while polling"))
+        row, = library(store, FEED)["episodes"]
+        assert row["status"] == "review" and row["version_check_required"]
+        assert row["artifact_id"] == artifact["id"]
+    store.edit(job["id"], job["revision"], {"title":"Changed title"})
+    assert library_state(store, FEED)["counts"]["ready"] == 0
+    assert store.artifacts(job["id"])[0]["stale"]
+    assert library(store, FEED)["episodes"][0]["status"] == "review"
+    assert store.artifact(artifact["id"])["decision"] == "approved"
+
+
+def test_summary_clears_only_the_displayed_resolved_voice_hold(tmp_path):
+    from rss2vid_local.batch import Batch
+    from rss2vid_local.library import library
+    from rss2vid_local.models import Speaker
+    store = Store(tmp_path)
+    item, = Batch(store).queue_manual([episode(1)], True, "en")["items"]
+    job = store.get(item["job_id"])
+    voice = Speaker(id="a"*32, label="Speaker 1").model_dump()
+    job.update(source="fixture.wav", duration_us=90_000_000, speakers=[voice],
+               speaker_turns=[{"start_us":0,"end_us":80_000_000,"speaker_id":voice["id"]}])
+    store.save_pipeline(job)
+    with store.connection() as db:
+        db.execute("UPDATE batch_items SET status='held',message='Review a voice' WHERE id=?", (item["id"],))
+    assert library(store, FEED)["episodes"][0]["status"] == "held"
+    job["speakers"][0]["not_main"] = True
+    store.save_pipeline(job)
+    assert library(store, FEED)["episodes"][0]["status"] == "review"
+    with store.connection() as db:
+        assert db.execute("SELECT status FROM batch_items WHERE id=?", (item["id"],)).fetchone()[0] == "held"
+        assert db.execute("SELECT count(*) FROM tasks").fetchone()[0] == 0
+
+
+def test_batch_scale_cold_summary_has_no_render_plans_or_full_edit_drafts(tmp_path, monkeypatch, record_property):
+    import time
+    from rss2vid_local.batch import Batch
+    from rss2vid_local.library import library
+    from rss2vid_local.models import Speaker
+    store = Store(tmp_path)
+    Batch(store)
+    voices = [Speaker(id=f"{i+1:032x}", label=f"Speaker {i+1}", name=f"Host {i+1}", confirmed=True,
+                      portrait=f"{i+1:064x}.png", portrait_confirmed=True).model_dump() for i in range(2)]
+    turns = [{"start_us":i*1_000_000,"end_us":(i+1)*1_000_000,
+              "speaker_id":voices[i%2]["id"]} for i in range(1800)]
+    cues = [{**turn, "text":"Synthetic timing fixture."} for turn in turns]
+    jobs = [store.create(episode(i+1)) for i in range(48)]
+    with store.connection() as db:
+        for i,job in enumerate(jobs):
+            job.update(source="fixture.wav", source_hash="fixture", duration_us=1800_000_000,
+                       speakers=voices, speaker_turns=turns, cues=cues, history=[{"text":"x"*1_000_000}])
+            db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(job), job["id"]))
+            value = {"snapshot":{"output_id":"episode","sample":False},"key":"legacy-fixture","decision":"approved"}
+            db.execute("INSERT INTO artifacts VALUES(?,?,?)", (f"{i+1:032x}", job["id"], json.dumps(value)))
+    monkeypatch.setattr("rss2vid_local.batch_library.snapshot", lambda *a: pytest.fail("No render plan in catalog"))
+    monkeypatch.setattr(store, "_audio_job", lambda *a: pytest.fail("No full effective edit draft in summary"))
+    start = time.monotonic()
+    result = library(store, FEED)
+    elapsed = time.monotonic()-start
+    record_property("cold_catalog_seconds", elapsed)
+    assert len(result["episodes"]) == 48
+    assert all(row["status"] == "review" and row["version_check_required"] for row in result["episodes"])
+    assert len(json.dumps(result)) < 100_000
+    assert elapsed < 8, f"Cold 48-episode catalog took {elapsed:.2f}s (browser deadline is 15s)"
+
+
 def icon_bytes(color):
     import io
     from PIL import Image

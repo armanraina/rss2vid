@@ -6,7 +6,7 @@ export type Channel={id:string;title:string};
 export type Destination={revision:number;channel_id:string;channel_title:string};
 export type LibraryEpisode={identity:string;feed:string;job_id:string|null;title:string;date:string|null;
   episode_number:number|null;episode_header:string;number_source:string|null;status:LibraryStatus;
-  duration_us:number;message:string;item_id:string|null;artifact_id:string|null;progress?:number;
+  duration_us:number;message:string;item_id:string|null;artifact_id:string|null;progress?:number;version_check_required?:boolean;
   enclosures:{url:string;type:string;length:string}[]};
 export type ShowArtwork={has_artwork:boolean;artwork_key:string;artwork_notice:string};
 export type Library={shows:({feed:string;title:string;error:string}&ShowArtwork)[];

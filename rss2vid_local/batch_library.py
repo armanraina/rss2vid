@@ -26,7 +26,7 @@ def library_state(store, feed, status=None):
     return {"items": [i for i in items if status is None or i["status"] == status], "counts": counts}
 
 
-def project(store, db, feed, *, identities=None):
+def project(store, db, feed, *, identities=None, summary=False):
     """Read one SQLite snapshot. No network, file hashes or full edit histories while polling."""
     feed = show_key(feed)
     db.create_function("rss_show_key", 1, show_key, deterministic=True)
@@ -46,10 +46,28 @@ def project(store, db, feed, *, identities=None):
         if g is not None:
             g["items"].append(row)
     transfers = bool(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='youtube_transfers'").fetchone())
-    return {key: _project_episode(store, db, g, transfers) for key, g in groups.items()}
+    return {key: _project_episode(store, db, g, transfers, summary) for key, g in groups.items()}
 
 
-def _project_episode(store, db, group, transfers):
+def _read_job(store, db, job_id, summary):
+    if not summary:
+        data = db.execute("SELECT json_remove(data,'$.history') FROM jobs WHERE id=?", (job_id,)).fetchone()
+        return store._audio_job(db, json.loads(data[0]))
+    fields = ("source", "duration_us", "local_audio")
+    values = [f"'{key}',json_extract(data,'$.{key}')" for key in fields]
+    values += [f"'{key}',json(coalesce(json_extract(data,'$.{key}'),'[]'))"
+               for key in ("speakers", "speaker_turns", "cues")]
+    data = db.execute(f"SELECT json_object({','.join(values)}) FROM jobs WHERE id=?", (job_id,)).fetchone()
+    job = json.loads(data[0])
+    if job.get("local_audio"):
+        from .episode_audio import source_issue
+        issue = source_issue(job, store.root / "jobs" / job_id)
+        if issue:
+            job["source_issue"] = issue
+    return job
+
+
+def _project_episode(store, db, group, transfers, summary=False):
     ids, items = group["jobs"], group["items"]
     row = next((i for i in items if i["status"] not in ("skipped", "cancelled")), items[0] if items else None)
     job_id = (row["job_id"] if row else None) or next(iter(ids), None)
@@ -81,11 +99,12 @@ def _project_episode(store, db, group, transfers):
                 return set_state("held", row["message"], releasable=True)
             return set_state("failed", "Check the existing transfer in YouTube before retrying",
                              retryable=bool(row and row["status"] == "failed"))
+    held_job = None
     if row and row["status"] == "held":
         if not job_id:
             return set_state("held", row["message"], releasable=True)
-        data = db.execute("SELECT json_remove(data,'$.history') FROM jobs WHERE id=?", (job_id,)).fetchone()
-        if not voice_status(store._audio_job(db,json.loads(data[0])))["ready"]:
+        held_job = _read_job(store, db, job_id, summary)
+        if not voice_status(held_job)["ready"]:
             return set_state("held", row["message"], releasable=True)
         # Clear the displayed blocker, not the queue's consent gate. GET never queues media.
     if row and row["status"] in ("queued", "working"):
@@ -103,15 +122,16 @@ def _project_episode(store, db, group, transfers):
     # Older stores may already contain multiple jobs for what the catalog now resolves as one episode.
     # Never hide a substantial guest behind another saved version that happens to be approved.
     priority = {"held": 5, "ready": 4, "review": 3, "failed": 2, "new": 1}
-    states = (_job_state(store, db, j, set_state) for j in dict.fromkeys([job_id, *ids]))
+    states = (_job_state(store, db, j, set_state, summary, held_job if j == job_id else None)
+              for j in dict.fromkeys([job_id, *ids]))
     return max(states, key=lambda s: priority[s["status"]])
 
 
-def _job_state(store, db, job_id, make):
+def _job_state(store, db, job_id, make, summary=False, job=None):
     def set_state(status, message="", **changes):
         return make(status, message, job_id=job_id, **changes)
-    data = db.execute("SELECT json_remove(data,'$.history') FROM jobs WHERE id=?", (job_id,)).fetchone()
-    job = store._audio_job(db, json.loads(data[0]))
+    if job is None:
+        job = _read_job(store, db, job_id, summary)
     if job.get("source_issue"):
         return set_state("failed", job["source_issue"])
     readiness = voice_status(job)
@@ -121,6 +141,11 @@ def _job_state(store, db, job_id, make):
                            "FROM artifacts WHERE job_id=? AND json_extract(data,'$.snapshot.output_id')='episode' "
                            "AND json_extract(data,'$.snapshot.sample')=0 ORDER BY rowid DESC", (job_id,)).fetchall()
     if artifacts:
+        if summary:
+            # A saved file is not proof of a current approved render. The opened
+            # episode and transfer preflight still perform the exact version check.
+            return set_state("review", "Saved video; check its current version in the episode",
+                             artifact_id=artifacts[0]["id"], version_check_required=True)
         try:
             key = digest(snapshot(job, "episode", False))
         except ValueError:

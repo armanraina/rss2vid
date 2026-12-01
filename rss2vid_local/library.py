@@ -72,14 +72,14 @@ def library(store, feed=None, *, projection=None):
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='batch_items'").fetchone():
             from .batch_library import project
             projection = {"items":[item for key in feeds if not requested or key==requested
-                                   for item in project(store,db,key).values()]}
+                                   for item in project(store,db,key,summary=True).values()]}
         if projection:
             for item in projection.get("items",[]):
                 key = (show_key(item["feed"]),item["identity"])
                 if key in rows:
                     rows[key].update({name:item[name] for name in
                         ("job_id","status","message","artifact_id","item_id","transfer_id",
-                         "retryable","releasable") if name in item})
+                         "retryable","releasable","version_check_required") if name in item})
         for row in rows.values():
             episode = row.pop("episode")
             if not row["duration_us"]:

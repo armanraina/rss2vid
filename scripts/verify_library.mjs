@@ -42,7 +42,7 @@ try{
     await page.reload({waitUntil:"domcontentloaded"});
     library=await (await page.request.get(`${origin}/api/library`)).json();
   }
-  const approved=library.episodes.find(row=>row.status==="ready");
+  const approved=library.episodes.find(row=>row.title==="Hosts-only conversation / synthetic fixture");
   const held=library.episodes.find(row=>row.status==="held");
   expect(approved).toBeTruthy();expect(held).toBeTruthy();
   expect(new Set(library.episodes.map(row=>row.identity)).size).toBe(6);
@@ -70,7 +70,7 @@ try{
   await page.unroute("**/api/library/prepare");
 
   const approvedRow=page.locator(".library-row").filter({has:page.getByRole("heading",{name:approved.title,exact:true})});
-  await approvedRow.getByRole("button",{name:"Open approved video",exact:true}).click();
+  await approvedRow.getByRole("button",{name:approved.version_check_required?"Review saved video":"Open approved video",exact:true}).click();
   await expect(page.getByRole("heading",{name:approved.title,exact:true})).toBeVisible();
   const movie=page.locator(".primary-preview video");
   await expect(movie).toHaveAttribute("src",`/api/artifacts/${approved.artifact_id}/video.mp4`);
