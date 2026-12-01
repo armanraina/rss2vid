@@ -53,12 +53,14 @@ try{
   await page.route("**/api/library/prepare",async route=>{
     preparation=route.request().postDataJSON();return reply(route,{items:[]});
   });
+  await page.getByRole("button",{name:"Select episodes",exact:true}).click();
   for(const row of library.episodes.slice(0,2))await page.getByRole("checkbox",{name:`Select ${row.title}`,exact:true}).check();
   await page.getByRole("button",{name:"Prepare 2 episodes locally",exact:true}).click();
   await page.getByRole("button",{name:"Start local preparation",exact:true}).click();
   expect(preparation.identities.length).toBe(2);expect(preparation.feed).toBe(approved.feed);
   await expect(page.getByText(/2 episodes selected for local preparation/)).toBeVisible();
   const single=library.episodes.find(row=>row.title==="Prepared episode awaiting full review");
+  await page.getByRole("button",{name:"Select episodes",exact:true}).click();
   await page.getByRole("checkbox",{name:`Select ${single.title}`,exact:true}).check();
   await page.getByRole("button",{name:"Prepare episode locally",exact:true}).click();
   await page.getByRole("button",{name:"Start local preparation",exact:true}).click();
@@ -144,9 +146,9 @@ try{
 
   // A held episode can be corrected without touching other jobs or inventing attendance.
   await page.getByRole("button",{name:"Episodes",exact:true}).click();
-  await page.getByRole("button",{name:/^Needs attention /}).click();
+  await page.getByRole("combobox",{name:"Show episodes",exact:true}).selectOption("attention");
   const heldRow=page.locator(".library-row").filter({has:page.getByRole("heading",{name:held.title,exact:true})});
-  await heldRow.getByRole("button",{name:"Resolve voices",exact:true}).click();
+  await heldRow.getByRole("button",{name:"Match voices",exact:true}).click();
   await expect(page.getByRole("heading",{name:"A voice needs your attention",exact:true})).toBeVisible();
   for(const [name,label] of [["Ari","Speaker 1"],["Bo","Speaker 2"]]){
     const button=page.getByRole("button",{name:`Assign ${name} to ${label}`,exact:true});
@@ -154,7 +156,7 @@ try{
   }
   await expect(page.getByRole("heading",{name:"Your preview is ready",exact:true})).toBeVisible({timeout:15000});
   await page.getByRole("button",{name:"Back to episode library",exact:true}).click();
-  await page.getByRole("button",{name:"All",exact:true}).click();
+  await page.getByRole("combobox",{name:"Show episodes",exact:true}).selectOption("all");
 
   // Show/app settings are explicit and readable; local work requires no account.
   await page.getByRole("button",{name:"Settings",exact:true}).click();

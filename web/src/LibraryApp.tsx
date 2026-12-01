@@ -1,7 +1,8 @@
 import {lazy,Suspense,useEffect,useRef,useState} from "react";
-import {api,post,ShowProfile,Status,time} from "./types";
-import {Channel,EpisodeOutput,errorText,Library,LibraryEpisode,LibraryStatus,nextAction,Production,ShowArtwork,statusLabel} from "./libraryTypes";
+import {api,post,ShowProfile,Status} from "./types";
+import {Channel,EpisodeOutput,errorText,Library,LibraryEpisode,Production,ShowArtwork} from "./libraryTypes";
 import CameraPicker from "./CameraPicker";
+import EpisodeLibraryRows from "./EpisodeLibraryRows";
 
 const EpisodeWorkspace=lazy(()=>import("./EpisodeWorkspace"));
 const ProductionSettings=lazy(()=>import("./ProductionSettings"));
@@ -21,6 +22,7 @@ export default function LibraryApp(){
   const [statusError,setStatusError]=useState(""),[feed,setFeed]=useState(""),[tab,setTab]=useState("episodes");
   const [episode,setEpisode]=useState(initialEpisode),[filter,setFilter]=useState("all");
   const [selected,setSelected]=useState<string[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState("");
+  const [selecting,setSelecting]=useState(false);
   const [notice,setNotice]=useState(""),[url,setUrl]=useState(""),[addFeed,setAddFeed]=useState(false);
   const [prepare,setPrepare]=useState(false),[rights,setRights]=useState(false),[models,setModels]=useState(false);
   const [profile,setProfile]=useState<ShowProfile>(),[language,setLanguage]=useState("en");
@@ -45,7 +47,7 @@ export default function LibraryApp(){
     void read();return()=>{active=false;clearTimeout(timer);};
   },[feed]);
   useEffect(()=>{
-    setProfile(undefined);setRights(false);setSelected([]);setPrepare(false);setPrivateReview(undefined);setEnclosures({});
+    setProfile(undefined);setRights(false);setSelecting(false);clearSelection();
     if(!feed)return;let active=true;
     api<ShowProfile>(`/library/people?feed=${encodeURIComponent(feed)}`).then(value=>{if(active)setProfile(value);})
       .catch(error=>{if(active)setError(errorText(error));});return()=>{active=false;};
@@ -78,7 +80,7 @@ export default function LibraryApp(){
   async function startPreparation(){
     const ids=[...selected];await post("/library/prepare",{feed,identities:ids,language,
       rights_confirmed:!!profile?.rights_confirmed||rights,model_consent:models,enclosures});
-    const next=await refresh();setPrepare(false);setSelected([]);
+    const next=await refresh();setSelecting(false);clearSelection();
     if(ids.length===1){const row=next.episodes.find(row=>row.identity===ids[0]);if(row?.job_id)open(row.job_id);}
     else setNotice(`${ids.length} episodes selected for local preparation. Holds affect only the episode that needs attention. Nothing is uploaded.`);
     void readStatus();
@@ -93,8 +95,10 @@ export default function LibraryApp(){
     if(row.job_id)open(row.job_id);
     else{setSelected([row.identity]);setPrepare(true);setPrivateReview(undefined);}
   }
+  function clearSelection(){setSelected([]);setPrepare(false);setPrivateReview(undefined);setEnclosures({});}
   const counts={attention:allRows.filter(row=>["held","failed"].includes(row.status)).length,
     review:allRows.filter(row=>["review","ready"].includes(row.status)).length,
+    preparing:allRows.filter(row=>["preparing","uploading"].includes(row.status)).length,
     uploaded:allRows.filter(row=>row.status==="uploaded").length};
   return <div className="library-studio">
     <header className="topbar"><div className="wordmark"><strong>RSS2Vid <span>Studio</span></strong>
@@ -154,18 +158,26 @@ export default function LibraryApp(){
             onChange={async()=>{await refresh();}}/></section>:
           tab==="people"&&feed?<ShowPeople key={feed} feed={feed}/>:
           tab==="reels"?<ReelInbox onOpen={(id,clip)=>open(id,"reels",clip)}/>:<>
-            <div className="section-heading library-heading"><div><h2>Episodes</h2><p className="muted">
-              Prepare the waveform edition, Reels, or an optional camera edition. Each is reviewed separately.</p></div>
-              <span className="badge">{allRows.length} saved episodes</span></div>
+            <div className="section-heading library-heading"><h2>Episodes <small>{allRows.length}</small></h2>
+              <button className="quiet" disabled={busy||!allRows.length} aria-pressed={selecting}
+                aria-label={selecting?"Done selecting episodes":"Select episodes"}
+                onClick={()=>{setSelecting(!selecting);clearSelection();}}>{selecting?"Done":"Select episodes"}</button></div>
             {show&&<CameraPicker key={feed} feed={feed} rows={allRows} disabled={busy} action={action} onAttached={id=>open(id,"camera")}/>}
             <div className="library-filters" aria-label="Filter episodes">
-              {[["all","All"],["attention",`Needs attention ${counts.attention}`],["review",`Ready to review ${counts.review}`],
-                ["preparing","In progress"],["uploaded",`Uploaded ${counts.uploaded}`]].map(([value,label])=>
-                <button className="quiet" key={value} aria-pressed={filter===value} onClick={()=>setFilter(value)}>{label}</button>)}
-              <button className="quiet" disabled={!rows.length} onClick={()=>setSelected(selected.length?[]:rows.map(row=>row.identity))}>
-                {selected.length?"Clear selection":"Select episodes"}</button>
+              <label>Show episodes<select value={filter} disabled={busy}
+                onChange={event=>{setFilter(event.target.value);clearSelection();}}>
+                {[["all",`All episodes (${allRows.length})`],["attention",`Needs attention (${counts.attention})`],
+                  ["review",`Ready to review (${counts.review})`],["preparing",`In progress (${counts.preparing})`],
+                  ["uploaded",`Uploaded (${counts.uploaded})`]].map(([value,label])=><option key={value} value={value}>{label}</option>)}
+              </select></label>
+              {selecting&&<div className="selection-tools" aria-label="Episode selection controls">
+                <button className="quiet" disabled={busy||!rows.length} onClick={()=>{
+                  setSelected(rows.map(row=>row.identity));setPrepare(false);setPrivateReview(undefined);setEnclosures({});
+                }}>Select all visible ({rows.length})</button>
+                <button className="quiet" disabled={busy||!selected.length} onClick={clearSelection}>Clear selection</button>
+              </div>}
             </div>
-            {!!selected.length&&<section className="selection-bar" aria-label="Selected episodes">
+            {selecting&&!!selected.length&&<section className="selection-bar" aria-label="Selected episodes">
               <strong>{selected.length} selected</strong>
               <button disabled={busy} onClick={()=>{setPrepare(!prepare);setPrivateReview(undefined);}}>
                 Prepare {selected.length===1?"episode":`${selected.length} episodes`} locally</button>
@@ -197,6 +209,7 @@ export default function LibraryApp(){
               <button disabled={busy||!profile?.rights_confirmed&&!rights||
                 (!status?.model_ready||!status?.speaker_model_ready)&&(selected.length>1||!models)}
                 onClick={()=>void action(startPreparation)}>Start local preparation</button>
+              <button className="quiet" disabled={busy} onClick={()=>{setPrepare(false);if(!selecting)clearSelection();}}>Close preparation</button>
             </section>}
             {privateReview&&<section className="panel private-review"><h3>Review private full-video transfer</h3>
               <p>Destination: <strong>{privateReview.channel.title}</strong> · {privateReview.channel.id}</p>
@@ -208,28 +221,18 @@ export default function LibraryApp(){
                 const result=await post<{count:number}>("/batch/private/confirm",{job_ids:selection.map(row=>row.job_id).filter(Boolean),
                   channel_id:privateReview.channel.id,made_for_kids:audience==="yes",selection_key:privateReview.selection_key});
                 setNotice(`${result.count} reviewed full videos authorized for private transfer to ${privateReview.channel.title}.`);
-                setPrivateReview(undefined);setSelected([]);await refresh();
+                setSelecting(false);clearSelection();await refresh();
               })}>Confirm {privateReview.count} private transfers to {privateReview.channel.title}</button>
               <button className="quiet" onClick={()=>setPrivateReview(undefined)}>Cancel transfer review</button>
             </section>}
             <section className="episode-library" aria-label="Saved episodes">
               {!library&&!loadError&&<p role="status">Loading saved podcast library...</p>}
               {library&&!rows.length&&<p className="empty-library">{allRows.length?"No episodes match this filter.":"No saved episodes yet. Add or refresh a podcast above."}</p>}
-              {rows.map(row=><article className="library-row" key={`${row.feed}:${row.identity}`}>
-                <input type="checkbox" aria-label={`Select ${row.title}`} checked={selected.includes(row.identity)}
-                  onChange={event=>{setPrivateReview(undefined);setSelected(event.target.checked?
-                    [...selected,row.identity]:selected.filter(id=>id!==row.identity));}}/>
-                <div className="row-title"><h3>{row.title}</h3>
-                  <p>{row.episode_header||"Publication date unavailable"}{row.duration_us>0?` · ${time(row.duration_us)}`:""}
-                    {row.number_source==="local"&&<span className="local-number">Local number</span>}</p>
-                  {row.message&&<small className="row-message">{row.message}</small>}</div>
-                <div className={`episode-status status-${row.status}`}><span className="status-dot"/>{statusLabel[row.status as LibraryStatus]}</div>
-                <button className={row.status==="held"||row.status==="review"?"":"quiet"} disabled={busy}
-                  onClick={()=>rowAction(row)}>{nextAction[row.status as LibraryStatus]}</button>
-                {!!row.item_id&&["held","failed"].includes(row.status)&&<button className="quiet" disabled={busy}
-                  onClick={()=>void action(async()=>{await post(`/batch/${row.item_id}/${row.status==="held"?"release":"retry"}`);
-                    await refresh();})}>{row.status==="held"?"Recheck resolved episode":"Retry preparation"}</button>}
-              </article>)}
+              <EpisodeLibraryRows rows={rows} selecting={selecting} selected={selected} busy={busy} onOpen={rowAction}
+                onSelect={(identity,checked)=>{setPrivateReview(undefined);setPrepare(false);setSelected(checked?
+                  [...selected,identity]:selected.filter(id=>id!==identity));}}
+                onRecover={row=>void action(async()=>{await post(`/batch/${row.item_id}/${row.status==="held"?"release":"retry"}`);
+                  await refresh();})}/>
             </section>
           </>}
         </Suspense>
