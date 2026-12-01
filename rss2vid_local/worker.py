@@ -76,6 +76,9 @@ def _run_task(root: Path, task_id: str):
             if inputs["revision"] != job["revision"]:
                 raise ValueError("Episode changed; request the local voice analysis again")
             analyze(store,job,progress,speaker_id=inputs.get("speaker_id") or None,consent=inputs.get("consent",False))
+        elif task["kind"] == "camera-align":
+            from .camera import measure
+            measure(store, job, inputs, progress)
         elif task["kind"] == "render":
             render(store, job, inputs["snapshot"], progress)
             if inputs.get("auto_preview"):

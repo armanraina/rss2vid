@@ -51,7 +51,7 @@ def check_show_destination(store, feed, channel_id):
 
 
 def _check_destination(store, artifact, channel_id):
-    if artifact["snapshot"]["output_id"] == "episode":
+    if artifact["snapshot"]["output_id"] in ("episode", "camera"):
         check_show_destination(store, store.get(artifact["job_id"])["episode"]["feed"], channel_id)
 
 
@@ -236,7 +236,7 @@ def upload_daily(store, artifact_id: str, authorization: str, still_enabled, pro
 
 
 def _check_full_voices(store, a, *, require_ready=False):
-    if a["snapshot"]["output_id"] == "episode":
+    if a["snapshot"]["output_id"] in ("episode", "camera"):
         from .readiness import speaker_readiness
         state = speaker_readiness(store.get(a["job_id"]))
         if state["unresolved"] or require_ready and not state["ready"]:

@@ -149,12 +149,20 @@ def parse_feed(data: bytes, url: str) -> dict:
             "{http://www.itunes.com/dtds/podcast-1.0.dtd}episode",""))
                   if len(items) == len(parsed.entries) else None)
         date = item.get("published","")
+        runtime = str(item.get("itunes_duration", "")).strip()
+        runtime_us = None
+        if re.fullmatch(r"\d{1,5}(?::[0-5]\d){0,2}", runtime):
+            seconds = 0
+            for part in runtime.split(":"):
+                seconds = seconds * 60 + int(part)
+            if 0 < seconds <= 14400:
+                runtime_us = seconds * 1_000_000
         publication_date,published_at = publication(date)
         episodes.append({"feed": url, "show": show[:100], "artwork": artwork, "index": index,
                          "episode_number":number,
                          "guid": item.get("id", ""), "title": item.get("title", "Untitled")[:200],
                          "date":date,"publication_date":publication_date,"description":description,
-                         "published_at":published_at,
+                         "published_at":published_at,"rss_duration_us":runtime_us,
                          "enclosures": enclosures,
                          "url": enclosures[0]["url"] if len(enclosures) == 1 else ""})
     if not episodes:

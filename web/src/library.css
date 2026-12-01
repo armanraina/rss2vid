@@ -109,6 +109,17 @@
 .reel-panel fieldset button {margin:4px}
 .reel-inbox li {border-bottom:1px solid var(--cp-border);padding-bottom:16px}
 .reel-inbox nav {display:flex;gap:12px}
+.camera-edition>header {margin-bottom:20px}
+.camera-picker {margin:8px 0}
+.camera-picker .panel,.camera-edition .panel {margin:0 0 16px}
+.camera-picker h3,.camera-edition h3 {overflow-wrap:anywhere}
+.camera-edition video {display:block;width:min(100%,760px);max-height:65vh;border-radius:10px;margin:12px 0}
+.camera-edition figure {margin:16px 0}
+.camera-edition label:not(.check) {max-width:24rem}
+.camera-times {display:flex;flex-wrap:wrap;gap:12px}
+.camera-edition details {margin-top:16px}
+.camera-edition .toolbar,.camera-picker .toolbar {flex-wrap:wrap}
+.camera-edition .camera-final {border-top:1px solid var(--cp-border);margin-top:22px}
 @media(max-width:850px) {
   .library-main {padding:24px 20px 48px}
   .library-studio .privacy {display:none}

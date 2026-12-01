@@ -1,18 +1,21 @@
 import {lazy,Suspense,useEffect,useRef,useState} from "react";
 import {api,Artifact,Job,post,SpeakerSummary,Status,time} from "./types";
 import {useJobEditor} from "./useJobEditor";
-import {Destination,errorText,Production} from "./libraryTypes";
+import {Destination,EpisodeOutput,errorText,LibraryEpisode,Production} from "./libraryTypes";
 import PreviewFirst from "./PreviewFirst";
 import YouTubePanel from "./YouTubePanel";
+import type {CameraTask} from "./CameraEdition";
 
 const ReelsPanel=lazy(()=>import("./ReelsPanel"));
+const CameraEdition=lazy(()=>import("./CameraEdition"));
 const ProductionSettings=lazy(()=>import("./ProductionSettings"));
 const SpeakerCorrections=lazy(()=>import("./SpeakerCorrections"));
 type Readiness={ready:boolean;unresolved:{speaker_id:string;label:string;reason:string}[];reasons:string[]};
 type CurrentJob=Job&{speaker_readiness?:Readiness};
 
-export default function EpisodeWorkspace({id,status,initialOutput="episode",clipId,onBack}:{
-  id:string;status?:Status;initialOutput?:"episode"|"reels";clipId?:string;onBack:()=>void;
+export default function EpisodeWorkspace({id,status,initialOutput="episode",clipId,onBack,rows,onFeed,onOpenCamera}:{
+  id:string;status?:Status;initialOutput?:EpisodeOutput;clipId?:string;onBack:()=>void;
+  rows:LibraryEpisode[];onFeed:(feed:string)=>void;onOpenCamera:(id:string)=>void;
 }) {
   const [error,setError]=useState(""),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
   const [output,setOutput]=useState(initialOutput),[review,setReview]=useState(false),[adjust,setAdjust]=useState(false);
@@ -20,6 +23,7 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",clip
   const [rights,setRights]=useState(false),[models,setModels]=useState(false),[destination,setDestination]=useState<Destination|null>(null);
   const [download,setDownload]=useState("");
   const [unclusteredListened,setUnclusteredListened]=useState(false);
+  const [cameraTask,setCameraTask]=useState<CameraTask|null>(null);
   const editor=useJobEditor(setError),job=editor.job as CurrentJob|undefined;
   const audio=useRef<HTMLAudioElement>(null),auditionEnd=useRef(0);
   const live=useRef(true);
@@ -35,9 +39,10 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",clip
       try{
         const saved=await api<CurrentJob>(`/jobs/${id}?editor=true`);
         if(stopped)return;
+        onFeed(saved.audio_settings.show_key||saved.episode.feed);
         const loaded=editor.load(saved);
         if(!loaded)return;
-        if(!editor.dirtyRef.current&&loaded.workflow?.auto_preview)
+        if(initialOutput!=="camera"&&!editor.dirtyRef.current&&loaded.workflow?.auto_preview)
           editor.receive(await post<Job>(`/jobs/${id}/preview`,{revision:loaded.revision}));
         const settings=await api<Production>(`/library/settings?scope=show&feed=${encodeURIComponent(saved.episode.feed)}`);
         if(!stopped)setDestination(settings.destination||null);
@@ -96,6 +101,12 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",clip
     {error&&<button onClick={()=>location.reload()}>Reload episode</button>}</section>;
   const canStart=!job.show_profile?.rights_confirmed&&!rights;
   const needsPreparation=!job.source||!job.cues.length;
+  function chooseOutput(next:EpisodeOutput){
+    setOutput(next);setNotice("");setDownload("");
+    const params=new URLSearchParams(location.hash.slice(1));params.set("episode",id);params.set("output",next);
+    if(next!=="reels")params.delete("clip");
+    window.history.replaceState(null,"",`${location.pathname}${location.search}#${params}`);
+  }
   return <article className="episode-workspace">
     <button className="quiet back-link" disabled={busy} onClick={()=>void action(async()=>{
       await editor.flush();audio.current?.pause();onBack();
@@ -115,11 +126,19 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",clip
       })}>Discard browser draft and reload saved episode</button>
     </div>}
     <nav className="output-tabs" aria-label="Episode outputs">
-      <button aria-pressed={output==="episode"} onClick={()=>setOutput("episode")}>Full episode <small>YouTube / 16:9</small></button>
-      <button aria-pressed={output==="reels"} onClick={()=>setOutput("reels")}>Reels <small>Instagram / 9:16 export</small>
+      <button aria-pressed={output==="episode"} onClick={()=>chooseOutput("episode")}>Full episode <small>YouTube / 16:9</small></button>
+      <button aria-pressed={output==="reels"} onClick={()=>chooseOutput("reels")}>Reels <small>Instagram / 9:16 export</small>
         <span className="count">{job.clips.filter(clip=>!clip.rejected).length}</span></button>
+      <button aria-pressed={output==="camera"} onClick={()=>chooseOutput("camera")}>Camera edition <small>Optional / 16:9</small></button>
     </nav>
-    {output==="reels"?<Suspense fallback={<p role="status">Opening Reels...</p>}><ReelsPanel job={job} busy={busy}
+    {output==="camera"?<Suspense fallback={<p role="status">Opening camera edition…</p>}>
+      <CameraEdition job={job} rows={rows} busy={busy} outdated={editor.dirty||editor.saving||editor.failed} destination={destination}
+        action={action} flush={editor.flush} refresh={refresh} task={cameraTask} setTask={setCameraTask}
+        onPrepare={()=>chooseOutput("episode")} onAttached={next=>{
+          if(next===id)void refresh().catch(error=>setError(errorText(error)));else onOpenCamera(next);
+        }}/>
+      <button className="quiet" aria-expanded={history} onClick={()=>setHistory(!history)}>Rendered version history</button>
+    </Suspense>:output==="reels"?<Suspense fallback={<p role="status">Opening Reels...</p>}><ReelsPanel job={job} busy={busy}
       action={action} flush={editor.flush} receive={editor.receive}/></Suspense>:<div className="workspace-grid">
       <div>
         {final&&review&&<section className="panel full-review"><h2>Review exact full video</h2>
@@ -213,7 +232,7 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",clip
         <button className="quiet" aria-expanded={history} onClick={()=>setHistory(!history)}>Rendered version history</button>
       </aside>
     </div>}
-    {adjust&&<Suspense fallback={<p>Loading adjustments...</p>}><div className="panel">
+    {adjust&&output==="episode"&&<Suspense fallback={<p>Loading adjustments...</p>}><div className="panel">
       <label>Episode title<input value={job.title} maxLength={200} disabled={!editable||busy}
         onChange={event=>editor.change({title:event.target.value})}/></label>
       <ProductionSettings scope="episode" feed={job.episode.feed} job={job} beforeSave={editor.flush} onChange={refresh}/>
@@ -222,7 +241,8 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",clip
     </div></Suspense>}
     {history&&<section className="panel"><h2>Preserved rendered history</h2>
       <p className="muted">Older files remain unchanged. A saved approval does not make an old or stale file current.</p>
-      {job.artifacts?.map(artifact=><details key={artifact.id}><summary>{artifact.snapshot.output_id==="episode"?"Full episode":"Reel"}
+      {job.artifacts?.map(artifact=><details key={artifact.id}><summary>{artifact.snapshot.output_id==="camera"?"Camera edition":
+        artifact.snapshot.output_id==="episode"?"Full episode (waveform)":"Reel"}
         {" · "}{artifact.sample?"Sample":artifact.decision}{" · "}{artifact.stale?"out of date":"current"}
         {" · "}{time(artifact.snapshot.start_us)}–{time(artifact.snapshot.end_us)}</summary>
         <a href={`/api/artifacts/${artifact.id}/video.mp4`} target="_blank" rel="noreferrer">Open this preserved video</a>

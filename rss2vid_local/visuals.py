@@ -243,7 +243,7 @@ def title_layout(snap: dict, geometry: dict):
 
 
 def draw_episode_header(draw,snap,width,height,scale,foreground):
-    if snap["output_id"] != "episode":
+    if snap["output_id"] not in ("episode", "camera"):
         return width*.90
     from .catalog import header
     text = snap.get("episode_header") or header(snap)
@@ -274,11 +274,11 @@ def plate_image(snap: dict, geometry: dict, assets: Path, logo: Path | None, at_
             image.paste(artwork, (show_x, show_y), artwork)
         show_x += round(width * .10)
     header_left = (draw_episode_header(draw,snap,width,height,scale,fg)
-                   if not geometry["vertical"] and snap["output_id"]=="episode" else None)
+                   if not geometry["vertical"] and snap["output_id"] in ("episode", "camera") else None)
     show_width = header_left-show_x-width*.035 if header_left is not None else width*.65
     draw_lines(draw, lines(snap["brand"]["show"].upper(), small, round(show_width)),
                show_x, show_y, small, accent)
-    if not geometry["vertical"] and snap["output_id"] != "episode":
+    if not geometry["vertical"] and snap["output_id"] not in ("episode", "camera"):
         draw.text((round(width*.77),show_y),"CLIP",font=small,fill=fg)
     tx, ty, tw = geometry["title"]
     title_font, title_lines = title_layout(snap, geometry)

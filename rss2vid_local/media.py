@@ -111,6 +111,13 @@ def validate_rendered_streams(info: dict, width: int, height: int, duration: flo
         raise ValueError("Audio/video start-time drift exceeds 100 ms")
 
 
+def camera_fit(width: int, height: int) -> str:
+    # FFmpeg autorotates at decode; use display aspect ratio for non-square pixels.
+    return (f"scale=w='max(2,trunc(min({width},{height}*dar)/2)*2)':"
+            f"h='max(2,trunc(min({height},{width}/dar)/2)*2)',setsar=1,"
+            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2")
+
+
 def wrapped(text: str, font, max_width: int) -> list[str]:
     lines, line = [], ""
     draw = ImageDraw.Draw(Image.new("RGB", (1, 1)))
@@ -218,7 +225,7 @@ def plate(directory: Path, snap: dict, width: int, height: int, logo_path: Path 
         raise ValueError("Title exceeds three safe-area lines; shorten it")
     draw.multiline_text((x, round(height * .23)), "\n".join(titles), font=font,
                         fill="#ffffff", spacing=10)
-    if snap["output_id"] == "episode":
+    if snap["output_id"] in ("episode", "camera"):
         from .visuals import draw_episode_header
         draw_episode_header(draw,snap,width,height,width/1920,"#ffffff")
     image.save(directory / "plate.png")
@@ -237,11 +244,18 @@ def render(store, job: dict, snap: dict, progress) -> dict:
     tools = capabilities()
     if json.dumps(tools, sort_keys=True) != snap["tools"]:
         raise ValueError("Media tool/font versions changed; prepare source again before rendering")
-    vertical = snap["output_id"] != "episode"
+    camera = snap.get("camera")
+    if camera:
+        from .camera import resolve_file
+        recording, _ = resolve_file(store, job["id"], camera["recording_id"])
+    vertical = snap["output_id"] not in ("episode", "camera")
     width, height = (1080, 1920) if vertical else (1920, 1080)
     if snap["sample"]:
         width, height = width // 2, height // 2
     duration = (snap["end_us"] - snap["start_us"]) / 1e6
+    coverage = ([(max(snap["start_us"], s["start_us"]), min(snap["end_us"], s["end_us"]))
+                 for s in camera["spans"]] if camera else [])
+    footage_only = coverage == [(snap["start_us"], snap["end_us"])]
     root = store.job_dir(job["id"]) / "outputs"
     root.mkdir(exist_ok=True)
     final = root / render_key(snap)
@@ -305,7 +319,7 @@ def render(store, job: dict, snap: dict, progress) -> dict:
         wave_filter += (f",scale={wave_w}:{wave_h}:flags=neighbor,format=rgba,"
                         "geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(lt(mod(X,12),2),alpha(X,Y),0)'")
     # Separate waveform decoding avoids shared audio/video framesync stalls at EOF.
-    if wave_enabled:
+    if wave_enabled and not footage_only:
         command(["ffmpeg", "-nostdin", "-v", "error", "-y", "-protocol_whitelist", "file,pipe",
                  "-i", str(audio_source), "-filter_complex", f"[0:a:0]{wave_filter}[wave]",
                  "-map", "[wave]", "-an", "-c:v", "ffv1", "-t", str(duration), "wave.mkv"],
@@ -326,11 +340,39 @@ def render(store, job: dict, snap: dict, progress) -> dict:
         filters += (f"[1:v][2:v]overlay=x={wave_x}:y={wave_y}:eof_action=repeat[base];"
                     if wave_enabled else "[1:v]null[base];")
         filters += "[base]subtitles=captions.ass:fontsdir=fonts[vout]"
-    for name in (("plate.png",) if geometry else ("plate.png", "accent.png", "progress.png")):
-        args += ["-loop", "1", "-framerate", "30", "-t", str(duration), "-i", name]
-    if wave_enabled:
-        args += ["-i", "wave.mkv"]
-    args += ["-filter_complex", filters, "-map", "[vout]", "-map", "[aout]",
+    if footage_only:
+        filters = (f"[0:a:0]atrim=start={audio_start/1e6}:end={audio_end/1e6},"
+                   f"asetpts=PTS-STARTPTS,aresample=48000[aout];color=s={width}x{height}:r=30:d={duration}[vout]")
+    else:
+        for name in (("plate.png",) if geometry else ("plate.png", "accent.png", "progress.png")):
+            args += ["-loop", "1", "-framerate", "30", "-t", str(duration), "-i", name]
+        if wave_enabled:
+            args += ["-i", "wave.mkv"]
+    if camera:
+        begin, end = coverage[0][0], coverage[-1][1]
+        delay = (begin - snap["start_us"]) / 1e6
+        rate = 1 + camera.get("rate_ppm", 0) / 1e6
+        index = args.count("-i")
+        args += ["-ss", f"{max(0, begin * rate + camera['offset_us']) / 1e6:.6f}",
+                 "-t", f"{(end - begin) * rate / 1e6:.6f}",
+                 "-protocol_whitelist", "file", "-format_whitelist", "mov", "-threads", "2", "-i", str(recording)]
+        header = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(header)
+        font = ImageFont.truetype(str(FONT), round(28 * width / 1920))
+        at = (round(width * .90), round(height * .055))
+        draw.text(at, snap["episode_header"], font=font, anchor="ra", fill="white",
+                  stroke_width=max(1, round(width / 960)), stroke_fill="black")
+        header.save(temp / "camera-header.png")
+        args += ["-i", "camera-header.png"]
+        filters += (f";[{index}:v:0]setpts=PTS/{rate:.9f},fps=30:start_time=0,{camera_fit(width, height)},"
+                    "tpad=stop_mode=clone:stop_duration=0.04[fit];"
+                    f"[fit][{index+1}:v]overlay=eof_action=repeat,setpts=PTS+{delay}/TB")
+        if cues:
+            filters += ",subtitles=captions.srt:fontsdir=fonts:force_style='Fontname=Noto Sans,Fontsize=16'"
+        visible = "+".join(f"gte(t,{(a-snap['start_us'])/1e6})*lt(t,{(b-snap['start_us'])/1e6})" for a,b in coverage)
+        filters += f"[footage];[vout][footage]overlay=eof_action=pass:repeatlast=0:enable='{visible}'[cameraout]"
+        args += ["-map_metadata", "-1", "-map_chapters", "-1"]
+    args += ["-filter_complex", filters, "-map", "[cameraout]" if camera else "[vout]", "-map", "[aout]",
              "-t", str(duration), "-r", "30", "-c:v", "libx264", "-crf", "20",
              "-preset", "medium", "-threads", "4", "-pix_fmt", "yuv420p",
              "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart",
@@ -366,12 +408,14 @@ def render(store, job: dict, snap: dict, progress) -> dict:
             process.wait()
     if process.returncode:
         raise ValueError("FFmpeg render failed: " + log.read_text(encoding="utf-8")[-1800:])
+    if camera:
+        resolve_file(store, job["id"], camera["recording_id"])
     info = probe(temp / "video.mp4")
     validate_rendered_streams(info, width, height, duration)
     command(["ffmpeg", "-v", "error", "-i", str(temp / "video.mp4"), "-frames:v", "1",
              "-y", str(temp / "preview.png")])
     for name in ("plate.png", "accent.png", "progress.png", "render-progress", "ffmpeg.log", "wave.mkv",
-                 "render-audio.wav"):
+                 "render-audio.wav", "camera-header.png"):
         (temp / name).unlink(missing_ok=True)
     shutil.rmtree(font_dir)
     hashes = {p.name: file_hash(p) for p in temp.iterdir() if p.is_file()}

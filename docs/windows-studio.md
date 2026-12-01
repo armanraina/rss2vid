@@ -102,6 +102,46 @@ another, run two instances on the same data, or move just the model files. Remov
 extracted application does not remove this data. Interrupted jobs may need an explicit retry.
 Budget at least 8 GB RAM and 10 GB free working disk; long recordings require more.
 
+### Optional camera edition
+
+1. In the saved podcast library, choose **Add camera recording** and select a
+   local MOV/MP4 on this computer. Studio reads its metadata and small identity
+   samples in place, not a browser upload or a second copy of the movie. Compare
+   the suggested titles and reasons, or choose any episode of this show manually,
+   then **Attach to selected episode**. A capture date without a timezone is not
+   used to infer an instant. Capture and publication times are never a sync offset.
+2. Prepare the episode's original RSS source if necessary, then **Auto-sync
+   camera**. Local analysis compares the scratch mic with the **original** RSS
+   audio, not its cleaned version. A verified interval is displayed in RSS
+   seconds; a positive offset means the same sound occurs later on the camera
+   clock. Check sync at more than one position with **Render camera preview**.
+3. If the match is weak, check the episode and scratch mic. In **Check sync
+   manually**, enter the times of the same spoken moment on each clock and play
+   a temporary camera-picture/RSS-audio check. Retry with that offset as a search
+   hint. It does not override verification. Only intervals with supporting
+   audio evidence use camera footage. Studio starts with a single offset; it can
+   correct a small, steady clock difference (up to 1,500 parts per million) if
+   at least three widely separated matches predict each other within 50 ms.
+   It does not splice internal edits or generate a camera file with no match.
+   Excessive or inconsistent drift may need a corrected source.
+4. **Render full camera edition** keeps the full RSS timeline and its selected
+   audio cleanup. The output contains one RSS soundtrack, never the camera mic.
+   Matching passages (including live reads/ads) retain camera picture;
+   uncovered passages use the episode's regular visuals. Camera-only preroll
+   and postroll are omitted. The landscape file respects the recorded
+   orientation and uses Studio's normal 30 fps output.
+5. Watch and approve that exact camera final to export it or manually confirm
+   a YouTube upload. These reviews are separate from **Full episode** (waveform)
+   and **Reels**. Batch preparation and scheduled private delivery do **not**
+   produce or upload a second camera edition.
+
+Keep the original disk available. If a recording moves, reconnect its disk or
+select it again using **Replace camera recording**. Studio checks the file
+identity, size, modification time and sampled bytes. A different file, including
+a new copy on another disk, needs a new sync and review; older rendered files
+remain in history. **Remove camera recording** forgets the episode link, not
+the source file. None of these actions invalidate a waveform or Reel approval.
+
 ### Independent Reels
 
 The episode has distinct **Full episode / YouTube / 16:9** and

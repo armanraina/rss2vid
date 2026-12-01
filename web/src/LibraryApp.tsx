@@ -1,6 +1,7 @@
 import {lazy,Suspense,useEffect,useRef,useState} from "react";
 import {api,post,ShowProfile,Status,time} from "./types";
-import {Channel,errorText,Library,LibraryEpisode,LibraryStatus,nextAction,Production,ShowArtwork,statusLabel} from "./libraryTypes";
+import {Channel,EpisodeOutput,errorText,Library,LibraryEpisode,LibraryStatus,nextAction,Production,ShowArtwork,statusLabel} from "./libraryTypes";
+import CameraPicker from "./CameraPicker";
 
 const EpisodeWorkspace=lazy(()=>import("./EpisodeWorkspace"));
 const ProductionSettings=lazy(()=>import("./ProductionSettings"));
@@ -10,8 +11,9 @@ type PrivateSelection={channel:Channel;count:number;selection_key:string;
   eligible:{job_id:string;artifact_id:string;title:string;version:string}[];
   excluded:{job_id:string;reason:string}[]};
 
-function initialEpisode(){const params=new URLSearchParams(location.hash.slice(1)),id=params.get("episode");
-  return id&&/^[a-f0-9]{32}$/.test(id)?{id,output:params.get("output")==="reels"?"reels" as const:"episode" as const,
+function initialEpisode(){const params=new URLSearchParams(location.hash.slice(1)),id=params.get("episode"),selected=params.get("output");
+  const output:EpisodeOutput=selected==="reels"||selected==="camera"?selected:"episode";
+  return id&&/^[a-f0-9]{32}$/.test(id)?{id,output,
     clip:params.get("clip")||undefined}:null;}
 
 export default function LibraryApp(){
@@ -68,7 +70,7 @@ export default function LibraryApp(){
   const selection=allRows.filter(row=>selected.includes(row.identity));
   async function action(work:()=>Promise<void>){setBusy(true);setError("");setNotice("");
     try{await work();}catch(error){setError(errorText(error));}finally{setBusy(false);}}
-  function open(id:string,output:"episode"|"reels"="episode",clip?:string){
+  function open(id:string,output:EpisodeOutput="episode",clip?:string){
     setEpisode({id,output,clip});setPrepare(false);
     history.replaceState(null,"",`${location.pathname}${location.search}#episode=${id}&output=${output}${clip?`&clip=${clip}`:""}`);
     window.scrollTo({top:0});
@@ -101,6 +103,7 @@ export default function LibraryApp(){
         {!episode&&<button className="quiet" aria-pressed={tab==="defaults"} onClick={()=>setTab(tab==="defaults"?"episodes":"defaults")}>App defaults</button>}</div></header>
     <main className="library-main">
       {episode?<Suspense fallback={<p role="status">Opening episode workspace...</p>}><EpisodeWorkspace key={episode.id} id={episode.id} initialOutput={episode.output} clipId={episode.clip}
+        rows={allRows} onFeed={setFeed} onOpenCamera={id=>open(id,"camera")}
         status={status} onBack={()=>{setEpisode(null);history.replaceState(null,"",location.pathname+location.search);void refresh().catch(error=>setLoadError(errorText(error)));}}/>
       </Suspense>:
       <>
@@ -152,8 +155,9 @@ export default function LibraryApp(){
           tab==="people"&&feed?<ShowPeople key={feed} feed={feed}/>:
           tab==="reels"?<ReelInbox onOpen={(id,clip)=>open(id,"reels",clip)}/>:<>
             <div className="section-heading library-heading"><div><h2>Episodes</h2><p className="muted">
-              One recording, two independent outputs. Prepare locally, then choose what leaves Studio.</p></div>
+              Prepare the waveform edition, Reels, or an optional camera edition. Each is reviewed separately.</p></div>
               <span className="badge">{allRows.length} saved episodes</span></div>
+            {show&&<CameraPicker key={feed} feed={feed} rows={allRows} disabled={busy} action={action} onAttached={id=>open(id,"camera")}/>}
             <div className="library-filters" aria-label="Filter episodes">
               {[["all","All"],["attention",`Needs attention ${counts.attention}`],["review",`Ready to review ${counts.review}`],
                 ["preparing","In progress"],["uploaded",`Uploaded ${counts.uploaded}`]].map(([value,label])=>

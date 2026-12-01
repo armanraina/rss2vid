@@ -33,7 +33,7 @@ class Selection(Contract):
 
 
 class RenderRequest(Contract):
-    output_id: str = Field(default="episode", pattern=r"^(episode|[a-f0-9]{32})$")
+    output_id: str = Field(default="episode", pattern=r"^(episode|camera|[a-f0-9]{32})$")
     sample: bool = False
     revision: int = Field(ge=0)
     sample_start_us: int | None = Field(default=None, ge=0, strict=True)
@@ -129,6 +129,8 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
     app.include_router(youtube_router(store))
     from .library_routes import library_router
     app.include_router(library_router(store))
+    from .camera_routes import camera_router
+    app.include_router(camera_router(store))
     from .reels_routes import reels_router
     app.include_router(reels_router(store))
     from .host_routes import hosts_router
@@ -276,7 +278,7 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
         return get_job(job_id)
 
     @app.get("/api/jobs/{job_id}/sample-window")
-    def default_sample(job_id: str, output_id: str = Query("episode", pattern=r"^(episode|[a-f0-9]{32})$")):
+    def default_sample(job_id: str, output_id: str = Query("episode", pattern=r"^(episode|camera|[a-f0-9]{32})$")):
         start, end = sample_window(store.get(job_id), output_id)
         return {"start_us": start, "end_us": end}
 
@@ -480,7 +482,7 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
             raise Conflict("Save/reload edits before rendering")
         if not payload.sample and (payload.sample_start_us is not None or payload.sample_duration_us != 10_000_000):
             raise ValueError("Sample controls cannot change a final output range")
-        if payload.output_id != "episode":
+        if payload.output_id not in ("episode", "camera"):
             clip = next((c for c in job["clips"] if c["id"] == payload.output_id), None)
             if not clip or not clip["selected"] or clip["rejected"]:
                 raise ValueError("Select a non-rejected clip before rendering")

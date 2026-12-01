@@ -118,7 +118,7 @@ def library_router(store):
     @router.post("/jobs/{job_id}/export")
     def export_full(job_id: str,payload: FullExport):
         artifact = store.artifact(payload.artifact_id)
-        if artifact["job_id"]!=job_id or artifact["snapshot"]["output_id"]!="episode":
+        if artifact["job_id"]!=job_id or artifact["snapshot"]["output_id"] not in ("episode","camera"):
             raise ValueError("Choose this episode's exact reviewed full video")
         directory = store.export(job_id,artifact_id=artifact["id"])
         return {"directory":str(directory),"download_url":f"/api/artifacts/{artifact['id']}/video.mp4"}

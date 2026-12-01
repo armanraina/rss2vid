@@ -16,7 +16,7 @@ def relative_cues(cues: list[Cue], start: int, end: int) -> list[Cue]:
 
 
 def output_range(job: dict, output_id: str) -> tuple[int, int, str]:
-    if output_id == "episode":
+    if output_id in ("episode", "camera"):
         return 0, job["duration_us"], job["title"]
     clip = next((c for c in job["clips"] if c["id"] == output_id), None)
     if not clip:
@@ -27,6 +27,11 @@ def output_range(job: dict, output_id: str) -> tuple[int, int, str]:
 def sample_window(job: dict, output_id: str, start_us: int | None = None,
                   duration_us: int = 10_000_000) -> tuple[int, int]:
     lower, upper, _ = output_range(job, output_id)
+    if output_id == "camera" and start_us is None:
+        alignment = job.get("camera", {}).get("alignment")
+        if not alignment:
+            raise ValueError("Verify camera sync before choosing a camera preview.")
+        start_us = alignment["start_us"]
     if start_us is None:
         cues = [c for c in job["cues"] if c["text"].strip() and not re.fullmatch(
             r"\[(music|silence|noise|applause)\]", c["text"].strip(), re.I)]
@@ -54,6 +59,11 @@ def snapshot(job: dict, output_id: str, sample: bool, sample_start_us: int | Non
     if not job["source_hash"] or not job["duration_us"]:
         raise ValueError("Download/probe the source before rendering")
     start, end, title = output_range(job, output_id)
+    if output_id == "camera":
+        camera = job.get("camera", {})
+        sync = camera.get("alignment")
+        if not sync or camera.get("state") != "ready" or sync["source_hash"] != job["source_hash"]:
+            raise ValueError("Select the camera recording and verify audio alignment before rendering a camera edition.")
     if sample:
         start, end = sample_window(job, output_id, sample_start_us, sample_duration_us)
     cues = relative_cues([Cue(**c) for c in job["cues"]], start, end)
@@ -71,11 +81,11 @@ def snapshot(job: dict, output_id: str, sample: bool, sample_start_us: int | Non
         result["brand"] = {key: job["brand"][key] for key in ("show", "logo")}
         from .models import podcast_episode_number
         result["episode_number"] = (podcast_episode_number(job.get("episode",{}).get("episode_number"))
-                                    if output_id == "episode" else None)
+                                    if output_id in ("episode", "camera") else None)
         result["profile"] = "h264-crf20-medium-aac192k-48k-30fps-photos-v5-photo-main-grid-rss-episode"
         if result["scene"]["settings"]["waveform"]:
             result["profile"] += "-speech-peaks-v1"
-    if output_id == "episode":
+    if output_id in ("episode", "camera"):
         from .catalog import header
         from .models import podcast_episode_number
         episode = job.get("episode",{})
@@ -84,6 +94,15 @@ def snapshot(job: dict, output_id: str, sample: bool, sample_start_us: int | Non
                       episode_number_source=episode.get("episode_number_source"),
                       episode_header=header(episode))
         result["profile"] += "-catalog-date-v1"
+    if output_id == "camera":
+        spans = sync.get("spans", [{"start_us": sync["start_us"], "end_us": sync["end_us"]}])
+        covered = [s for s in spans if max(start, s["start_us"]) < min(end, s["end_us"])]
+        if not covered or (sample and not any(s["start_us"] <= start < s["end_us"] for s in covered)):
+            raise ValueError("Choose a preview inside the verified camera coverage.")
+        result["camera"] = {"recording_id": camera["recording"]["id"],
+                            "offset_us": sync["offset_us"], "spans": covered,
+                            "rate_ppm": sync.get("rate_ppm", 0)}
+        result["profile"] += "-verified-camera-v1"
     from .audio import LIGHT_PROFILE, effective_mode
     if effective_mode(job) == "light":
         result["audio"] = {"mode": "light", "profile": LIGHT_PROFILE}

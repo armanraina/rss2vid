@@ -12,6 +12,12 @@ only if you want to send reviewed videos or explicitly enroll a feed for private
 Only explicitly approved, current, checksum-verified files can be copied by the
 approved-export action. Changing video inputs makes older versions stale.
 
+Have camera footage too? **Add camera recording** in the podcast library links a
+local MOV/MP4 without copying or uploading it. Confirm the suggested episode,
+then verify sync in **Camera edition**. This creates a second landscape output
+with RSS audio; your regular waveform edition and Reels stay available.
+[Camera matching, manual sync checks, and moved-file recovery](docs/windows-studio.md#optional-camera-edition).
+
 ### Setup (Windows / Python 3.11)
 
 **Windows desktop users:** [Extract and launch the standalone Studio](docs/windows-studio.md).

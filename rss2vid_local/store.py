@@ -65,6 +65,11 @@ class Store:
                 CREATE TABLE IF NOT EXISTS show_destinations(
                     feed TEXT PRIMARY KEY, revision INTEGER NOT NULL,
                     channel_id TEXT NOT NULL, channel_title TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS camera_recordings(
+                    id TEXT PRIMARY KEY, feed TEXT NOT NULL, path TEXT NOT NULL,
+                    identity TEXT NOT NULL, info TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS camera_links(
+                    job_id TEXT PRIMARY KEY, recording_id TEXT NOT NULL, alignment TEXT);
             """)
             db.execute("INSERT OR IGNORE INTO show_audio VALUES(?,0,'light')", (SHOW_FEED,))
 
@@ -147,7 +152,12 @@ class Store:
             row = db.execute("SELECT data FROM jobs WHERE id=?", (job_id,)).fetchone()
             if not row:
                 raise KeyError("Job not found")
-            return self._audio_job(db, json.loads(row["data"]))
+            value = self._audio_job(db, json.loads(row["data"]))
+            from .camera import describe, linked
+            recording = linked(db, job_id)
+            if recording:
+                value["camera"] = describe(recording, value["source_hash"])
+            return value
 
     def list(self) -> list[dict]:
         with self.connection() as db:
@@ -179,7 +189,7 @@ class Store:
             if job.get("audio_mode","inherit")!="inherit":
                 overrides["audio_mode"] = job["audio_mode"]
             job = {**job,"settings_overrides":overrides}
-        stored = {key: value for key, value in job.items() if key not in ("audio_settings","settings_info")}
+        stored = {key: value for key, value in job.items() if key not in ("audio_settings","settings_info","camera")}
         with self.connection() as db:
             db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(stored), job["id"]))
 
@@ -356,6 +366,10 @@ class Store:
         return next(a for a in self.artifacts(row["job_id"]) if a["id"] == artifact_id)
 
     def verified_dir(self, artifact: dict) -> Path:
+        camera = artifact.get("snapshot", {}).get("camera")
+        if camera:
+            from .camera import resolve_file
+            resolve_file(self, artifact["job_id"], camera["recording_id"])
         path = self.job_dir(artifact["job_id"]) / artifact["directory"]
         for name, expected in artifact["hashes"].items():
             file = path / name

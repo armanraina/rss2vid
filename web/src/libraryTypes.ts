@@ -1,6 +1,7 @@
 import {Numbering} from "./types";
 
 export type LibraryStatus="new"|"preparing"|"held"|"review"|"ready"|"uploading"|"uploaded"|"failed";
+export type EpisodeOutput="episode"|"reels"|"camera";
 export type Channel={id:string;title:string};
 export type Destination={revision:number;channel_id:string;channel_title:string};
 export type LibraryEpisode={identity:string;feed:string;job_id:string|null;title:string;date:string|null;
