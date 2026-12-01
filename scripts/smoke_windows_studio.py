@@ -176,10 +176,12 @@ def main():
                 subprocess.run([python, "-c", """
 import json, sys
 from pathlib import Path
+from rss2vid_local.catalog import remember
 from rss2vid_local.store import Store
 from rss2vid_local.media import capabilities, probe
 from rss2vid_local.models import file_hash
 s = Store(Path(sys.argv[1])); j = s.get(sys.argv[2]); p = s.job_dir(j['id']) / 'fixture.wav'
+remember(s, j['episode']['feed'], {'episodes': [j['episode']]})
 j.update(source=p.name, source_hash=file_hash(p), duration_us=probe(p)['duration_us'],
          tool_signature=json.dumps(capabilities(), sort_keys=True), stage='Downloaded')
 s.save_pipeline(j)
@@ -199,8 +201,23 @@ s.save_pipeline(j)
                 job = complete("/prepare/transcribe")
                 assert job["cues"] and job["asr"]["compute_type"] == "int8"
                 job = complete("/speakers/detect", {"revision": job["revision"]})
+                # A detected voice is not an identified person. Explicitly exclude our
+                # synthetic narration from portraits before asking for a full render.
+                assert not job["speaker_readiness"]["ready"], "Expected the test narration to require review"
+                try:
+                    api(job_url + "/render", "POST", {"revision": job["revision"]})
+                except urllib.error.HTTPError as error:
+                    assert error.code == 400 and "Speaker review required" in json.load(error)["detail"]
+                else:
+                    raise AssertionError("Final render accepted unresolved narration")
                 job["cues"][0]["text"] = "Original packaging verification caption."
-                job = api(job_url, "PATCH", {"revision": job["revision"], "cues": job["cues"]})
+                job = api(job_url, "PATCH", {"revision": job["revision"], "cues": job["cues"],
+                                              "speakers": [{**s, "not_main": True} for s in job["speakers"]]})
+                if any(not g["speaker_id"] for g in job["speaker_readiness"]["unresolved"]):
+                    api(f"/api/library/jobs/{job['id']}/unclustered", "POST",
+                        {"revision": job["revision"], "not_main": True})
+                    job = api(job_url)
+                assert job["speaker_readiness"]["ready"]
                 job = complete("/render", {"revision": job["revision"], "output_id": "episode"})
                 artifact, = job["artifacts"]
                 output = f"/api/artifacts/{artifact['id']}"
@@ -208,7 +225,8 @@ s.save_pipeline(j)
                 video = raw(output + "/video.mp4")
                 assert video[4:8] == b"ftyp"
                 api(output + "/decision", "POST", {"decision": "approved", "note": "Fixture only"})
-                exported = Path(api(job_url + "/export", "POST")["directory"])
+                exported = Path(api(f"/api/library/jobs/{job['id']}/export", "POST",
+                                    {"artifact_id": artifact["id"]})["directory"])
                 copy, = exported.rglob("video.mp4")
                 assert hashlib.sha256(video).digest() == hashlib.sha256(copy.read_bytes()).digest()
                 print(f"Offline CPU ASR: {len(job['cues'])} cues; speaker analysis, edit, final render,"

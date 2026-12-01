@@ -6,14 +6,16 @@ const browser = await chromium.launch({executablePath, chromiumSandbox: true, ti
 try {
   const page = await browser.newPage();
   await page.goto(url);
-  const project = page.getByRole("button").filter({hasText: title});
+  const project = page.locator(".library-row").filter({has: page.getByRole("heading", {name: title, exact: true})});
   await expect(project).toBeVisible();
   if (mode === "video") {
-    await project.click();
-    await page.getByText("Fine tune look, audio, clips and review", {exact:true}).click();
-    await page.getByRole("tab", {name: /^review$/i}).click();
-    await expect.poll(() => page.locator(".artifacts video").first().evaluate(video => video.readyState))
+    await project.getByRole("button", {name: "Open approved video", exact: true}).click();
+    await page.getByRole("button", {name: "Watch full video", exact: true}).click();
+    const video = page.getByLabel("Current full episode video", {exact: true});
+    await expect.poll(() => video.evaluate(el => el.readyState))
       .toBeGreaterThan(0);
+    await video.evaluate(async el => { el.muted = true; await el.play(); });
+    await expect.poll(() => video.evaluate(el => el.currentTime)).toBeGreaterThan(.1);
   }
   console.log("Fresh browser displayed the saved job" + (mode === "video" ? " and decoded its video." : "."));
 } finally {
