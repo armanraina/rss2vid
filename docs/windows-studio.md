@@ -79,6 +79,12 @@ or noisy speech. Names, attendance frequency and anonymous IDs are never evidenc
 Disable reuse or remove a reference to stop it. Enabling does not scan old recordings,
 create upload approval or turn on a publishing policy. Unresolved substantial speech
 holds only that episode; listen and match a person/photo or mark **Not a main speaker**.
+People distinguishes current examples from missing or stale ones. For existing confirmed
+host assignments, choose the offered examples and **Save host voice examples for this
+podcast** once. Capture can reject unsuitable audio; it never learns from an inferred match.
+For an older already-prepared episode, expand **Check hosts in an older prepared episode**
+and deliberately compare that episode using the same saved permission. Merely opening
+an episode or People does not start comparisons or scan historical audio.
 The existing
 installed TitaNet model needs six seconds in two clean windows; changed microphones,
 remote calls, noise and new/absent guests can cause abstention. A small public two-voice

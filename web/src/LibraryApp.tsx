@@ -162,7 +162,7 @@ export default function LibraryApp(){
           {tab==="defaults"?<section className="panel"><ProductionSettings feed="" scope="app"/></section>:
           tab==="settings"&&feed?<section className="panel"><ProductionSettings key={feed} feed={feed}
             onChange={async()=>{await refresh();}}/></section>:
-          tab==="people"&&feed?<ShowPeople key={feed} feed={feed}/>:
+          tab==="people"&&feed?<ShowPeople key={feed} feed={feed} rows={allRows}/>:
           tab==="reels"?<ReelInbox onOpen={(id,clip)=>open(id,"reels",clip)}/>:<>
             <div className="section-heading library-heading"><h2>Episodes <small>{allRows.length}</small></h2>
               <button className="quiet" disabled={busy||!allRows.length} aria-pressed={selecting}
