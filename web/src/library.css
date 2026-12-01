@@ -36,6 +36,14 @@
 .library-row>button.quiet {font-size:12px;background:transparent;border-color:transparent;padding:7px 0}
 .library-row>.row-primary {justify-self:end;text-align:right}
 .library-row>.row-primary:hover {text-decoration:underline}
+.library-row {--episode-state-color:color-mix(in srgb,var(--cp-text-muted) 70%,var(--cp-text))}
+.library-row[data-status="held"] {--episode-state-color:color-mix(in srgb,var(--cp-warning) 50%,var(--cp-text))}
+.library-row[data-status="review"] {--episode-state-color:color-mix(in srgb,var(--cp-link) 85%,var(--cp-text))}
+.library-row[data-status="preparing"],.library-row[data-status="uploading"] {--episode-state-color:var(--cp-accent)}
+.library-row[data-status="ready"],.library-row[data-status="uploaded"] {--episode-state-color:color-mix(in srgb,var(--cp-success) 65%,var(--cp-text))}
+.library-row[data-status="failed"] {--episode-state-color:color-mix(in srgb,var(--cp-danger) 80%,var(--cp-text))}
+.library-row>button.row-primary {color:var(--episode-state-color);background:color-mix(in srgb,var(--episode-state-color) 7%,var(--cp-surface));padding:6px 10px}
+.library-row>button.row-primary:hover {background:color-mix(in srgb,var(--episode-state-color) 12%,var(--cp-surface))}
 .library-row>.row-more {width:32px;height:32px;display:grid;place-items:center}
 .row-more svg {width:20px;height:20px}
 .row-details {grid-column:1/-1;border-top:1px solid var(--cp-border);padding-top:12px;min-width:0;font-size:12px}

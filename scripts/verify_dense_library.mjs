@@ -19,7 +19,8 @@ try {
   const rows=Array.from({length:46},(_,index)=>{
     const status=statuses[index%statuses.length];
     return {...base,identity:`dense-${index}`,item_id:(index+1).toString(16).padStart(32,"0"),
-      job_id:status==="new"?null:base.job_id,status,episode_number:46-index,episode_header:`Episode ${46-index} · Nov 21, 2026`,
+      job_id:status==="new"?null:base.job_id,status,version_check_required:status==="review",
+      episode_number:46-index,episode_header:`Episode ${46-index} · Nov 21, 2026`,
       number_source:"local",duration_us:30*60e6,title:index<4?
         `Housing, public policy and the difficult choices facing growing cities — a deliberately long synthetic conversation ${index+1}`:
         `Synthetic conversation ${index+1}: A clear, readable episode title`,
@@ -69,6 +70,25 @@ try {
     await expect(list.locator('input[type="checkbox"]')).toHaveCount(0);
     await expect(list.locator(".row-message,.local-number,.episode-status")).toHaveCount(0);
     await expect(list.locator(".row-primary")).toHaveCount(46);
+    const colorChecks=[];
+    for(const theme of ["light","dark"]){
+      await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+      const colors=await articles.evaluateAll(rows=>{
+        const canvas=document.createElement("canvas"),context=canvas.getContext("2d");
+        function rgb(value){context.fillStyle=value;context.fillRect(0,0,1,1);return [...context.getImageData(0,0,1,1).data].slice(0,3);}
+        function luminance(channels){return channels.map(c=>c/255).map(c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4)
+          .reduce((sum,c,i)=>sum+c*[.2126,.7152,.0722][i],0);}
+        return rows.slice(0,9).map(row=>{
+          const button=row.querySelector(".row-primary"),style=getComputedStyle(button),text=rgb(style.color),background=rgb(style.backgroundColor);
+          const a=luminance(text),b=luminance(background);
+          return {status:row.dataset.status,text:button.textContent,color:text.join(","),contrast:(Math.max(a,b)+.05)/(Math.min(a,b)+.05)};
+        });
+      });
+      expect(colors.filter(color=>color.contrast<4.5)).toEqual([]);
+      expect(new Set(colors.map(color=>color.color)).size).toBeGreaterThanOrEqual(6);
+      colorChecks.push({theme,colors});
+    }
+    await page.evaluate(()=>document.documentElement.dataset.theme="light");
     await expect(articles.first().getByRole("heading")).toHaveText(rows[0].title);
     const layout=await articles.evaluateAll(rows=>rows.slice(0,6).map(row=>({
       height:row.getBoundingClientRect().height,actionX:row.querySelector(".row-primary").getBoundingClientRect().right,
@@ -135,7 +155,7 @@ try {
     await expect(list.locator('input[type="checkbox"]:checked')).toHaveCount(0);
     await page.getByRole("button",{name:"Done selecting episodes",exact:true}).click();
     expect(errors).toEqual([]);
-    const evidence={rows:46,default_checkboxes:0,one_quiet_primary_action_per_row:true,layout,
+    const evidence={rows:46,default_checkboxes:0,one_quiet_primary_action_per_row:true,layout,colorChecks,
       explicit_selection_only:true,filter_clears_hidden_selection:true,keyboard_details_and_escape:true,
       channel_confirmation_preserved:true,selection_changes_invalidate_transfer_review:true,
       recovery_calls:calls,narrow_full_titles:true,no_processing_or_upload:true,stored_data_changed:false,errors};

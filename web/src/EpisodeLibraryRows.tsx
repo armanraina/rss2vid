@@ -17,7 +17,7 @@ function EpisodeRow({row,selecting,selected,busy,onSelect,onOpen,onRecover,onAud
     <div className="row-title"><h3>{row.title}</h3>
       <p className="row-meta">{row.episode_header||"Publication date unavailable"}{row.duration_us>0?` · ${time(row.duration_us)}`:""}</p></div>
     <button className="quiet row-primary" disabled={busy} onClick={()=>onOpen(row)}>
-      {row.status==="held"?"Match voices":row.version_check_required?"Review saved video":nextAction[row.status]}</button>
+      {row.status==="held"?"Match voices":row.status==="review"&&row.version_check_required?"Review saved video":nextAction[row.status]}</button>
     <button className="quiet row-more" ref={more} aria-label={`Details and actions for ${row.title}`}
       aria-expanded={details} aria-controls={detailsId} onClick={()=>setDetails(!details)}>
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">
