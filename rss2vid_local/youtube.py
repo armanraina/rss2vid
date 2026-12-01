@@ -1,6 +1,6 @@
 """Transfer only verified render bytes, under manual or explicitly enrolled feed consent."""
 import base64
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import hashlib
 import json
 import os
@@ -40,6 +40,21 @@ def account_client(store):
         yield Accounts(store, client)
 
 
+def check_show_destination(store, feed, channel_id):
+    with store.connection() as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='show_destinations'").fetchone():
+            return  # Pre-settings stores have no saved show destination.
+    from .production import show_destination
+    saved = show_destination(store, feed)
+    if saved and saved["channel_id"] != channel_id:
+        raise Conflict("The selected channel does not match this show's saved destination. Review Show settings.")
+
+
+def _check_destination(store, artifact, channel_id):
+    if artifact["snapshot"]["output_id"] == "episode":
+        check_show_destination(store, store.get(artifact["job_id"])["episode"]["feed"], channel_id)
+
+
 def _approved(store, artifact_id, daily):
     a = store.artifact(artifact_id)
     if a["sample"] or a["stale"]:
@@ -66,26 +81,32 @@ def receipt(row):
     return {key: row[key] for key in ("id", "status", "sent", "total", "video_id", "message")}
 
 
-def _record(accounts, a, meta, grant, mode, consent):
-    checksum = a["hashes"]["video.mp4"]
-    path = accounts.store.verified_dir(a) / "video.mp4"
-    size = path.stat().st_size
+def verified_size(store, a):
+    size = (store.verified_dir(a) / "video.mp4").stat().st_size
     duration = a["snapshot"]["end_us"] - a["snapshot"]["start_us"]
     if not 0 < size <= 256 * 1024**3 or duration > 12 * 3600_000_000:
         raise ValueError("YouTube requires a nonempty video at most 256 GB and 12 hours")
+    return size
+
+
+def _record(accounts, a, meta, grant, mode, consent, *, transaction=None, size=None):
+    checksum = a["hashes"]["video.mp4"]
+    if size is None:
+        size = verified_size(accounts.store, a)
     spec = {"meta": meta.model_dump(), "artifact": a["id"], "key": a["key"], "hash": checksum,
             "review": digest(a["history"]), "mode": mode, "consent": consent}
     dedup = digest([meta.channel_id, checksum])
-    daily_item = digest([meta.channel_id, a["job_id"]]) if mode == "daily" else None
-    with accounts.store.connection() as db:
-        db.execute("BEGIN IMMEDIATE")
+    daily_item = digest([meta.channel_id, a["job_id"]]) if mode in ("daily", "reviewed_batch") else None
+    with nullcontext(transaction) if transaction is not None else accounts.store.connection() as db:
+        if transaction is None:
+            db.execute("BEGIN IMMEDIATE")
         if not db.execute("SELECT 1 FROM youtube_account WHERE generation=?", (grant["generation"],)).fetchone():
             raise Conflict("Connection changed; confirm this upload again")
         if daily_item and db.execute("SELECT 1 FROM youtube_transfers WHERE daily_item=? AND dedup<>?",
                                      (daily_item, dedup)).fetchone():
             raise Conflict("This episode already has a scheduled transfer for another version; check YouTube Studio")
         row = db.execute("SELECT * FROM youtube_transfers WHERE dedup=?", (dedup,)).fetchone()
-        if row and row["status"] == "manual_only" and mode == "manual":
+        if row and row["status"] == "manual_only" and mode in ("manual", "reviewed_batch"):
             db.execute("DELETE FROM youtube_transfers WHERE id=?", (row["id"],))
             row = None
         if row:
@@ -96,13 +117,15 @@ def _record(accounts, a, meta, grant, mode, consent):
                 return receipt(row)
             if previous == spec and grant["generation"] == row["generation"]:
                 return receipt(row)
-            editable = (previous["mode"] == mode == "manual" and grant["generation"] == row["generation"]
+            editable = (previous["mode"] in ("manual", "reviewed_batch") and mode == "manual"
+                        and grant["generation"] == row["generation"]
                         and not db.execute("SELECT 1 FROM tasks WHERE kind='youtube-upload' AND "
                                            "json_extract(input,'$.transfer_id')=? AND status IN ('queued','running')",
                                            (row["id"],)).fetchone())
             if editable and row["status"] == "ready" and not row["session"]:
                 db.execute("DELETE FROM youtube_transfers WHERE id=?", (row["id"],))
-            elif editable and row["status"] in ("paused", "transferring") and {**previous, "review":spec["review"]} == spec:
+            elif editable and row["status"] in ("paused", "transferring") and {
+                    **previous, "review":spec["review"], "mode":mode, "consent":consent} == spec:
                 # The human re-approved the identical version. Never replace metadata in a remote session.
                 db.execute("UPDATE youtube_transfers SET spec=? WHERE id=?",
                            (accounts.protect(json.dumps(spec).encode()), row["id"]))
@@ -121,6 +144,8 @@ def prepare(accounts, artifact_id, meta):
     if grant["channel"]["id"] != meta.channel_id:
         raise Conflict("Selected channel changed; review the destination again")
     a = _approved(accounts.store, artifact_id, False)
+    _check_full_voices(accounts.store, a)
+    _check_destination(accounts.store, a, meta.channel_id)
     path = accounts.store.verified_dir(a) / "video.mp4"
     accounts.confirm(f"Upload to YouTube as {meta.visibility.upper()}?\n\nChannel: {grant['channel']['title']} "
                      f"({meta.channel_id})\nVersion: {a['key'][:12]} | {path.stat().st_size:,} bytes\n"
@@ -130,6 +155,7 @@ def prepare(accounts, artifact_id, meta):
                      "to send this video and these details to Google.")
     if _approved(accounts.store, artifact_id, False)["history"] != a["history"]:
         raise Conflict("Review changed during confirmation. Review this version again.")
+    _check_destination(accounts.store, a, meta.channel_id)
     return _record(accounts, a, meta, grant, "manual", None)
 
 
@@ -166,6 +192,7 @@ def daily_authorization(accounts, feed_url, channel_id, made_for_kids):
         raise ValueError("Confirm the connected channel and audience")
     if urlsplit(feed_url).scheme != "https" or not urlsplit(feed_url).hostname:
         raise ValueError("Choose a saved HTTPS feed")
+    check_show_destination(accounts.store, feed_url, channel_id)
     accounts.confirm(f"Enable automatic PRIVATE uploads of NEW full episodes?\n\nFeed: {feed_url}\n"
                      f"Channel: {grant['channel']['title']} ({channel_id})\nMade for kids: "
                      f"{'Yes' if made_for_kids else 'No'}\nUse the episode title and no description. "
@@ -173,6 +200,7 @@ def daily_authorization(accounts, feed_url, channel_id, made_for_kids):
                      "Disable this feed to stop future transfers.")
     value = {"type": "rss2vid-daily-v1", "feed": feed_url, "channel": channel_id,
              "generation": grant["generation"], "kids": made_for_kids, "nonce": identifier()}
+    check_show_destination(accounts.store, feed_url, channel_id)
     return base64.urlsafe_b64encode(accounts.protect(json.dumps(value).encode())).decode()
 
 
@@ -190,10 +218,12 @@ def daily(accounts, artifact_id, authorization, still_enabled, progress):
         raise ValueError("Invalid daily enrollment; enable this feed again") from None
     grant = accounts.grant()
     a = _approved(accounts.store, artifact_id, True)
+    _check_full_voices(accounts.store, a)
     feed = accounts.store.get(a["job_id"])["episode"]["feed"]
     if (proof.get("type") != "rss2vid-daily-v1" or proof.get("feed") != feed
             or proof.get("channel") != grant["channel"]["id"] or proof.get("generation") != grant["generation"]):
         raise ValueError("Daily authorization is for a different feed or channel; re-enroll explicitly")
+    check_show_destination(accounts.store, feed, grant["channel"]["id"])
     title = a["snapshot"]["title"].replace("<", "").replace(">", "").strip()[:100]
     meta = UploadDetails(channel_id=proof["channel"], made_for_kids=proof["kids"], title=title)
     intent = _record(accounts, a, meta, grant, "daily", proof["nonce"])
@@ -203,6 +233,14 @@ def daily(accounts, artifact_id, authorization, still_enabled, progress):
 def upload_daily(store, artifact_id: str, authorization: str, still_enabled, progress) -> dict:
     with account_client(store) as accounts:
         return daily(accounts, artifact_id, authorization, still_enabled, progress)
+
+
+def _check_full_voices(store, a, *, require_ready=False):
+    if a["snapshot"]["output_id"] == "episode":
+        from .readiness import speaker_readiness
+        state = speaker_readiness(store.get(a["job_id"]))
+        if state["unresolved"] or require_ready and not state["ready"]:
+            raise Conflict("; ".join(state["reasons"]) or "Resolve this episode's speakers before upload")
 
 
 def _update(store, key, generation, **changes):
@@ -244,11 +282,14 @@ def transfer(accounts, key, progress, *, daily_enabled=None):
             return receipt(row)
         if row["status"] in ("starting", "check_studio"):
             raise Conflict("Previous upload outcome is unknown. Check YouTube Studio; not starting another insert.")
+        if row["status"] == "manual_only":
+            raise Conflict("This transfer no longer has consent. Review and confirm a new upload.")
         generation = row["generation"]
         spec = json.loads(accounts.unprotect(row["spec"]))
         meta = UploadDetails(**spec["meta"])
         scheduled = spec["mode"] == "daily"
-        if scheduled != (daily_enabled is not None) or (scheduled and meta.visibility != "private"):
+        reviewed_batch = spec["mode"] == "reviewed_batch"
+        if scheduled != (daily_enabled is not None) or ((scheduled or reviewed_batch) and meta.visibility != "private"):
             raise ValueError("Transfer consent does not match this operation")
 
         def guard():
@@ -258,12 +299,25 @@ def transfer(accounts, key, progress, *, daily_enabled=None):
             if grant["generation"] != generation or grant["channel"]["id"] != meta.channel_id:
                 raise ValueError("YouTube channel changed")
             a = _approved(store, spec["artifact"], scheduled)
+            _check_destination(store, a, meta.channel_id)
+            if reviewed_batch and a["snapshot"]["output_id"] != "episode":
+                raise ValueError("Reviewed batch consent permits only full episodes")
+            _check_full_voices(store, a, require_ready=reviewed_batch)
             if (a["key"] != spec["key"] or a["hashes"]["video.mp4"] != spec["hash"]
                     or digest(a["history"]) != spec["review"]):
                 raise ValueError("Review or render changed; upload stopped")
             return a
 
-        artifact = guard()
+        try:
+            artifact = guard()
+        except ValueError:
+            if reviewed_batch and row["status"] == "ready" and not row["session"]:
+                # No remote session exists. Release the local reservation, never reuse the old approval.
+                with store.connection() as db:
+                    db.execute("UPDATE youtube_transfers SET status='manual_only',spec=NULL,daily_item=NULL,"
+                               "message='Selection changed before upload; confirm a new private batch' "
+                               "WHERE id=? AND status='ready' AND session IS NULL", (key,))
+            raise
         source = store.verified_dir(artifact) / "video.mp4"
         total = row["total"]
         set_values = lambda **kwargs: _update(store, key, generation, **kwargs)

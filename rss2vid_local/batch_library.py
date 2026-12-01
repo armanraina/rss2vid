@@ -1,0 +1,131 @@
+"""Local, per-episode projection shared by the library and reviewed-backlog preflight."""
+import json
+
+from .audio import show_key
+from .catalog import episode_identity
+from .models import digest
+from .pipeline import snapshot
+
+STATES = ("new", "preparing", "held", "review", "ready", "uploading", "uploaded", "failed")
+
+
+def voice_status(job):
+    from .readiness import speaker_readiness
+    return speaker_readiness(job)
+
+
+def library_state(store, feed, status=None):
+    if status is not None and status not in STATES:
+        raise ValueError("Unknown library status filter")
+    with store.connection() as db:
+        db.execute("BEGIN")
+        items = list(project(store, db, feed).values())
+    counts = dict.fromkeys(STATES, 0)
+    for item in items:
+        counts[item["status"]] += 1
+    return {"items": [i for i in items if status is None or i["status"] == status], "counts": counts}
+
+
+def project(store, db, feed, *, identities=None):
+    """Read one SQLite snapshot. No network, file hashes or full edit histories while polling."""
+    feed = show_key(feed)
+    db.create_function("rss_show_key", 1, show_key, deterministic=True)
+    groups = {}
+    def group(ep):
+        key = episode_identity(db, ep)
+        if identities is not None and key not in identities:
+            return None
+        return groups.setdefault(key, {"identity": key, "feed": feed, "jobs": [], "items": []})
+    for row in db.execute("SELECT id,json_extract(data,'$.episode') ep FROM jobs "
+                          "WHERE rss_show_key(json_extract(data,'$.episode.feed'))=? ORDER BY rowid", (feed,)):
+        g = group(json.loads(row["ep"]))
+        if g is not None:
+            g["jobs"].append(row["id"])
+    for row in db.execute("SELECT * FROM batch_items WHERE rss_show_key(feed)=? ORDER BY created DESC,rowid DESC", (feed,)):
+        g = group(json.loads(row["episode"]))
+        if g is not None:
+            g["items"].append(row)
+    transfers = bool(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='youtube_transfers'").fetchone())
+    return {key: _project_episode(store, db, g, transfers) for key, g in groups.items()}
+
+
+def _project_episode(store, db, group, transfers):
+    ids, items = group["jobs"], group["items"]
+    row = next((i for i in items if i["status"] not in ("skipped", "cancelled")), items[0] if items else None)
+    job_id = (row["job_id"] if row else None) or next(iter(ids), None)
+    item = {"identity": group["identity"], "feed": group["feed"], "job_id": job_id,
+            "item_id": row["id"] if row else None, "status": "new", "message": "",
+            "artifact_id": None, "transfer_id": None, "retryable": False, "releasable": False}
+    def set_state(status, message="", **changes):
+        return {**item, "status": status, "message": message, **changes}
+
+    delivered = next((i for i in items if i["transfer_status"] == "uploaded"), None)
+    if delivered:
+        return set_state("uploaded", "Private upload accepted", transfer_id=delivered["transfer_id"])
+    params = ",".join("?" for _ in ids)
+    if ids and transfers:
+        previous = db.execute(f"SELECT t.id,t.status,a.job_id,t.artifact_id FROM youtube_transfers t "
+                              f"JOIN artifacts a ON a.id=t.artifact_id WHERE a.job_id IN ({params}) AND "
+                              "json_extract(a.data,'$.snapshot.output_id')='episode' AND "
+                              "json_extract(a.data,'$.snapshot.sample')=0 AND t.status<>'manual_only' "
+                              "ORDER BY (t.status='uploaded') DESC,t.created DESC,t.rowid DESC LIMIT 1", ids).fetchone()
+        if previous:
+            item.update(transfer_id=previous["id"], artifact_id=previous["artifact_id"], job_id=previous["job_id"])
+            if previous["status"] == "uploaded":
+                return set_state("uploaded", "YouTube accepted this episode")
+            pending = db.execute("SELECT 1 FROM tasks WHERE job_id=? AND kind IN ('batch_private','youtube-upload') "
+                                 "AND status IN ('queued','running')", (previous["job_id"],)).fetchone()
+            if pending:
+                return set_state("uploading", "Transfer already queued")
+            if row and row["status"] == "held":
+                return set_state("held", row["message"], releasable=True)
+            return set_state("failed", "Check the existing transfer in YouTube before retrying",
+                             retryable=bool(row and row["status"] == "failed"))
+    if row and row["status"] == "held":
+        return set_state("held", row["message"], releasable=True)
+    if row and row["status"] in ("queued", "working"):
+        return set_state("uploading" if row["artifact_id"] else "preparing", row["message"])
+    if ids:
+        active = db.execute(f"SELECT kind,job_id FROM tasks WHERE job_id IN ({params}) AND status IN ('queued','running') "
+                            "ORDER BY created LIMIT 1", ids).fetchone()
+        if active:
+            return set_state("uploading" if active["kind"] in ("youtube-upload", "batch_private") else "preparing",
+                             "Episode already has queued or running work", job_id=active["job_id"])
+    if row and row["status"] == "failed":
+        return set_state("failed", row["message"], retryable=True)
+    if not job_id:
+        return set_state("new", row["message"] if row else "")
+    # Older stores may already contain multiple jobs for what the catalog now resolves as one episode.
+    # Never hide a substantial guest behind another saved version that happens to be approved.
+    priority = {"held": 5, "ready": 4, "review": 3, "failed": 2, "new": 1}
+    states = (_job_state(store, db, j, set_state) for j in dict.fromkeys([job_id, *ids]))
+    return max(states, key=lambda s: priority[s["status"]])
+
+
+def _job_state(store, db, job_id, make):
+    def set_state(status, message="", **changes):
+        return make(status, message, job_id=job_id, **changes)
+    data = db.execute("SELECT json_remove(data,'$.history') FROM jobs WHERE id=?", (job_id,)).fetchone()
+    job = store._audio_job(db, json.loads(data[0]))
+    readiness = voice_status(job)
+    if readiness["unresolved"]:
+        return set_state("held", "; ".join(readiness["reasons"]))
+    artifacts = db.execute("SELECT id,json_extract(data,'$.key') AS key,json_extract(data,'$.decision') decision "
+                           "FROM artifacts WHERE job_id=? AND json_extract(data,'$.snapshot.output_id')='episode' "
+                           "AND json_extract(data,'$.snapshot.sample')=0 ORDER BY rowid DESC", (job_id,)).fetchall()
+    if artifacts:
+        try:
+            key = digest(snapshot(job, "episode", False))
+        except ValueError:
+            key = None
+        current = next((a for a in artifacts if a["key"] == key), None)
+        if current:
+            approved = current["decision"] == "approved" and readiness["ready"]
+            return set_state("ready" if approved else "review", "Reviewed final" if approved else "Review current final",
+                             artifact_id=current["id"])
+        return set_state("review", "Render a current full episode")
+    last = db.execute("SELECT status,message FROM tasks WHERE job_id=? AND kind IN ('workflow','render','batch_render') "
+                      "ORDER BY created DESC LIMIT 1", (job_id,)).fetchone()
+    if last and last["status"] in ("failed", "interrupted"):
+        return set_state("failed", last["message"])
+    return set_state("review" if job.get("source") else "new")

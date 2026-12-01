@@ -8,7 +8,7 @@ import httpx
 
 from rss2vid_local import batch, workflow, youtube
 from rss2vid_local.batch import Batch
-from rss2vid_local.models import Brand, Cue, Speaker, Visual, digest, file_hash
+from rss2vid_local.models import Brand, Cue, Speaker, SpeakerTurn, Visual, digest, file_hash
 from rss2vid_local.profiles import confirm_rights, remember_branding
 from rss2vid_local.store import Store
 from rss2vid_local.worker import run_task
@@ -50,11 +50,14 @@ def test_real_adapters_keep_manual_batch_and_scheduled_private_consent_separate(
         job.update(source=source.name, source_hash=file_hash(source), duration_us=8_000_000)
         store.save_pipeline(job)
     def transcribe(store, job, progress):
-        job.update(cues=[Cue(start_us=1_000_000, end_us=7_000_000, text="Synthetic fixture.").model_dump()],
+        end = 7_000_000 if job["title"] == "new-daily" else 3_000_000
+        job.update(cues=[Cue(start_us=1_000_000, end_us=end, text="Synthetic fixture.").model_dump()],
                    asr={"raw": "fixture"})
         store.save_pipeline(job)
     def diarize(store, job, progress):
         job["speakers"] = [Speaker(id="b"*32, label="Speaker 1").model_dump()]
+        job["speaker_turns"] = [SpeakerTurn(id="c"*32,speaker_id="b"*32,start_us=1_000_000,
+                                             end_us=job["cues"][0]["end_us"]).model_dump()]
         store.save_pipeline(job)
     def render(store, job, snap, progress):
         assert job["brand"]["show"] == "Remembered podcast" and not job["speakers"][0]["portrait"]
@@ -85,6 +88,12 @@ def test_real_adapters_keep_manual_batch_and_scheduled_private_consent_separate(
         now[0] += 10
         entries = [episode("new-daily", now[0]-1)]
         assert queue.scan()[0]["queued"] == 1
+        drain()
+        held, = queue.state()["items"]
+        assert held["status"] == "held" and calls == []
+        job = store.get(held["job_id"])
+        store.edit(job["id"],job["revision"],{"speakers":[{**job["speakers"][0], "not_main":True}]})
+        queue.release(held["id"])
         drain()
         completed = next(item for item in queue.state()["items"] if item["origin"] == "daily")
         assert completed["status"] == "complete" and completed["transfer_status"] == "uploaded"

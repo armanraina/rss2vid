@@ -73,6 +73,37 @@ def _default_offset(feed):
     return 2 if show_key(feed) == SHOW_FEED else 0
 
 
+def episode_identity(db, episode):
+    """Catalog identity scoped to show_key(feed), including for not-yet-catalogued jobs."""
+    row = _find(db, show_key(episode["feed"]), episode)
+    if row:
+        return row["identity"]
+    first = next(_aliases(episode), None)
+    return digest(first or ["unidentified", episode.get("title"), episode.get("date")])
+
+
+def existing_job(db, episode):
+    direct = db.execute("SELECT id FROM jobs WHERE identity=?",
+                        (digest([episode["feed"], episode.get("guid") or episode["url"]]),)).fetchone()
+    if direct:
+        return direct["id"]
+    feed = show_key(episode["feed"])
+    key = episode_identity(db, episode)
+    # Look up old raw-key jobs using the known catalog aliases, not their transcript/history blobs.
+    aliases = {a for _, a in _aliases(episode)}
+    aliases.update(r[0] for r in db.execute("SELECT value FROM episode_aliases WHERE feed=? AND identity=?",
+                                           (feed, key)))
+    raw_feeds = [r[0] for r in db.execute("SELECT DISTINCT json_extract(data,'$.episode.feed') FROM jobs")
+                 if show_key(r[0]) == feed]
+    for raw in raw_feeds:
+        for alias in aliases:
+            row = db.execute("SELECT id,json_extract(data,'$.episode') ep FROM jobs WHERE identity=?",
+                             (digest([raw, alias]),)).fetchone()
+            if row and episode_identity(db, json.loads(row["ep"])) == key:
+                return row["id"]
+    return None
+
+
 def _numbered(episode,ordinal,offset):
     value = dict(episode)
     value.pop("metadata_notice",None)

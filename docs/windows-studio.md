@@ -187,7 +187,17 @@ synthetic speech). Omit `--full` to check launch/stop/relaunch without model dow
 ## Batch and daily processing
 
 Select multiple episodes and confirm rights in the feed picker to queue full episodes.
-These manual jobs stay local: watch the finals in Studio before approving or exporting.
+Preparation stays local. A substantial unidentified voice holds only its episode:
+match the voice to a confirmed photo or mark it **Not a main speaker**, then release
+that episode. Other selected episodes continue. Releasing a hold does not approve
+a render, enroll a feed, or add an episode to an earlier upload confirmation.
+
+To send a reviewed backlog, select episodes and preview the **private** batch. The
+destination channel, exact count, included versions and skipped episodes are shown
+before the Windows confirmation. Only current, approved full episodes with verified
+video bytes qualify. Clips/Reels, held, already delivered, pending and unreviewed
+episodes are excluded. If an approval, channel, or eligible version changes, review
+the selection again. A new review or release never expands old consent.
 The batch queue survives closing Studio. Provision the speech and speaker models first;
 unattended work never consents to model downloads for you.
 

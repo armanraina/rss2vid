@@ -59,7 +59,9 @@ Closing the launcher stops its worker and owned child processes; restart it to
 retry an interrupted stage. Only one launcher can use a data directory.
 
 **Batch and daily processing:** multiselect episodes in the feed picker to queue local
-full-episode videos for review. Manual batches never upload. Daily private delivery
+full-episode videos for review. Preparation never uploads. To send a reviewed
+backlog, confirm the exact eligible full videos and private channel separately.
+A substantial unresolved voice holds only its episode. Daily private delivery
 requires separate, explicit enrollment for each feed and channel. See
 [standalone setup and recovery](docs/windows-studio.md#batch-and-daily-processing).
 For a development checkout, use the same interpreter and **absolute `--data` directory**

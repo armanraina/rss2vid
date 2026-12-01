@@ -6,6 +6,9 @@ from datetime import timezone
 from email.utils import parsedate_to_datetime
 
 from .intake import load_feed, validate_url
+from .audio import show_key
+from .batch_library import library_state, voice_status
+from .catalog import existing_job
 from .models import digest, identifier
 from .store import Conflict, Store
 
@@ -89,6 +92,10 @@ class Batch:
                     message TEXT NOT NULL DEFAULT '', created REAL NOT NULL,
                     UNIQUE(origin,identity));
                 CREATE INDEX IF NOT EXISTS batch_pending ON batch_items(status,created);
+                CREATE INDEX IF NOT EXISTS batch_job ON batch_items(job_id);
+                CREATE INDEX IF NOT EXISTS library_job_feed ON jobs(json_extract(data,'$.episode.feed'));
+                CREATE INDEX IF NOT EXISTS library_job_tasks ON tasks(job_id,created DESC);
+                CREATE INDEX IF NOT EXISTS library_job_artifacts ON artifacts(job_id);
             """)
             db.execute("BEGIN IMMEDIATE")
             if any(row["name"] == "video_id" for row in db.execute("PRAGMA table_info(batch_items)")):
@@ -133,12 +140,14 @@ class Batch:
             raise Conflict("An existing Studio job has a different enclosure for this episode")
         with self.store.connection() as db:
             db.execute("BEGIN IMMEDIATE")
-            for job in jobs:
-                if db.execute("SELECT 1 FROM batch_items WHERE id=? AND origin='daily' "
-                              "AND status IN ('queued','working','failed')", (job["id"],)).fetchone():
-                    raise Conflict("Episode belongs to an active daily queue; disable that enrollment before manual processing")
-            items = {job["id"]: self._insert(db, "manual", ep, language, job_id=job["id"])
-                     for ep, job in zip(episodes, jobs)}
+            items = {}
+            for ep, job in zip(episodes, jobs):
+                prior = db.execute("SELECT id,job_id,status,title FROM batch_items WHERE job_id=? AND origin='manual'",
+                                   (job["id"],)).fetchone()
+                if db.execute("SELECT 1 FROM batch_items WHERE (id=? OR job_id=?) AND origin='daily' "
+                              "AND status IN ('queued','working','held','failed')", (job["id"],job["id"])).fetchone():
+                    raise Conflict("Episode belongs to an active daily queue; resolve it there before manual processing")
+                items[job["id"]] = dict(prior) if prior else self._insert(db, "manual", ep, language, job_id=job["id"])
             return {"items": list(items.values())}
 
     def enable(self, feed, channel, kids, rights, private, language):
@@ -147,6 +156,7 @@ class Batch:
         if not channel.strip() or not re.fullmatch("[a-z]{2,3}", language):
             raise ValueError("Choose the connected channel and a language")
         validate_url(feed)
+        feed = show_key(feed)
         with self.store.connection() as db:
             old = db.execute("SELECT enabled,generation FROM daily_feeds WHERE feed=?", (feed,)).fetchone()
         if old and old["enabled"]:
@@ -160,6 +170,9 @@ class Batch:
         with self.store.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             current = db.execute("SELECT enabled,generation FROM daily_feeds WHERE feed=?", (feed,)).fetchone()
+            if any(show_key(r["feed"]) == feed for r in db.execute(
+                    "SELECT feed FROM daily_feeds WHERE enabled=1 AND feed<>?", (feed,))):
+                raise Conflict("This show is already enrolled under its other feed address")
             if old != current:
                 raise Conflict("Enrollment changed while obtaining consent; reload before enabling")
             db.execute("INSERT OR REPLACE INTO daily_feeds(feed,generation,enabled,since,channel,kids,"
@@ -182,7 +195,7 @@ class Batch:
                        "(SELECT id FROM tasks WHERE kind='batch_private' AND status='running') THEN "
                        "'Disabled during transfer; check YouTube Studio for a private video' ELSE "
                        "'Enrollment disabled' END "
-                       "WHERE origin='daily' AND feed=? AND status IN ('queued','working','failed')", (feed,))
+                       "WHERE origin='daily' AND feed=? AND status IN ('queued','working','held','failed')", (feed,))
         return {"enabled": False}
 
     def scan(self):
@@ -228,9 +241,7 @@ class Batch:
                     checked_episode(ep, rule["feed"])
                     if date is None or date < rule["since"]:
                         raise ValueError("Missing or pre-enrollment publication date; select manually if desired")
-                    if db.execute("SELECT 1 FROM jobs WHERE identity=? OR (json_extract(data,'$.episode.feed')=? "
-                                  "AND json_extract(data,'$.episode.url')=?) LIMIT 1",
-                                  (episode_key(ep), rule["feed"], ep["url"])).fetchone():
+                    if existing_job(db, ep):
                         raise ValueError("Episode already in Studio; use manual review")
                     message = ""
                 except ValueError as exc:
@@ -291,14 +302,24 @@ class Batch:
         return True
 
     def execute(self, task, progress):
+        from .readiness import SpeakerHold
         with self.store.connection() as db:
             item = db.execute("SELECT * FROM batch_items WHERE id=? AND job_id=? AND task_id=? AND status='working'",
                               (json.loads(task["input"])["item_id"], task["job_id"], task["id"])).fetchone()
         if not item:
             raise ValueError("Batch task is no longer authorized")
         rule = self._live(item, task_id=task["id"]) if item["origin"] == "daily" else None
+        def hold(readiness):
+            message = "; ".join(readiness["reasons"]) or "Resolve the substantial speaker in this episode"
+            with self.store.connection() as db:
+                db.execute("UPDATE batch_items SET status='held',artifact_id=NULL,message=? "
+                           "WHERE id=? AND task_id=? AND status='working'", (message[:500],item["id"],task["id"]))
         if task["kind"] == "batch_render":
-            artifact = prepare(self.store, item["job_id"], progress)
+            try:
+                artifact = prepare(self.store, item["job_id"], progress)
+            except SpeakerHold as exc:
+                hold(exc.readiness)
+                return
             if artifact["job_id"] != item["job_id"] or artifact["snapshot"]["sample"] or (
                     artifact["snapshot"]["output_id"] != "episode"):
                 raise ValueError("Expected this job's final full-episode artifact")
@@ -307,9 +328,14 @@ class Batch:
                            "AND status='working'", ("queued" if rule else "complete", artifact["id"],
                                                     item["id"], task["id"]))
         elif task["kind"] == "batch_private" and rule and item["id"] == item["job_id"]:
+            readiness = voice_status(self.store.get(item["job_id"]))
+            if not readiness["ready"]:
+                hold(readiness)
+                return
             def still_enabled():
                 try:
-                    return self._live(item, task_id=task["id"])["proof"] == rule["proof"]
+                    return (self._live(item, task_id=task["id"])["proof"] == rule["proof"]
+                            and voice_status(self.store.get(item["job_id"]))["ready"])
                 except ValueError:
                     return False
             artifact = self.store.artifact(item["artifact_id"])
@@ -321,6 +347,10 @@ class Batch:
             try:
                 receipt = transfer(self.store, artifact["id"], rule["proof"], still_enabled, transfer_progress)
             except ValueError:
+                latest = voice_status(self.store.get(item["job_id"]))
+                if not latest["ready"]:
+                    hold(latest)
+                    return
                 raise  # The uploader supplies user-safe, actionable errors.
             except Exception:
                 raise RuntimeError("Unexpected private transfer error; check transfer history before retrying") from None
@@ -334,6 +364,27 @@ class Batch:
                            (receipt["id"], receipt["status"], item["id"], task["id"]))
         else:
             raise ValueError("Only newly discovered daily items may request a private upload")
+
+    def release(self, item_id):
+        with self.store.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            item = db.execute("SELECT * FROM batch_items WHERE id=?", (item_id,)).fetchone()
+            if not item:
+                raise KeyError("Batch item not found")
+            if item["status"] != "held":
+                raise Conflict("Only a held episode can be released")
+            readiness = voice_status(self.store.get(item["job_id"]))
+            if not readiness["ready"]:
+                raise Conflict("; ".join(readiness["reasons"]) or "Resolve this episode's substantial speakers first")
+            if item["origin"] == "daily":
+                rule = db.execute("SELECT * FROM daily_feeds WHERE feed=? AND generation=? AND enabled=1 AND proof!=''",
+                                  (item["feed"], item["generation"])).fetchone()
+                if not rule:
+                    raise Conflict("No live enrollment for this episode. Prepare locally for explicit review instead.")
+                self._check_revision(rule)
+            db.execute("UPDATE batch_items SET status='queued',task_id=NULL,artifact_id=NULL,message='' WHERE id=?",
+                       (item_id,))
+        return {"status":"queued"}
 
     def retry(self, item_id):
         with self.store.connection() as db:
@@ -355,4 +406,4 @@ class Batch:
             db.execute("BEGIN IMMEDIATE")
             self.store.cancel_in(db, job_id)
             db.execute("UPDATE batch_items SET status='cancelled',message='Job cancelled; completed stages preserved' "
-                       "WHERE (job_id=? OR id=?) AND status IN ('queued','working')", (job_id, job_id))
+                       "WHERE (job_id=? OR id=?) AND status IN ('queued','working','held')", (job_id, job_id))

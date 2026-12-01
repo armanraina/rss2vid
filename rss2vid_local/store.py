@@ -15,6 +15,10 @@ class Conflict(ValueError):
     pass
 
 
+BATCH_TASKS = ("(kind IN ('batch_render','batch_private') OR "
+               "(kind='youtube-upload' AND json_extract(input,'$.reviewed_batch')=1))")
+
+
 class Store:
     def __init__(self, root: Path):
         self.root = Path(root).resolve()
@@ -117,8 +121,10 @@ class Store:
         identity = digest([episode["feed"], episode.get("guid") or episode["url"]])
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
-            existing = db.execute("SELECT data FROM jobs WHERE identity=?", (identity,)).fetchone()
-            if existing:
+            from .catalog import existing_job
+            known_id = existing_job(db, episode)
+            if known_id:
+                existing = db.execute("SELECT data FROM jobs WHERE id=?", (known_id,)).fetchone()
                 return self._audio_job(db, json.loads(existing["data"]))
             job = {"id": job_id or identifier(), "revision": 0, "transcript_revision": 0,
                    "title": episode["title"][:200], "episode": episode, "language": language,
@@ -249,7 +255,7 @@ class Store:
     def claim(self, *, batch_only: bool = False) -> dict | None:
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
-            scope = " AND kind IN ('batch_render','batch_private')" if batch_only else ""
+            scope = " AND " + BATCH_TASKS if batch_only else ""
             row = db.execute("SELECT * FROM tasks WHERE status='queued'" + scope +
                              " ORDER BY created LIMIT 1").fetchone()
             if not row:
@@ -286,10 +292,11 @@ class Store:
 
     def recover(self, *, batch_only: bool = False):
         with self.connection() as db:
-            scope = " AND kind IN ('batch_render','batch_private')" if batch_only else ""
+            scope = " AND " + BATCH_TASKS if batch_only else ""
             if not batch_only:
                 db.execute("UPDATE tasks SET status='interrupted',message='Open YouTube to confirm and resume' "
-                           "WHERE kind='youtube-upload' AND status='queued'")
+                           "WHERE kind='youtube-upload' AND status='queued' AND "
+                           "coalesce(json_extract(input,'$.reviewed_batch'),0)<>1")
             db.execute("UPDATE tasks SET status='interrupted',message='Worker stopped; retry stage' "
                        "WHERE status='running'" + scope)
 
