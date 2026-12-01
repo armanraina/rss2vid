@@ -1,10 +1,7 @@
 """Local recording references and episode suggestions. Never put source paths in snapshots."""
 import hashlib
 import json
-import os
 import re
-import subprocess
-import sys
 from datetime import datetime
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -12,29 +9,9 @@ from pathlib import Path
 from .audio import show_key
 from .catalog import episode_identity
 from .media import command
+from .local_picker import pick_file
 from .models import digest, file_hash
 from .store import Conflict
-
-
-def pick_file() -> Path | None:
-    if os.name == "nt":
-        # The portable Python distribution has no Tcl/Tk. WinForms supplies a native picker.
-        args = ["powershell.exe", "-NoProfile", "-STA", "-Command",
-                "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);"
-                "Add-Type -AssemblyName System.Windows.Forms;"
-                "$p=New-Object Windows.Forms.OpenFileDialog;"
-                "$p.Title='Add camera recording';$p.Filter='Camera recordings|*.mov;*.mp4';"
-                "if($p.ShowDialog() -eq 'OK'){[Console]::Write($p.FileName)}"]
-    else:
-        args = [sys.executable, "-c", "import tkinter as t;from tkinter import filedialog;"
-                "t.Tk().withdraw();print(filedialog.askopenfilename(title='Add camera recording',"
-                "filetypes=[('Camera recordings','*.mov *.mp4 *.MOV *.MP4')]))"]
-    try:
-        value = subprocess.run(args, capture_output=True, timeout=300, check=True,
-                               encoding="utf-8").stdout.strip()
-    except (OSError, subprocess.SubprocessError) as error:
-        raise ValueError("The local file picker could not open or timed out. Use Studio on the desktop and try again.") from error
-    return Path(value) if value else None
 
 
 def stamp(path):
@@ -233,7 +210,7 @@ def measure(store, job, inputs, progress):
     source = store.job_dir(job["id"]) / job["source"]
     if not source.is_file() or file_hash(source) != job["source_hash"]:
         raise ValueError("Prepare the original RSS audio again before aligning.")
-    progress(.05, "Comparing camera scratch sound with original RSS audio at separated points")
+    progress(.05, "Comparing camera scratch sound with the selected episode audio at separated points")
     def verifying(done, total):
         progress(.15 + .80 * done / total, f"Verifying camera coverage: {done / 1e6:.0f} of {total / 1e6:.0f} seconds")
 

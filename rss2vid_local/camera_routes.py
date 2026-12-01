@@ -1,14 +1,13 @@
-import ipaddress
 import tempfile
 from pathlib import Path
-from threading import Lock
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Request
 from fastapi.responses import Response
 from pydantic import Field
 
 from . import camera
 from .media import camera_fit, command
+from .local_picker import choose_on_desktop
 from .models import Contract
 from .store import Conflict
 
@@ -36,23 +35,11 @@ class Check(Recording):
 
 def camera_router(store):
     router = APIRouter(prefix="/api/library")
-    picker = Lock()
 
     @router.post("/camera/pick")
     def pick(payload: Pick, request: Request):
-        try:
-            local = request.client and ipaddress.ip_address(request.client.host).is_loopback
-        except ValueError:
-            local = False
-        if not local:
-            raise HTTPException(403, "Use Studio on the computer that holds the recording.")
-        if not picker.acquire(blocking=False):
-            raise Conflict("The desktop recording picker is already open.")
-        try:
-            path = camera.pick_file()
-            return camera.register(store, payload.feed, path) if path else None
-        finally:
-            picker.release()
+        path = choose_on_desktop(request, camera.pick_file)
+        return camera.register(store, payload.feed, path) if path else None
 
     @router.post("/camera/attach")
     def attach(payload: Attach):
@@ -61,7 +48,7 @@ def camera_router(store):
     @router.get("/jobs/{job_id}/camera")
     def status(job_id: str):
         job = store.get(job_id)
-        return {**job.get("camera", camera.describe(None, None)), "source_ready": bool(job["source_hash"])}
+        return {**job.get("camera", camera.describe(None, None)), "source_ready": bool(job["source_hash"] and not job.get("source_issue"))}
 
     @router.post("/jobs/{job_id}/camera/remove")
     def remove(job_id: str, payload: Recording):
@@ -82,11 +69,14 @@ def camera_router(store):
             if not db.execute("UPDATE camera_links SET alignment=NULL WHERE job_id=? AND recording_id=?",
                               (job_id, payload.recording_id)).rowcount:
                 raise Conflict("Recording changed. Reopen this episode before measuring sync.")
-            return {"task_id": store.enqueue_in(db, job_id, "camera-align", payload.model_dump())}
+            return {"task_id": store.enqueue_in(db, job_id, "camera-align",
+                                               {**payload.model_dump(), "source_epoch":job.get("source_epoch", 0)})}
 
     @router.post("/jobs/{job_id}/camera/check")
     def check(job_id: str, payload: Check):
         job = store.get(job_id)
+        if job.get("source_issue"):
+            raise ValueError(job["source_issue"])
         path, info = camera.resolve_file(store, job_id, payload.recording_id)
         length = min(5_000_000, job["duration_us"] - payload.rss_us, info["video_end_us"] - payload.camera_us)
         if payload.camera_us < info["video_start_us"] or length < 500_000 or not job["source"]:

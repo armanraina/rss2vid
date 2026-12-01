@@ -1,10 +1,11 @@
 import {useEffect,useRef,useState} from "react";
+import {withSourceVersion} from "./types";
 
 interface Audition {
   key:string;group:string;phase:"loading"|"playing"|"ended"|"error";error:string;showLoading:boolean;
 }
 
-export function useSpeakerAudition() {
+export function useSpeakerAudition(sourceHash:string|undefined) {
   const audio=useRef<HTMLAudioElement>(null);
   const generation=useRef(0);
   const timer=useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -18,7 +19,13 @@ export function useSpeakerAudition() {
     }
     setState(undefined);
   }
-  useEffect(()=>()=>{generation.current++;clearTimer();audio.current?.pause();},[]);
+  useEffect(()=>{
+    const player=audio.current;setState(undefined);
+    return ()=>{
+      generation.current++;clearTimer();
+      if(player){player.onplaying=null;player.onended=null;player.onerror=null;player.pause();player.removeAttribute("src");player.load();}
+    };
+  },[sourceHash]);
   function play(job:string,group:string,key:string,start:number,end:number) {
     const player=audio.current;
     if(!player){
@@ -27,7 +34,7 @@ export function useSpeakerAudition() {
     }
     const token=++generation.current;
     clearTimer();player.pause();
-    const url=new URL(`/api/jobs/${job}/audition?start_us=${start}&end_us=${end}`,location.origin).href;
+    const url=new URL(withSourceVersion(`/api/jobs/${job}/audition?start_us=${start}&end_us=${end}`,sourceHash),location.origin).href;
     setState({key,group,phase:"loading",error:"",showLoading:false});
     timer.current=setTimeout(()=>{if(token===generation.current)setState(previous=>
       previous?{...previous,showLoading:true}:previous);},150);

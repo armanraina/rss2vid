@@ -56,7 +56,8 @@ export interface Artifact {
 export type AudioMode = "original"|"light";
 export interface Job {
   id: string; title: string; revision: number; transcript_revision: number;
-  language: string; stage: string; source: string; duration_us: number;
+  language: string; stage: string; source: string; source_hash?:string; duration_us: number;
+  local_audio?:{name:string}|null;source_issue?:string|null;
   cues: Cue[]; clips: Clip[]; brand: Brand; episode: Episode; tasks?: Task[]; artifacts?: Artifact[];
   speakers?: Speaker[]; speaker_turns?: SpeakerTurn[]; speaker_summaries?: SpeakerSummary[];
   visual?:Visual;
@@ -116,3 +117,5 @@ export const time = (us: number) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 export const newId = () => crypto.randomUUID().replaceAll("-", "");
+export const withSourceVersion=(path:string,hash?:string)=>
+  hash?`${path}${path.includes("?")?"&":"?"}version=${encodeURIComponent(hash)}`:path;

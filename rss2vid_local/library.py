@@ -82,6 +82,8 @@ def library(store, feed=None, *, projection=None):
                          "retryable","releasable") if name in item})
         for row in rows.values():
             episode = row.pop("episode")
+            if not row["duration_us"]:
+                row["duration_us"] = episode.get("rss_duration_us") or 0
             row.update(title=episode["title"],date=episode.get("publication_date"),
                 episode_number=episode.get("episode_number"),episode_header=episode.get("episode_header",""),
                 number_source=episode.get("episode_number_source"),enclosures=episode.get("enclosures",[]))

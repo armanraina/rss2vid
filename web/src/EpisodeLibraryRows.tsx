@@ -4,9 +4,9 @@ import {time} from "./types";
 
 type Props={rows:LibraryEpisode[];selecting:boolean;selected:string[];busy:boolean;
   onSelect:(identity:string,checked:boolean)=>void;onOpen:(row:LibraryEpisode)=>void;
-  onRecover:(row:LibraryEpisode)=>void};
+  onRecover:(row:LibraryEpisode)=>void;onAudio:(row:LibraryEpisode)=>void};
 
-function EpisodeRow({row,selecting,selected,busy,onSelect,onOpen,onRecover}:Omit<Props,"rows">&{row:LibraryEpisode}){
+function EpisodeRow({row,selecting,selected,busy,onSelect,onOpen,onRecover,onAudio}:Omit<Props,"rows">&{row:LibraryEpisode}){
   const [details,setDetails]=useState(false),more=useRef<HTMLButtonElement>(null);
   const detailsId=`episode-details-${row.identity}`;
   function close(){setDetails(false);more.current?.focus();}
@@ -27,6 +27,7 @@ function EpisodeRow({row,selecting,selected,busy,onSelect,onOpen,onRecover}:Omit
       <div className="row-details-heading"><strong>{statusLabel[row.status]}</strong>
         <button className="quiet" onClick={close}>Close episode details</button></div>
       {row.message&&<p>{row.message}</p>}
+      <button className="quiet" disabled={busy} onClick={()=>onAudio(row)}>Audio source…</button>
       {!!row.item_id&&["held","failed"].includes(row.status)&&<button className="quiet" disabled={busy}
         onClick={()=>onRecover(row)}>{row.status==="held"?"Recheck resolved episode":"Retry preparation"}</button>}
       {row.number_source&&<details className="row-numbering"><summary>Episode numbering</summary>

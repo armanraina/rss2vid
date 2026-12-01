@@ -1,9 +1,10 @@
 import {lazy,Suspense,useEffect,useRef,useState} from "react";
-import {api,Artifact,Job,post,SpeakerSummary,Status,time} from "./types";
+import {api,Artifact,Job,post,SpeakerSummary,Status,time,withSourceVersion} from "./types";
 import {useJobEditor} from "./useJobEditor";
 import {Destination,EpisodeOutput,errorText,LibraryEpisode,Production} from "./libraryTypes";
 import PreviewFirst from "./PreviewFirst";
 import YouTubePanel from "./YouTubePanel";
+import AudioSource from "./AudioSource";
 import type {CameraTask} from "./CameraEdition";
 
 const ReelsPanel=lazy(()=>import("./ReelsPanel"));
@@ -11,12 +12,13 @@ const CameraEdition=lazy(()=>import("./CameraEdition"));
 const ProductionSettings=lazy(()=>import("./ProductionSettings"));
 const SpeakerCorrections=lazy(()=>import("./SpeakerCorrections"));
 
-export default function EpisodeWorkspace({id,status,initialOutput="episode",clipId,onBack,rows,onFeed,onOpenCamera}:{
-  id:string;status?:Status;initialOutput?:EpisodeOutput;clipId?:string;onBack:()=>void;
+export default function EpisodeWorkspace({id,status,initialOutput="episode",openAudio=false,clipId,onBack,rows,onFeed,onOpenCamera}:{
+  id:string;status?:Status;initialOutput?:EpisodeOutput;openAudio?:boolean;clipId?:string;onBack:()=>void;
   rows:LibraryEpisode[];onFeed:(feed:string)=>void;onOpenCamera:(id:string)=>void;
 }) {
   const [error,setError]=useState(""),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
-  const [output,setOutput]=useState(initialOutput),[review,setReview]=useState(false),[adjust,setAdjust]=useState(false);
+  const [output,setOutput]=useState(initialOutput),[review,setReview]=useState(false),[adjust,setAdjust]=useState(openAudio);
+  const [sourceRevision,setSourceRevision]=useState(0),[settingsSaving,setSettingsSaving]=useState(false);
   const [watched,setWatched]=useState<string[]>([]),[history,setHistory]=useState(false),[publish,setPublish]=useState(false);
   const [rights,setRights]=useState(false),[models,setModels]=useState(false),[destination,setDestination]=useState<Destination|null>(null);
   const [download,setDownload]=useState("");
@@ -51,6 +53,14 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",clip
     void open();
     return()=>{stopped=true;live.current=false;clearTimeout(timer);audio.current?.pause();};
   },[id]);
+  const awaitingSource=!!job&&job.revision<sourceRevision;
+  useEffect(()=>{
+    const player=audio.current;
+    return ()=>{auditionEnd.current=0;if(player){player.pause();player.removeAttribute("src");player.load();}};
+  },[job?.id,job?.source_hash,output,awaitingSource]);
+  useEffect(()=>{
+    setWatched([]);setReview(false);setPublish(false);setDownload("");setCameraTask(null);
+  },[job?.source_hash]);
   useEffect(()=>{if(output==="reels"&&clipId&&job)requestAnimationFrame(()=>{
     document.getElementById(`reel-${clipId}`)?.scrollIntoView({block:"start"});
   });},[output,clipId,job?.id]);
@@ -97,6 +107,9 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",clip
   if(!job)return <section className="panel"><button className="quiet" onClick={onBack}>Back to library</button>
     {error?<p role="alert" className="error">{error}</p>:<p role="status">Opening this episode...</p>}
     {error&&<button onClick={()=>location.reload()}>Reload episode</button>}</section>;
+  if(awaitingSource)return <section className="panel"><p role="status">Audio source changed. Refreshing the episode before editing…</p>
+    {error&&<p role="alert" className="error">{error}</p>}
+    <button className="quiet" disabled={busy} onClick={()=>void action(refresh)}>Retry episode refresh</button></section>;
   const canStart=!job.show_profile?.rights_confirmed&&!rights;
   const needsPreparation=!job.source||!job.cues.length;
   function chooseOutput(next:EpisodeOutput){
@@ -124,23 +137,23 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",clip
       })}>Discard browser draft and reload saved episode</button>
     </div>}
     <nav className="output-tabs" aria-label="Episode outputs">
-      <button aria-pressed={output==="episode"} onClick={()=>chooseOutput("episode")}>Full episode <small>YouTube / 16:9</small></button>
-      <button aria-pressed={output==="reels"} onClick={()=>chooseOutput("reels")}>Reels <small>Instagram / 9:16 export</small>
+      <button disabled={busy} aria-pressed={output==="episode"} onClick={()=>chooseOutput("episode")}>Full episode <small>YouTube / 16:9</small></button>
+      <button disabled={busy} aria-pressed={output==="reels"} onClick={()=>chooseOutput("reels")}>Reels <small>Instagram / 9:16 export</small>
         <span className="count">{job.clips.filter(clip=>!clip.rejected).length}</span></button>
-      <button aria-pressed={output==="camera"} onClick={()=>chooseOutput("camera")}>Camera edition <small>Optional / 16:9</small></button>
+      <button disabled={busy} aria-pressed={output==="camera"} onClick={()=>chooseOutput("camera")}>Camera edition <small>Optional / 16:9</small></button>
     </nav>
     {output==="episode"&&held&&<div className="voice-review-prompt" role="status">Voice review needed
       <button className="quiet" aria-controls="episode-voice-review" onClick={()=>{
         const target=document.getElementById("episode-voice-review");target?.scrollIntoView({block:"start"});target?.focus({preventScroll:true});
       }}>Review voices</button></div>}
     {output==="camera"?<Suspense fallback={<p role="status">Opening camera edition…</p>}>
-      <CameraEdition job={job} rows={rows} busy={busy} outdated={editor.dirty||editor.saving||editor.failed} destination={destination}
+      <CameraEdition key={job.source_hash} job={job} rows={rows} busy={busy} outdated={editor.dirty||editor.saving||editor.failed} destination={destination}
         action={action} flush={editor.flush} refresh={refresh} task={cameraTask} setTask={setCameraTask}
         onPrepare={()=>chooseOutput("episode")} onAttached={next=>{
           if(next===id)void refresh().catch(error=>setError(errorText(error)));else onOpenCamera(next);
         }}/>
       <button className="quiet" aria-expanded={history} onClick={()=>setHistory(!history)}>Rendered version history</button>
-    </Suspense>:output==="reels"?<Suspense fallback={<p role="status">Opening Reels...</p>}><ReelsPanel job={job} busy={busy}
+    </Suspense>:output==="reels"?<Suspense fallback={<p role="status">Opening Reels...</p>}><ReelsPanel key={job.source_hash} job={job} busy={busy}
       action={action} flush={editor.flush} receive={editor.receive}/></Suspense>:<div className={`workspace-grid${held?" needs-voice-review":""}`}>
       <div>
         {final&&review&&<section className="panel full-review"><h2>Review exact full video</h2>
@@ -151,12 +164,13 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",clip
           <p className="muted">Current encoded landscape file. Samples and Reels have independent review decisions.</p>
           <a href={`/api/artifacts/${final.id}/captions.srt`} target="_blank" rel="noreferrer">Inspect final captions</a>
         </section>}
-        <PreviewFirst job={job} status={status} busy={busy} editable={editable} outdated={editor.dirty||editor.saving}
+        <PreviewFirst key={`preview:${job.source_hash}`} job={job} status={status} busy={busy} editable={editable} outdated={editor.dirty||editor.saving}
           managed hidePlayer={!!final&&review} change={editor.change} action={action} flush={editor.flush}
           receive={editor.receive} play={play} playRange={playRange} renderFinal={()=>void action(renderFinal)} resume={()=>void action(resume)}
           refreshPreview={()=>void action(async()=>{const saved=await editor.flush();if(saved)
             editor.receive(await post<Job>(`/jobs/${id}/preview`,{revision:saved.revision}));})}/>
-        <audio ref={audio} preload="none" src={job.source?`/api/jobs/${id}/source`:undefined} controls aria-label="Listen to original episode"
+        <audio key={job.source_hash} ref={audio} preload="none" src={job.source?withSourceVersion(`/api/jobs/${id}/source`,job.source_hash):undefined}
+          controls aria-label={job.local_audio?"Listen to local episode audio":"Listen to original episode"}
           onTimeUpdate={()=>{if(audio.current&&auditionEnd.current&&audio.current.currentTime>=auditionEnd.current){
             audio.current.pause();auditionEnd.current=0;}}}/>
       </div>
@@ -207,17 +221,24 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",clip
       </aside>}
     </div>}
     {output==="episode"&&<div className="toolbar episode-tools">
-      <button className="quiet" aria-expanded={adjust} onClick={()=>setAdjust(!adjust)}>Episode adjustments</button>
+      <button className="quiet" disabled={busy} aria-expanded={adjust} onClick={()=>setAdjust(!adjust)}>Episode adjustments</button>
       <button className="quiet" aria-expanded={history} onClick={()=>setHistory(!history)}>Rendered version history</button>
     </div>}
-    {adjust&&output==="episode"&&<Suspense fallback={<p>Loading adjustments...</p>}><div className="panel">
+    {adjust&&output==="episode"&&<div className="panel">
       <p className="muted">Inherited podcast settings unless explicitly overridden.</p>
+      <AudioSource job={job} disabled={busy||settingsSaving||editor.saving||editor.failed} dirty={editor.dirty}
+        focusOnOpen={openAudio} action={action} flush={editor.flush} refresh={refresh} onChanged={async(revision,message)=>{
+          setSourceRevision(revision);setNotice(message);setDownload("");audio.current?.pause();
+          try{await refresh();}catch(reason){setError(`Could not refresh the changed episode: ${errorText(reason)}`);}
+        }}/>
       <label>Episode title<input value={job.title} maxLength={200} disabled={!editable||busy}
         onChange={event=>editor.change({title:event.target.value})}/></label>
-      <ProductionSettings scope="episode" feed={job.episode.feed} job={job} beforeSave={editor.flush} onChange={refresh}/>
-      <SpeakerCorrections job={job} disabled={!editable||busy} change={editor.change}
-        flush={editor.flush} receive={editor.receive} action={action}/>
-    </div></Suspense>}
+      <Suspense fallback={<p>Loading adjustments...</p>}>
+        <ProductionSettings scope="episode" feed={job.episode.feed} job={job} beforeSave={editor.flush} onChange={refresh}
+          disabled={busy} onSavingChange={setSettingsSaving}/>
+        <SpeakerCorrections key={job.source_hash} job={job} disabled={!editable||busy} change={editor.change}
+          flush={editor.flush} receive={editor.receive} action={action}/>
+      </Suspense></div>}
     {history&&<section className="panel"><h2>Preserved rendered history</h2>
       <p className="muted">Older files remain unchanged. A saved approval does not make an old or stale file current.</p>
       {job.artifacts?.map(artifact=><details key={artifact.id}><summary>{artifact.snapshot.output_id==="camera"?"Camera edition":

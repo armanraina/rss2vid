@@ -105,6 +105,10 @@
 .episode-workspace audio {width:100%;margin-top:16px}
 .episode-workspace .full-review video {display:block;width:100%;border-radius:10px;margin:16px 0}
 .episode-workspace .section-heading h1 {font-size:27px}
+.episode-audio-source {border-bottom:1px solid var(--cp-border);padding-bottom:18px;margin-bottom:20px;overflow-wrap:anywhere}
+.episode-audio-source h3 {margin-top:0}
+.episode-audio-source p,.episode-audio-source details {font-size:13px}
+.episode-audio-source .toolbar {flex-wrap:wrap}
 .back-link {margin-bottom:20px}
 .save-state {font-size:11px;color:var(--cp-text-muted);white-space:nowrap}
 .settings-content {max-width:860px}

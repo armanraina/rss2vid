@@ -91,7 +91,7 @@ and episode downloads need internet; once provisioned, transcription, speaker de
 caption/clip editing, rendering, review and approved export of downloaded audio run locally.
 In podcast **Settings / Original audio**, The Arman and Akhil Show (Spreaker show 5817649) initially
 inherits **Light noise reduction and leveling**; other feeds start with Original.
-Use **Episode adjustments / Original audio** for a reversible per-episode override,
+Use **Episode adjustments / Audio cleanup** for a reversible per-episode cleanup override,
 or change the podcast setting. Updates preserve your later choices.
 Cleanup uses local FFmpeg, not Copilot or a downloaded AI model. Original playback,
 transcription and speaker detection are unchanged; only deliberate new renders use
@@ -111,6 +111,40 @@ another, run two instances on the same data, or move just the model files. Remov
 extracted application does not remove this data. Interrupted jobs may need an explicit retry.
 Budget at least 8 GB RAM and 10 GB free working disk; long recordings require more.
 
+### Episode audio source
+
+Studio uses the podcast enclosure unless you choose otherwise. For two listings
+with the same title, open **Details and actions** on the intended episode row
+and check its duration and enclosure filename in **Audio source**. You can open
+this before preparation. In an existing project it is under **Episode adjustments**.
+
+Choose **Choose local audio…** to inspect an MP3, WAV, FLAC, M4A, AAC or Ogg on
+this computer (mono or stereo, up to 1 GiB and four hours). Compare the current
+and proposed names and durations, then confirm, or cancel without changing the
+episode. On confirmation, Studio keeps a SHA-256-verified copy in that episode's
+data folder. It works offline even if you subsequently move the original. A
+missing/damaged managed copy is not silently replaced by the feed: **Verify
+managed copy** can recheck unchanged bytes after restoring a Studio backup, or
+reselect an intact, byte-identical file to repair it. Back up the Studio data folder.
+
+Playback, voice detection, transcription, Reel timing, camera alignment and the
+encoded soundtrack all use that episode's selected source. **Audio cleanup** is
+a separate setting applied on render. Different bytes get a separate timeline:
+Studio preserves the previous manual edits, voice assignments, clips, versions
+and exports; it does not reuse their timestamps or grant the new source their
+approvals. Prepare the replacement explicitly. Identical bytes retain current
+work. The podcast URL, metadata, numbering, people, settings and other episodes
+are not changed.
+
+**Restore feed audio…** returns to the cached feed recording and its timeline.
+If the feed was never prepared or its cache is missing or damaged, restoration
+selects the feed without downloading anything. **Prepare locally** then fetches
+the enclosure; its saved timeline returns only for matching bytes. **Previously imported
+audio** lets you return to a saved local recording and its edits without finding
+the external file. An old approval is current again only when all render inputs
+still match. No source switch starts a download, render or transfer. Finish
+pending episode work or resolve a pending upload before switching.
+
 ### Optional camera edition
 
 1. In the saved podcast library, choose **Add camera recording** and select a
@@ -121,7 +155,7 @@ Budget at least 8 GB RAM and 10 GB free working disk; long recordings require mo
    used to infer an instant. Capture and publication times are never a sync offset.
 2. Prepare the episode's original RSS source if necessary, then **Auto-sync
    camera**. Local analysis compares the scratch mic with the **original** RSS
-   audio, not its cleaned version. A verified interval is displayed in RSS
+   audio (or the selected local episode audio), not its cleaned version. A verified interval is displayed in episode
    seconds; a positive offset means the same sound occurs later on the camera
    clock. Check sync at more than one position with **Render camera preview**.
 3. If the match is weak, check the episode and scratch mic. In **Check sync
@@ -133,8 +167,8 @@ Budget at least 8 GB RAM and 10 GB free working disk; long recordings require mo
    at least three widely separated matches predict each other within 50 ms.
    It does not splice internal edits or generate a camera file with no match.
    Excessive or inconsistent drift may need a corrected source.
-4. **Render full camera edition** keeps the full RSS timeline and its selected
-   audio cleanup. The output contains one RSS soundtrack, never the camera mic.
+4. **Render full camera edition** keeps the full selected episode timeline and its
+   audio cleanup. The output contains one episode soundtrack, never the camera mic.
    Matching passages (including live reads/ads) retain camera picture;
    uncovered passages use the episode's regular visuals. Camera-only preroll
    and postroll are omitted. The landscape file respects the recorded

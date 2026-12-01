@@ -32,6 +32,7 @@ function CameraReview({job,alignment,busy,outdated,destination,action,flush,refr
   const sample=valid?artifacts.find(a=>a.sample&&a.snapshot.start_us===startUs):undefined;
   const held=job.speaker_readiness?.ready===false;
   const approved=final?.decision==="approved";
+  const clock=job.local_audio?"local audio":"RSS";
   function decide(artifact:Artifact,decision:"approved"|"rejected"){
     void action(async()=>{
       await flush();await post(`/artifacts/${artifact.id}/decision`,{decision,note:"Reviewed in the camera edition"});
@@ -40,14 +41,14 @@ function CameraReview({job,alignment,busy,outdated,destination,action,flush,refr
   }
   if(!spans.length)return <p className="warning">No camera ranges are verified. Retry sync before rendering.</p>;
   return <section className="panel camera-output"><p className="eyebrow">Camera edition</p><h3>Preview and review</h3>
-    <p>Verified picture on the RSS timeline: <strong>{spans.slice(0,3).map(rangeLabel).join(", ")}</strong>
+    <p>Verified picture on the {clock} timeline: <strong>{spans.slice(0,3).map(rangeLabel).join(", ")}</strong>
       {spans.length>3?` and ${spans.length-3} more.`:"."}</p>
     {spans.length>3&&<details><summary>Show all {spans.length} verified ranges</summary>
       <ul>{spans.map(span=><li key={`${span.start_us}:${span.end_us}`}>{rangeLabel(span)}</li>)}</ul></details>}
-    <p>Camera offset at RSS time zero: {alignment.offset_us/1e6} s
+    <p>Camera offset at {clock} time zero: {alignment.offset_us/1e6} s
       {alignment.rate_ppm?` · Camera clock rate correction: ${alignment.rate_ppm>0?"+":""}${alignment.rate_ppm} ppm`:""}.
       Outside verified coverage, including gaps between ranges, the full video uses the episode’s waveform visuals.</p>
-    <label>Camera preview start (RSS seconds)<input type="number" step="any" min={spans[0].start_us/1e6}
+    <label>Camera preview start ({clock} seconds)<input type="number" step="any" min={spans[0].start_us/1e6}
       value={start} onChange={event=>setStart(event.target.value)}/></label>
     {!valid&&<p className="warning">Enter a start within a verified range, before its end. Gaps have no verified footage.</p>}
     <div className="toolbar">
@@ -55,7 +56,7 @@ function CameraReview({job,alignment,busy,outdated,destination,action,flush,refr
       <button disabled={busy||held} onClick={()=>render(false)}>Render full camera edition</button>
     </div>
     {held&&<p className="warning">Resolve the outstanding voices under Full episode before rendering a full camera edition.</p>}
-    {sample&&<figure><figcaption>Camera sample · RSS {sample.snapshot.start_us/1e6}–{sample.snapshot.end_us/1e6} s</figcaption>
+    {sample&&<figure><figcaption>Camera sample · {clock} {sample.snapshot.start_us/1e6}–{sample.snapshot.end_us/1e6} s</figcaption>
       <video key={sample.id} controls playsInline preload="metadata" aria-label="Camera preview" src={`/api/artifacts/${sample.id}/video.mp4`}
         onError={()=>setSampleError(sample.id)} onLoadedData={()=>setSampleError("")}/></figure>}
     {sample&&sampleError===sample.id&&<p role="alert">This camera preview could not be played.</p>}
@@ -68,7 +69,7 @@ function CameraReview({job,alignment,busy,outdated,destination,action,flush,refr
       <a href={`/api/artifacts/${final.id}/captions.srt`} target="_blank" rel="noreferrer">Inspect camera edition captions</a>
       {!approved?<><label className="check"><input type="checkbox" checked={watched===final.id}
         disabled={busy||finalError===final.id} onChange={event=>setWatched(event.target.checked?final.id:"")}/>
-        I watched this exact full camera edition and checked the picture, sync, captions and RSS audio.</label>
+        I watched this exact full camera edition and checked the picture, sync, captions and {job.local_audio?"local":"RSS"} audio.</label>
         <div className="toolbar"><button disabled={busy||watched!==final.id||finalError===final.id} onClick={()=>decide(final,"approved")}>
           Approve this full camera edition</button>
         <button className="quiet" disabled={busy||final.decision==="rejected"} onClick={()=>decide(final,"rejected")}>Reject this camera version</button></div></>:
@@ -121,7 +122,8 @@ export default function CameraEdition({job,rows,busy,outdated,destination,action
   const failed=selectedTask&&tracked?tracked:previousSync;
   return <section className="camera-edition" aria-label="Camera edition">
     <header><p className="eyebrow">Optional output</p><h2>Camera edition</h2>
-      <p>Pair a local recording with this episode. The RSS track remains the master audio.</p></header>
+      <p>Pair a local recording with this episode. {job.local_audio?<>The local track <strong>{job.local_audio.name}</strong> is the master audio.</>:
+        "The RSS track remains the master audio."}</p></header>
     {error&&<p className="error" role="alert">Cannot read camera status: {error}{" "}
       <button className="quiet" onClick={invalidate}>Retry camera status</button></p>}
     {!status&&!error&&<p role="status">Checking camera recording…</p>}
@@ -141,10 +143,10 @@ export default function CameraEdition({job,rows,busy,outdated,destination,action
       <p>{pending||active?.id===selectedTask?.id?selectedTask?.label:`Episode task: ${active?.kind}`} · {active?.message||"Queued locally…"}</p></div>}
     {recording&&failed&&["failed","cancelled","interrupted"].includes(failed.status)&&<p className="warning" role="alert">
       {selectedTask?.label||"Previous camera sync"} {failed.status}: {failed.message||"Try again after checking the recording."}</p>}
-    {recording&&status.state==="ready"&&(!status.source_ready?<div className="panel"><h3>Prepare the RSS source first</h3>
-      <p>The episode’s original audio must be available locally before it can be matched to the recording.</p>
+    {recording&&status.state==="ready"&&(!status.source_ready?<div className="panel"><h3>Prepare the {job.local_audio?"local audio":"RSS"} source first</h3>
+      <p>The episode’s {job.local_audio?"selected":"original"} audio must be available locally before it can be matched to the recording.</p>
       <button className="quiet" onClick={onPrepare}>Open full episode preparation</button></div>:
-      <><CameraSync key={recording.id} jobId={job.id} recording={recording} duration={job.duration_us} disabled={disabled}
+      <><CameraSync key={recording.id} jobId={job.id} local={!!job.local_audio} recording={recording} duration={job.duration_us} disabled={disabled}
           align={hint=>queue("Camera sync",()=>post(`${path}/align`,{recording_id:recording.id,...(hint!==undefined?{hint_us:hint}:{})}))}/>
         {status.alignment?<CameraReview key={JSON.stringify([recording.id,status.alignment])}
           job={job} alignment={status.alignment} busy={disabled} outdated={outdated} destination={destination} action={action}

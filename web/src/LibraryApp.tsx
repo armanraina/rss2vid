@@ -14,7 +14,7 @@ type PrivateSelection={channel:Channel;count:number;selection_key:string;
 
 function initialEpisode(){const params=new URLSearchParams(location.hash.slice(1)),id=params.get("episode"),selected=params.get("output");
   const output:EpisodeOutput=selected==="reels"||selected==="camera"?selected:"episode";
-  return id&&/^[a-f0-9]{32}$/.test(id)?{id,output,
+  return id&&/^[a-f0-9]{32}$/.test(id)?{id,output,openAudio:output==="episode"&&params.get("adjust")==="audio",
     clip:params.get("clip")||undefined}:null;}
 
 export default function LibraryApp(){
@@ -72,9 +72,9 @@ export default function LibraryApp(){
   const selection=allRows.filter(row=>selected.includes(row.identity));
   async function action(work:()=>Promise<void>){setBusy(true);setError("");setNotice("");
     try{await work();}catch(error){setError(errorText(error));}finally{setBusy(false);}}
-  function open(id:string,output:EpisodeOutput="episode",clip?:string){
-    setEpisode({id,output,clip});setPrepare(false);
-    history.replaceState(null,"",`${location.pathname}${location.search}#episode=${id}&output=${output}${clip?`&clip=${clip}`:""}`);
+  function open(id:string,output:EpisodeOutput="episode",clip?:string,openAudio=false){
+    setEpisode({id,output,clip,openAudio});setPrepare(false);
+    history.replaceState(null,"",`${location.pathname}${location.search}#episode=${id}&output=${output}${clip?`&clip=${clip}`:""}${openAudio?"&adjust=audio":""}`);
     window.scrollTo({top:0});
   }
   async function startPreparation(){
@@ -95,6 +95,12 @@ export default function LibraryApp(){
     if(row.job_id)open(row.job_id);
     else{setSelected([row.identity]);setPrepare(true);setPrivateReview(undefined);}
   }
+  function rowAudio(row:LibraryEpisode){
+    void action(async()=>{
+      const id=row.job_id||(await post<{job_id:string}>("/library/open-episode",{feed:row.feed,identity:row.identity})).job_id;
+      open(id,"episode",undefined,true);
+    });
+  }
   function clearSelection(){setSelected([]);setPrepare(false);setPrivateReview(undefined);setEnclosures({});}
   const counts={attention:allRows.filter(row=>["held","failed"].includes(row.status)).length,
     review:allRows.filter(row=>["review","ready"].includes(row.status)).length,
@@ -107,7 +113,7 @@ export default function LibraryApp(){
         {!episode&&<button className="quiet" aria-pressed={tab==="defaults"} onClick={()=>setTab(tab==="defaults"?"episodes":"defaults")}>App defaults</button>}</div></header>
     <main className="library-main">
       {episode?<Suspense fallback={<p role="status">Opening episode workspace...</p>}><EpisodeWorkspace key={episode.id} id={episode.id} initialOutput={episode.output} clipId={episode.clip}
-        rows={allRows} onFeed={setFeed} onOpenCamera={id=>open(id,"camera")}
+        rows={allRows} openAudio={episode.openAudio} onFeed={setFeed} onOpenCamera={id=>open(id,"camera")}
         status={status} onBack={()=>{setEpisode(null);history.replaceState(null,"",location.pathname+location.search);void refresh().catch(error=>setLoadError(errorText(error)));}}/>
       </Suspense>:
       <>
@@ -228,7 +234,7 @@ export default function LibraryApp(){
             <section className="episode-library" aria-label="Saved episodes">
               {!library&&!loadError&&<p role="status">Loading saved podcast library...</p>}
               {library&&!rows.length&&<p className="empty-library">{allRows.length?"No episodes match this filter.":"No saved episodes yet. Add or refresh a podcast above."}</p>}
-              <EpisodeLibraryRows rows={rows} selecting={selecting} selected={selected} busy={busy} onOpen={rowAction}
+              <EpisodeLibraryRows rows={rows} selecting={selecting} selected={selected} busy={busy} onOpen={rowAction} onAudio={rowAudio}
                 onSelect={(identity,checked)=>{setPrivateReview(undefined);setPrepare(false);setSelected(checked?
                   [...selected,identity]:selected.filter(id=>id!==identity));}}
                 onRecover={row=>void action(async()=>{await post(`/batch/${row.item_id}/${row.status==="held"?"release":"retry"}`);

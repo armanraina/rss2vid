@@ -58,6 +58,8 @@ def _run_task(root: Path, task_id: str):
     progress = lambda value, message: store.progress(task_id, value, message)
     try:
         inputs = json.loads(task["input"])
+        if job.get("source_issue") and task["kind"] not in ("batch_render","batch_private","youtube-upload"):
+            raise ValueError(job["source_issue"])
         if task["kind"] == "download":
             from .workflow import download_source
             download_source(store, job, progress)

@@ -42,7 +42,7 @@ def _clip(job, clip_id):
 def _save(db, job):
     job["revision"] += 1
     db.execute("UPDATE jobs SET data=? WHERE id=?",
-               (json.dumps({key: value for key, value in job.items() if key not in ("audio_settings","settings_info")}),
+               (json.dumps({key: value for key, value in job.items() if key not in ("audio_settings","settings_info","source_issue")}),
                 job["id"]))
 
 
@@ -277,7 +277,7 @@ def inbox(store, *, limit=50, offset=0):
                 if row["job_id"] not in current_jobs:
                     # Project only render inputs, and only for jobs with a rendered reel.
                     # In particular, do not transfer historical transcripts/ASR/task history.
-                    fields = ("id", "title", "source_hash", "duration_us", "cues", "clips",
+                    fields = ("id", "title", "source", "local_audio", "source_hash", "duration_us", "cues", "clips",
                               "brand", "tool_signature", "visual", "speakers", "speaker_turns",
                               "episode", "audio_mode")
                     projection = ",".join(f"'{field}',json_extract(data,'$.{field}')" for field in fields)

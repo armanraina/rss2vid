@@ -15,11 +15,13 @@ const fields:{key:string;label:string;options?:[string,string][];type?:string}[]
   {key:"audio_mode",label:"Original audio",options:[["original","Unprocessed original"],["light","Light noise reduction and leveling"]]},
   {key:"icon_mode",label:"Podcast icon",options:[["auto","Use RSS icon automatically"],["none","No icon"]]},
 ];
+const episodeFields=fields.map(field=>field.key==="audio_mode"?{...field,label:"Audio cleanup"}:field);
 const sourceLabel:Record<string,string>={app:"App default",show:"Podcast exception",episode:"Episode override",
   saved_episode:"Previously saved episode choice"};
 
-export default function ProductionSettings({feed,scope="show",job,beforeSave,onChange}:{
+export default function ProductionSettings({feed,scope="show",job,beforeSave,onChange,disabled=false,onSavingChange}:{
   feed:string;scope?:"app"|"show"|"episode";job?:Job;beforeSave?:()=>Promise<unknown>;onChange?:()=>Promise<void>;
+  disabled?:boolean;onSavingChange?:(saving:boolean)=>void;
 }) {
   const [settings,setSettings]=useState<Production>(),[error,setError]=useState(""),[busy,setBusy]=useState(false);
   const [account,setAccount]=useState<{channel:Channel|null;message:string}>(),[accountChecked,setAccountChecked]=useState(false);
@@ -31,8 +33,8 @@ export default function ProductionSettings({feed,scope="show",job,beforeSave,onC
       .catch(error=>{if(active)setError(errorText(error));});return()=>{active=false;};
   },[query]);
   async function save(values:Record<string,ProductionValue|null>) {
-    if(!settings)return;
-    setBusy(true);setError("");
+    if(!settings||disabled)return;
+    setBusy(true);onSavingChange?.(true);setError("");
     try {
       const saved=await beforeSave?.();
       const revision=scope==="episode"&&saved&&typeof saved==="object"&&"revision" in saved&&typeof saved.revision==="number"?
@@ -45,7 +47,7 @@ export default function ProductionSettings({feed,scope="show",job,beforeSave,onC
       }
       await onChange?.();
     } catch(error){setError(errorText(error));}
-    finally{setBusy(false);}
+    finally{setBusy(false);onSavingChange?.(false);}
   }
   return <section className="settings-content" aria-label={`${scope} production settings`}>
     <h2>{scope==="app"?"App defaults":scope==="show"?"Podcast settings":"Episode adjustments"}</h2>
@@ -55,8 +57,8 @@ export default function ProductionSettings({feed,scope="show",job,beforeSave,onC
     {error&&<div role="alert" className="error">{error}<button className="quiet" disabled={busy}
       onClick={()=>void load().catch(error=>setError(errorText(error)))}>Reload saved settings</button></div>}
     {!settings ? <button className="quiet" onClick={()=>void load().catch(error=>setError(errorText(error)))}>Retry settings</button>:
-      <fieldset disabled={busy} className="settings-fields">
-        {fields.map(field=><div className="setting-row" key={field.key}>
+      <fieldset disabled={busy||disabled} className="settings-fields">
+        {(scope==="episode"?episodeFields:fields).map(field=><div className="setting-row" key={field.key}>
           <label>{field.label}{field.options?<select aria-label={field.label} value={String(settings.values[field.key])}
             onChange={event=>void save({[field.key]:event.target.value})}>
             {field.key==="icon_mode"&&settings.values[field.key]==="custom"&&<option value="custom">Saved custom icon</option>}
@@ -72,7 +74,7 @@ export default function ProductionSettings({feed,scope="show",job,beforeSave,onC
         </div>)}
       </fieldset>}
     {scope==="episode"&&job&&settings&&<CoverColors jobId={job.id} background={String(settings.values.background)}
-      accent={String(settings.values.accent)} disabled={busy} choose={accent=>void save({accent})}/>}
+      accent={String(settings.values.accent)} disabled={busy||disabled} choose={accent=>void save({accent})}/>}
     {scope==="show"&&settings?.numbering&&<NumberingSettings feed={feed} settings={settings.numbering}
       disabled={busy} beforeSave={async()=>{await beforeSave?.();}} onChange={async()=>{await load();await onChange?.();}}/>}
     {scope==="show"&&<section className="destination-settings"><h3>Full episode → YouTube</h3>

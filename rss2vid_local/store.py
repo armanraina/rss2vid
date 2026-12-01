@@ -70,6 +70,12 @@ class Store:
                     identity TEXT NOT NULL, info TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS camera_links(
                     job_id TEXT PRIMARY KEY, recording_id TEXT NOT NULL, alignment TEXT);
+                CREATE TABLE IF NOT EXISTS episode_audio_timelines(
+                    job_id TEXT NOT NULL, source_hash TEXT NOT NULL, data TEXT NOT NULL,
+                    PRIMARY KEY(job_id,source_hash));
+                CREATE TABLE IF NOT EXISTS episode_audio_imports(
+                    job_id TEXT NOT NULL, source_hash TEXT NOT NULL, name TEXT NOT NULL,
+                    duration_us INTEGER NOT NULL, PRIMARY KEY(job_id,source_hash));
             """)
             db.execute("INSERT OR IGNORE INTO show_audio VALUES(?,0,'light')", (SHOW_FEED,))
 
@@ -84,6 +90,11 @@ class Store:
                     "show_mode": layers(db,job["episode"]["feed"])["values"]["audio_mode"],
                     "episode_mode": job.get("audio_mode", "inherit")}
         value = {**job, "audio_settings": settings}
+        if job.get("local_audio"):
+            from .episode_audio import source_issue
+            issue = source_issue(job, self.job_dir(job["id"]))
+            if issue:
+                value["source_issue"] = issue
         settings["effective_mode"] = effective_mode(value)
         return value
 
@@ -189,9 +200,11 @@ class Store:
             if job.get("audio_mode","inherit")!="inherit":
                 overrides["audio_mode"] = job["audio_mode"]
             job = {**job,"settings_overrides":overrides}
-        stored = {key: value for key, value in job.items() if key not in ("audio_settings","settings_info","camera")}
+        stored = {key: value for key, value in job.items() if key not in ("audio_settings","settings_info","camera","source_issue")}
         with self.connection() as db:
-            db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(stored), job["id"]))
+            if not db.execute("UPDATE jobs SET data=? WHERE id=? AND coalesce(json_extract(data,'$.source_epoch'),0)=?",
+                              (json.dumps(stored), job["id"], job.get("source_epoch", 0))).rowcount:
+                raise Conflict("Episode audio changed while saving preparation. Reopen this episode.")
 
     def edit(self, job_id: str, revision: int, changes: dict, *, confirmed_portraits=frozenset()) -> dict:
         with self.connection() as db:
@@ -263,6 +276,12 @@ class Store:
                           "AND status IN ('queued','running')", (job_id,)).fetchone()
         if busy:
             raise Conflict("This job already has queued or running work")
+        source = db.execute("SELECT coalesce(json_extract(data,'$.source_epoch'),0) FROM jobs WHERE id=?", (job_id,)).fetchone()
+        if source:
+            if inputs.get("source_epoch", source[0]) != source[0]:
+                raise Conflict("Episode audio changed. Reload before starting work on the new timeline.")
+            if source[0]:
+                inputs = {**inputs, "source_epoch": source[0]}
         task_id = identifier()
         db.execute("INSERT INTO tasks(id,job_id,kind,input,status,created) VALUES(?,?,?,?,?,?)",
                    (task_id, job_id, kind, json.dumps(inputs), "queued", time.time()))
@@ -366,6 +385,15 @@ class Store:
         return next(a for a in self.artifacts(row["job_id"]) if a["id"] == artifact_id)
 
     def verified_dir(self, artifact: dict) -> Path:
+        with self.connection() as db:
+            local = db.execute("SELECT json_extract(data,'$.source') AS name,json_extract(data,'$.source_hash') AS sha "
+                               "FROM jobs WHERE id=? AND json_extract(data,'$.local_audio') IS NOT NULL",
+                               (artifact["job_id"],)).fetchone()
+        if local:
+            from .episode_audio import REPAIR
+            source = self.job_dir(artifact["job_id"]) / local["name"]
+            if not source.is_file() or source.resolve().parent != source.parent or file_hash(source) != local["sha"]:
+                raise ValueError(REPAIR)
         camera = artifact.get("snapshot", {}).get("camera")
         if camera:
             from .camera import resolve_file

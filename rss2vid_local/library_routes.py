@@ -48,6 +48,11 @@ class FullExport(Contract):
     artifact_id: str = Field(pattern=r"^[a-f0-9]{32}$")
 
 
+class OpenEpisode(Contract):
+    feed: str = Field(max_length=8192)
+    identity: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
 class UnclusteredReview(Contract):
     revision: int = Field(ge=0)
     person_id: str = Field(default="",pattern=r"^(|[a-f0-9]{32})$")
@@ -100,6 +105,13 @@ def library_router(store):
             task = store.enqueue(job["id"],"workflow",{"model_consent":True})
             return {"items":[{"job_id":job["id"],"task_id":task}]}
         return Batch(store).queue_manual(episodes,payload.rights_confirmed,payload.language)
+
+    @router.post("/open-episode")
+    def open_episode(payload: OpenEpisode):
+        episode = catalog_episode(store, payload.feed, payload.identity)
+        from .batch import checked_episode
+        checked_episode(episode, episode["feed"])
+        return {"job_id": store.create(episode, inherit_defaults=True)["id"]}
 
     @router.get("/settings")
     def settings(scope: Literal["app","show","episode"],feed: str = "",job_id: str | None = None):

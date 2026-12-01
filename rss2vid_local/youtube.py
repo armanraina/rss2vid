@@ -100,6 +100,10 @@ def _record(accounts, a, meta, grant, mode, consent, *, transaction=None, size=N
     with nullcontext(transaction) if transaction is not None else accounts.store.connection() as db:
         if transaction is None:
             db.execute("BEGIN IMMEDIATE")
+        # A local source switch and a new transfer reservation must serialize.
+        if not db.execute("SELECT 1 FROM jobs WHERE id=? AND json_extract(data,'$.source_hash')=?",
+                          (a["job_id"], a["snapshot"]["source_hash"])).fetchone():
+            raise Conflict("Episode audio changed during confirmation. Review the current render before uploading.")
         if not db.execute("SELECT 1 FROM youtube_account WHERE generation=?", (grant["generation"],)).fetchone():
             raise Conflict("Connection changed; confirm this upload again")
         if daily_item and db.execute("SELECT 1 FROM youtube_transfers WHERE daily_item=? AND dedup<>?",

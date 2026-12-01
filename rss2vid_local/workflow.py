@@ -21,6 +21,8 @@ def _state(store, job_id, **changes):
 
 
 def download_source(store, job, progress):
+    if job.get("local_audio"):
+        raise ValueError("This episode uses local audio. Repair it or explicitly restore feed audio; no download was started.")
     target = store.job_dir(job["id"]) / "source.partial"
     progress(0, "Downloading selected episode")
     details = stream_download(job["episode"]["url"], target, MEDIA_LIMIT, 3600, progress)
@@ -28,8 +30,13 @@ def download_source(store, job, progress):
     checksum = file_hash(target)
     name = f"source-{checksum}.audio"
     target.replace(store.job_dir(job["id"]) / name)
-    job.update(source=name, source_hash=checksum, duration_us=info["duration_us"],
-               stage="Downloaded", download=details, tool_signature=json.dumps(capabilities(), sort_keys=True))
+    source = dict(source=name, source_hash=checksum, duration_us=info["duration_us"],
+                  download=details, tool_signature=json.dumps(capabilities(), sort_keys=True))
+    if job.get("source_epoch") and not job["source"]:
+        from .episode_audio import recover_fetched_timeline
+        if recover_fetched_timeline(store, job, source):
+            return
+    job.update(source, stage="Downloaded")
     store.save_pipeline(job)
 
 
@@ -50,6 +57,13 @@ def _remember_prepared_branding(store, job):
 def prepare_episode(store, job_id: str, progress, *, final: bool = False,
                     model_consent: bool = False) -> dict:
     job = store.get(job_id)
+    if job.get("source_issue"):
+        raise ValueError(job["source_issue"])
+    if job.get("source_epoch") and not job["source"] and not job.get("local_audio"):
+        # An as-yet-unfetched enclosure may be an exact copy of a saved timeline.
+        # Resolve its hash before deciding whether models or reanalysis are needed.
+        download_source(store, _state(store, job_id, phase="download"), progress)
+        job = store.get(job_id)
     need_transcript = not job["cues"] and not job.get("asr")
     need_speakers = not job.get("speakers") and not job.get("diarization")
     required = [(need_transcript, "model.json", download_model),
@@ -192,5 +206,6 @@ def reconcile_previews(store, *, now=None):
                 db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(job), request["job_id"]))
                 db.execute("INSERT INTO tasks(id,job_id,kind,input,status,created) VALUES(?,?,?,?,?,?)",
                            (identifier(), request["job_id"], "render",
-                            json.dumps({"snapshot": snap, "auto_preview": True}), "queued", time.time()))
+                            json.dumps({"snapshot": snap, "auto_preview": True,
+                                        "source_epoch": job.get("source_epoch", 0)}), "queued", time.time()))
             db.execute("DELETE FROM preview_requests WHERE job_id=?", (request["job_id"],))

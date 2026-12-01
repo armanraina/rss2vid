@@ -112,6 +112,8 @@ def _job_state(store, db, job_id, make):
         return make(status, message, job_id=job_id, **changes)
     data = db.execute("SELECT json_remove(data,'$.history') FROM jobs WHERE id=?", (job_id,)).fetchone()
     job = store._audio_job(db, json.loads(data[0]))
+    if job.get("source_issue"):
+        return set_state("failed", job["source_issue"])
     readiness = voice_status(job)
     if readiness["unresolved"]:
         return set_state("held", "; ".join(readiness["reasons"]))

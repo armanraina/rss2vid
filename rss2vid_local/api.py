@@ -131,6 +131,8 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
     app.include_router(library_router(store))
     from .camera_routes import camera_router
     app.include_router(camera_router(store))
+    from .episode_audio_routes import audio_source_router
+    app.include_router(audio_source_router(store))
     from .reels_routes import reels_router
     app.include_router(reels_router(store))
     from .host_routes import hosts_router
@@ -228,7 +230,7 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
         if job["language"] != payload.language:
             job = store.edit(job["id"], job["revision"], {"language": payload.language})
         if payload.prepare and not any(task["status"] in ("queued", "running") for task in store.tasks(job["id"])):
-            store.enqueue(job["id"], "workflow", {"model_consent": payload.model_consent})
+            store.enqueue(job["id"], "workflow", {"model_consent": payload.model_consent, "source_epoch":job.get("source_epoch", 0)})
         return job
 
     @app.post("/api/jobs/{job_id}/workflow")
@@ -241,7 +243,7 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
             if not payload.rights_confirmed:
                 raise ValueError("Confirm permission to adapt this podcast's recordings and artwork")
             confirm_rights(store, job["episode"]["feed"])
-        store.enqueue(job_id, "workflow", {"model_consent": payload.model_consent})
+        store.enqueue(job_id, "workflow", {"model_consent": payload.model_consent, "source_epoch":job.get("source_epoch", 0)})
         return get_job(job_id)
 
     @app.get("/api/jobs/{job_id}")
@@ -345,7 +347,7 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
             raise ValueError("Source already downloaded; reuse it rather than replacing reviewed audio")
         if kind == "transcribe" and not job["source"]:
             raise ValueError("Download the source first")
-        return {"task_id": store.enqueue(job_id, kind, {})}
+        return {"task_id": store.enqueue(job_id, kind, {"source_epoch":job.get("source_epoch", 0)})}
 
     @app.post("/api/jobs/{job_id}/speakers/detect")
     def detect_speakers(job_id: str, payload: Revision):
@@ -357,7 +359,7 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
         if job.get("speakers"):
             raise ValueError("Speakers already detected; merge or reassign groups instead")
         local_models(store.root)
-        return {"task_id": store.enqueue(job_id, "diarize", {})}
+        return {"task_id": store.enqueue(job_id, "diarize", {"source_epoch":job.get("source_epoch", 0)})}
 
     @app.post("/api/jobs/{job_id}/speakers/merge")
     def merge_speakers(job_id: str, payload: MergeSpeakers):
@@ -460,12 +462,15 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
         if task["kind"] == "youtube-upload":
             raise ValueError("Open the artifact's YouTube panel to confirm and resume this upload")
         inputs = json.loads(task["input"])
+        source_epoch = inputs.get("source_epoch", 0)
+        if source_epoch != store.get(job_id).get("source_epoch", 0):
+            raise Conflict("This task belongs to another audio timeline. Start a new action for the current source.")
         if task["kind"] == "render":
             old = inputs["snapshot"]
             inputs = {"snapshot": snapshot(store.get(job_id), old["output_id"], old["sample"],
                 old["start_us"] if old["sample"] else None,
                 old["end_us"] - old["start_us"] if old["sample"] else 10_000_000)}
-        return {"task_id": store.enqueue(job_id, task["kind"], inputs)}
+        return {"task_id": store.enqueue(job_id, task["kind"], {**inputs, "source_epoch":source_epoch})}
 
     @app.post("/api/jobs/{job_id}/render")
     def compose(job_id: str, payload: RenderRequest):
@@ -496,7 +501,7 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
                     and payload.audio_revision != job["audio_settings"]["show_revision"]):
                 raise Conflict("The show's audio default changed. Reload before rendering.")
         return {"task_id": store.enqueue(job_id, "render",
-                {"snapshot": snapshot(job, payload.output_id, payload.sample,
+                {"source_epoch":job.get("source_epoch", 0), "snapshot": snapshot(job, payload.output_id, payload.sample,
                                       payload.sample_start_us, payload.sample_duration_us)})}
 
     @app.post("/api/jobs/{job_id}/suggest")
@@ -534,15 +539,21 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
             temp.unlink(missing_ok=True)
 
     @app.get("/api/jobs/{job_id}/audition")
-    def speaker_audition(job_id: str, request: Request, start_us: int, end_us: int):
+    def speaker_audition(job_id: str, request: Request, start_us: int, end_us: int, version: str | None = None):
         if request.headers.get("origin") != origin and request.headers.get("sec-fetch-site") != "same-origin":
             raise HTTPException(403, "Same-origin request required to prepare speaker audio")
         value = store.get(job_id)
+        if version and version != value["source_hash"]:
+            raise Conflict("Episode audio changed. Reopen this audition on the current source.")
         return Response(audition(value, store.job_dir(value["id"]), start_us, end_us), media_type="audio/wav")
 
     @app.get("/api/jobs/{job_id}/source")
-    def source(job_id: str):
+    def source(job_id: str, version: str | None = None):
         job = store.get(job_id)
+        if version and version != job["source_hash"]:
+            raise Conflict("Episode audio changed. Reload the player.")
+        if job.get("source_issue"):
+            raise ValueError(job["source_issue"])
         if not job["source"]:
             raise ValueError("Source has not been downloaded")
         path = store.job_dir(job_id) / job["source"]

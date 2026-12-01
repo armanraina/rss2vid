@@ -56,6 +56,8 @@ def sample_window(job: dict, output_id: str, start_us: int | None = None,
 
 def snapshot(job: dict, output_id: str, sample: bool, sample_start_us: int | None = None,
              sample_duration_us: int = 10_000_000) -> dict:
+    if job.get("source_issue"):
+        raise ValueError(job["source_issue"])
     if not job["source_hash"] or not job["duration_us"]:
         raise ValueError("Download/probe the source before rendering")
     start, end, title = output_range(job, output_id)

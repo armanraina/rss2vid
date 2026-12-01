@@ -18,6 +18,11 @@ then verify sync in **Camera edition**. This creates a second landscape output
 with RSS audio; your regular waveform edition and Reels stay available.
 [Camera matching, manual sync checks, and moved-file recovery](docs/windows-studio.md#optional-camera-edition).
 
+To use a different recording for just one episode, open **Episode adjustments
+→ Audio source** (also available in that library row's details). Compare the
+filenames and durations, then confirm **Use local audio**. The feed and its
+other episodes are unchanged. [Switch, restore or repair episode audio](docs/windows-studio.md#episode-audio-source).
+
 ### Setup (Windows / Python 3.11)
 
 **Windows desktop users:** [Extract and launch the standalone Studio](docs/windows-studio.md).
@@ -180,7 +185,7 @@ uses **Light noise reduction and leveling**, as selected after the recent-episod
 auditions. Other feeds initially use **Original audio**. The initial setting ships
 with Studio, including fresh standalone data; updates do not reset later choices.
 
-Use **Episode adjustments / Original audio** for a per-episode override, or reset
+Use **Episode adjustments / Audio cleanup** for a per-episode cleanup override, or reset
 that field to the podcast default. Change podcast **Settings / Original audio**
 to change the show. The effective choice applies to landscape videos, Reels and samples. Explicit episode choices survive
 show-default changes. These settings save locally; no account or model is needed.

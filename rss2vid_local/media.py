@@ -236,6 +236,8 @@ def plate(directory: Path, snap: dict, width: int, height: int, logo_path: Path 
 def render(store, job: dict, snap: dict, progress) -> dict:
     from .pipeline import render_key
     source = store.job_dir(job["id"]) / job["source"]
+    if job.get("source_issue"):
+        raise ValueError(job["source_issue"])
     if file_hash(source) != snap["source_hash"]:
         raise ValueError("Source checksum changed; download again explicitly")
     if "scene" in snap:
@@ -427,6 +429,8 @@ def render(store, job: dict, snap: dict, progress) -> dict:
                   "guid": job["episode"].get("guid", ""), "asr": job.get("asr", {}),
                   "selection": clip["provenance"] if clip else "Full episode",
                   "rationale": clip["rationale"] if clip else ""}
+    if job.get("local_audio"):
+        provenance["audio_source"] = {"kind": "local override", "sha256": snap["source_hash"]}
     (temp / "manifest.json").write_text(json.dumps({"snapshot": snap, "hashes": hashes,
                                                    "probe": info, "provenance": provenance},
                                                   indent=2), encoding="utf-8")
