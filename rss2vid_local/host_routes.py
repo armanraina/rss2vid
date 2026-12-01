@@ -41,6 +41,10 @@ class FingerprintConsent(HostReferenceDeletion):
     enabled: bool
 
 
+class HostRecognition(FingerprintConsent):
+    restore_hosts: list[str] = Field(default_factory=list, max_length=100)
+
+
 def hosts_router(store):
     from .profiles import get_show_profile
     from .voice_matching import set_host_settings
@@ -82,6 +86,13 @@ def hosts_router(store):
         """Explicitly allow/revoke future human-assignment capture without changing the other opt-ins."""
         from .voice_matching import set_capture_consent
         return set_capture_consent(store, payload.feed, payload.revision, payload.enabled)
+
+    @router.post("/api/shows/hosts/recognition")
+    def recognition(payload: HostRecognition):
+        """One explicit storage/use permission; automatically choose bounded confirmed host speech."""
+        from .host_initialization import set_recognition
+        return set_recognition(store, payload.feed, payload.revision, payload.enabled,
+                               restore_hosts=payload.restore_hosts)
 
     @router.post("/api/jobs/{job_id}/hosts/compare")
     def compare(job_id: str, payload: HostComparison):

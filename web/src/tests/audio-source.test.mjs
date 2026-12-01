@@ -9,7 +9,7 @@ const id="a".repeat(32),hash="b".repeat(64),feed="https://podcast.invalid/feed";
 const feedTrack={name:"feed.mp3",duration_us:600e6},localTrack={name:"Studio mix.wav",duration_us:575e6};
 const base=`/jobs/${id}`,source=`${base}/audio-source`;
 
-async function fixture(t,{existing=false,damaged=false}={}){
+async function fixture(t,{existing=false,damaged=false,hosts=false,permission=true,exhausted=false}={}){
   const browser=await chromium.launch();
   t.after(()=>browser.close());
   const page=await browser.newPage(),mutations=[],unexpected=[];
@@ -17,7 +17,15 @@ async function fixture(t,{existing=false,damaged=false}={}){
   const row={feed,identity:"episode-a",title:"Synthetic episode",episode_header:"Episode 1",duration_us:600e6,
     status:"new",enclosures:[],job_id:existing?id:null};
   const state={revision:1,mode:damaged?"local":"feed",issue:damaged?"The managed copy is damaged.":null,
-    imported:damaged,cancel:false,conflict:false,savedMissing:false,batch:null,title:row.title};
+    imported:damaged,cancel:false,conflict:false,savedMissing:false,batch:null,title:row.title,
+    voiceHeld:hosts,recognized:false};
+  const people=["Host One","Host Two","Former Guest"].map((name,i)=>({
+    id:String(i+1).repeat(32),name,recurring_host:i<2,portrait:"synthetic.png",rights_confirmed:true}));
+  const groups=()=>["Voice 1","Voice 2","Unknown voice"].map((label,i)=>({
+    id:String(i+5).repeat(32),label,name:state.recognized&&i<2?people[i].name:"",
+    person_id:state.recognized&&i<2?people[i].id:"",portrait:state.recognized&&i<2?"synthetic.png":"",
+    portrait_confirmed:state.recognized&&i<2,confirmed:state.recognized&&i<2,
+    total_us:120e6,first_us:i*120e6,turn_count:4,samples:[]}));
   const status=()=>({revision:state.revision,mode:state.mode,issue:state.issue,feed:feedTrack,
     current:state.mode==="local"?localTrack:feedTrack,saved:state.imported&&state.mode==="feed"?[{...localTrack,source_hash:hash}]:[]});
   const job=()=>({id,title:state.title,revision:state.revision,transcript_revision:0,language:"en",stage:"New",
@@ -25,7 +33,12 @@ async function fixture(t,{existing=false,damaged=false}={}){
     local_audio:state.mode==="local"?{name:localTrack.name}:null,duration_us:status().current.duration_us,
     episode:{title:row.title,feed,url:"https://podcast.invalid/feed.mp3",enclosures:[]},cues:[],clips:[],brand:{},tasks:[],
     audio_settings:{show_key:feed},workflow:{phase:"paused",auto_preview:true},library_item:state.batch,
-    ...(state.voiceHeld?{speaker_readiness:{ready:false,unresolved:[],reasons:[],unclustered_passages:[]}}:{})});
+    ...(state.voiceHeld?{speaker_readiness:{ready:false,unresolved:hosts?groups()
+      .filter(group=>!group.confirmed).map(group=>({speaker_id:group.id,reason:"Unknown voice"})):[],
+      reasons:[],unclustered_passages:[]}}:{}),
+    ...(hosts?{speakers:groups(),speaker_summaries:groups(),show_profile:{people,rights_confirmed:true},
+      voice_matching:{mapped_groups:[],suggestions:[],comparison:{eligible_groups:state.recognized?0:3,
+        status:state.recognized?"complete":exhausted?"setup_required":"eligible",references_ready:!exhausted}}}:{})});
   await page.route("**/*",async route=>{
     const url=new URL(route.request().url()),path=url.pathname.slice(4),method=route.request().method();
     if(url.origin==="http://studio.invalid"&&(url.pathname==="/"||/^\/assets\/[\w.-]+$/.test(url.pathname))){
@@ -37,6 +50,17 @@ async function fixture(t,{existing=false,damaged=false}={}){
     if(path==="/status")return json({model_ready:true,speaker_model_ready:true});
     if(path==="/library")return json({shows:[{feed,title:"Synthetic show"}],episodes:[row],counts:{}});
     if(path==="/library/people")return json({feed,people:[]});
+    if(path==="/shows/hosts/setup")return json({feed,recognition_enabled:permission,
+      enabled:permission,auto_reuse_hosts_enabled:permission,host_fingerprint_consent:permission,
+      setup_complete:!exhausted,hosts:hosts?people.slice(0,2).map(person=>({
+        person_id:person.id,name:person.name,status:exhausted?"missing_clean_evidence":"ready",
+        usable_reference_count:exhausted?0:1,candidate_count:3,learning_available:!exhausted,
+        initialization:exhausted?{status:"waiting"}:{status:"ready"}})):[]});
+    if(path===`${base}/hosts/compare`){
+      assert.deepEqual(body,{revision:state.revision});state.recognized=true;
+      return json({task_id:null,status:"complete"});
+    }
+    if(path.endsWith("/portrait"))return route.fulfill({status:204});
     if(path==="/library/artwork/resolve")return json({has_artwork:false,artwork_notice:""});
     if(path==="/library/settings")return json({values:{},sources:{},revision:state.revision});
     if(path==="/library/open-episode")return json({job_id:id});
@@ -156,4 +180,33 @@ test("existing job opens directly; repair preserves matching bytes and stale con
   await expect(button("Choose local audio…")).toBeEnabled();
   assert.equal(mutations.filter(call=>call.path===`${base}/cancel`).length,1);
   assert.deepEqual(unexpected,[]);
+});
+
+test("held episode offers one deliberate match; confident hosts have names/photos while unknown speech stays for review",async t=>{
+  const {page,button,mutations,unexpected}=await fixture(t,{existing:true,hosts:true});
+  await expect(button("Match known hosts")).toBeVisible();
+  assert.equal(mutations.filter(call=>call.path.endsWith("/hosts/compare")).length,0);
+  await button("Match known hosts").click();
+  for(const name of ["Host One","Host Two"]){
+    const person=page.getByRole("group",{name:`Matched person ${name}`,exact:true});
+    await expect(person).toBeVisible();
+    await expect(person.locator("summary img")).toHaveCount(1);
+    await expect(person.getByRole("button",{name:"Listen",exact:true})).toHaveCount(0);
+    await expect(page.getByRole("button",{name:new RegExp(`Confirm.*${name}`)})).toHaveCount(0);
+  }
+  await expect(page.getByRole("region",{name:"Unmatched Unknown voice",exact:true})).toBeVisible();
+  await expect(page.getByText("Only uncertain or unknown voices need manual review.",{exact:true})).toBeVisible();
+  assert.equal(mutations.filter(call=>call.path.endsWith("/hosts/compare")).length,1);
+  assert.equal(mutations.filter(call=>call.path.endsWith("/people/assign")).length,0);
+  assert.deepEqual(unexpected,[]);
+  const off=await fixture(t,{existing:true,hosts:true,permission:false});
+  await expect(off.page.getByText(/Enable “Recognize hosts automatically” once in People/)).toBeVisible();
+  await expect(off.button("Match known hosts")).toHaveCount(0);
+  assert.equal(off.mutations.filter(call=>call.path.includes("/hosts/")).length,0);
+  assert.deepEqual(off.unexpected,[]);
+  const waiting=await fixture(t,{existing:true,hosts:true,exhausted:true});
+  await expect(waiting.page.getByText(/Waiting for confirmed host speech/)).toBeVisible();
+  await expect(waiting.button("Match known hosts")).toHaveCount(0);
+  assert.equal(waiting.mutations.filter(call=>call.path.includes("/hosts/")).length,0);
+  assert.deepEqual(waiting.unexpected,[]);
 });

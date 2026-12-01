@@ -356,5 +356,5 @@ def test_failed_capture_exposes_actionable_people_status_without_repeating_work(
     status = voices.host_setup(store, FEED)["hosts"][0]
     assert status["status"] == "missing_clean_evidence"
     assert status["last_capture"] == {"task_id":task["id"], "status":"failed"}
-    assert "choose another clean" in status["reason"]
+    assert "wait for more confirmed speech" in status["reason"]
     assert len(store.tasks(sample["job_id"])) == 1

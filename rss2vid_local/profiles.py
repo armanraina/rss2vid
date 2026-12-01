@@ -32,8 +32,7 @@ def _read(db, feed: str):
     value.setdefault("voice_matching_enabled",False)
     value.setdefault("host_fingerprint_consent",False)
     for person in value["people"]:
-        person.setdefault("recurring_host",key == SHOW_FEED and
-                          person["name"].split()[0].casefold() in ("arman","akhil"))
+        person.setdefault("recurring_host",False)
     return {**value, "feed": key, "revision": row["revision"] if row else 0}
 
 
@@ -153,9 +152,7 @@ def add_person(store, feed: str, name: str, data: bytes, rights_confirmed: bool,
     if not name.strip() or name.strip().casefold() == "unknown":
         raise ValueError("Enter this person's name after listening, or leave the voice without a photo")
     portrait = save_image(profile_dir(store, feed) / "assets", data, portrait=True)
-    person = Person(name=name, portrait=portrait, rights_confirmed=True, crop=Crop(**(crop or {})),
-                    recurring_host=show_key(feed) == SHOW_FEED and
-                    name.split()[0].casefold() in ("arman","akhil")).model_dump()
+    person = Person(name=name, portrait=portrait, rights_confirmed=True, crop=Crop(**(crop or {}))).model_dump()
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
         value = _read(db, feed)

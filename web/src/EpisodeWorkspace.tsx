@@ -5,6 +5,7 @@ import {Destination,EpisodeOutput,errorText,LibraryEpisode,Production} from "./l
 import PreviewFirst from "./PreviewFirst";
 import YouTubePanel from "./YouTubePanel";
 import AudioSource from "./AudioSource";
+import HostRecognitionStatus from "./HostRecognitionStatus";
 import type {CameraTask} from "./CameraEdition";
 
 const ReelsPanel=lazy(()=>import("./ReelsPanel"));
@@ -147,6 +148,8 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",open
       <button className="quiet" aria-controls="episode-voice-review" onClick={()=>{
         const target=document.getElementById("episode-voice-review");target?.scrollIntoView({block:"start"});target?.focus({preventScroll:true});
       }}>Review voices</button></div>}
+    {output==="episode"&&held&&<HostRecognitionStatus job={job} disabled={busy||!!active||!editable}
+      action={action} receive={editor.receive}/>}
     {output==="camera"?<Suspense fallback={<p role="status">Opening camera edition…</p>}>
       <CameraEdition key={job.source_hash} job={job} rows={rows} busy={busy} outdated={editor.dirty||editor.saving||editor.failed} destination={destination}
         action={action} flush={editor.flush} refresh={refresh} task={cameraTask} setTask={setCameraTask}

@@ -160,18 +160,31 @@ selections no longer crowd out a third selected person. Names or identical photo
 alone never merge people. Both photo presets reserve measured title and portrait
 areas in landscape and vertical output.
 
-**Optional same-podcast voice suggestions:** Expand **Remember voices across this
-podcast**, enable local matching, and separately confirm permission before saving
-a chosen, user-mapped fragment as a reference. Voice fingerprints stay in the local
-Studio database, scoped to this show; references show their source and can be removed.
-Disabling clears comparison caches; removing a library person removes their references.
-New detections can compare against these examples; existing recordings are compared
-only on request. Suggestions normally need explicit confirmation. In podcast **People**,
-separate opt-ins permit voice comparison and **automatic reuse of designated recurring hosts**.
-Only strong current same-show acoustic evidence from explicitly saved references can
-confirm those hosts; names, frequency and anonymous group IDs are never attendance evidence.
-Reuse shows its reason and a correction/undo action. Disable reuse or remove a reference
-at any time; enabling it does not scan older recordings or create upload approval.
+**Optional same-podcast host recognition:** In **People**, enable **Recognize hosts
+automatically** once to permit local fingerprint storage, comparison and strong-match
+reuse across this podcast. Older, narrower permissions remain unchanged until that
+explicit action. Hosts show one useful voice status; guests and person creation are
+secondary. Role changes, voice troubleshooting and forgetting an example live in **Edit**.
+
+No sample selection or upload is needed. With permission, Studio automatically chooses
+already human-identified, rights-confirmed recurring-host speech from bounded metadata
+in the latest 100 episodes, trying at most three suitable examples per host. A poor or
+stale example falls back to another; unchanged rejected evidence is not decoded on
+every preparation. Queued learning is deduplicated. Normal preparation and later
+human assignments can learn missing references under the same saved permission;
+inferred matches, guests, names and photos never enroll a voice. Missing suitable
+speech shows **Waiting for confirmed speech**. Fingerprints remain in the local database.
+
+New preparation reuses current references. For an older held/prepared episode,
+**Match known hosts** (or **People / Advanced**) deliberately initializes missing
+references and compares just that episode, without retrying the library or mutating
+on open. Strong, unique same-show acoustic matches apply the confirmed host name
+and photo without another Listen/confirm step. Weaker suggestions need confirmation.
+Reuse retains its explanation and correction/undo actions; names, frequency and
+anonymous group IDs are never attendance evidence. Forgetting an example pauses
+that host's learning until explicitly restored in **Edit**. Disabling recognition
+clears comparison caches; deleting a saved person removes their references. Neither
+recognition nor matching creates render, approval or upload authority.
 Uncertain guests, noisy or absent hosts cause abstention; unresolved substantial speech
 holds only its episode, with Listen, match-person/photo or **Not a main speaker** resolution.
 Conservative TitaNet similarity checks require six seconds in two

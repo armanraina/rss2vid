@@ -58,7 +58,13 @@ def _run_task(root: Path, task_id: str):
     progress = lambda value, message: store.progress(task_id, value, message)
     try:
         inputs = json.loads(task["input"])
-        if job.get("source_issue") and task["kind"] not in ("batch_render","batch_private","youtube-upload"):
+        automatic_setup = bool(inputs.get("automatic_reference_setup"))
+        if task["kind"] == "voice-reference" and inputs.get("host_setup") and not automatic_setup:
+            from .host_initialization import enabled
+            from .profiles import get_show_profile
+            automatic_setup = enabled(get_show_profile(store, job["episode"]["feed"]))
+        if (job.get("source_issue") and task["kind"] not in ("batch_render","batch_private","youtube-upload")
+                and not (task["kind"]=="voice-reference" and automatic_setup)):
             raise ValueError(job["source_issue"])
         if task["kind"] == "download":
             from .workflow import download_source
@@ -75,10 +81,11 @@ def _run_task(root: Path, task_id: str):
             diarize(store, job, progress)
         elif task["kind"] in ("voice-reference","voice-match"):
             from .voice_matching import analyze, run_host_task
-            if inputs["revision"] != job["revision"] and not inputs.get("automatic_host_capture"):
+            if (inputs["revision"] != job["revision"] and not inputs.get("automatic_host_capture") and
+                    not automatic_setup):
                 raise ValueError("Episode changed; request the local voice analysis again")
             if inputs.get("host_setup") or inputs.get("host_reuse"):
-                run_host_task(store, job, inputs, progress)
+                run_host_task(store, job, inputs, progress, task_id=task["id"])
             else:
                 analyze(store,job,progress,speaker_id=inputs.get("speaker_id") or None,
                         consent=inputs.get("consent",False))

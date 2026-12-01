@@ -144,7 +144,7 @@ def test_two_human_assignments_coalesce_safely_around_queued_work(tmp_path, monk
     assert store.claim() is None
 
 
-def test_manual_correction_during_capture_abstains_and_failed_capture_is_not_repeated(tmp_path, monkeypatch):
+def test_manual_correction_during_capture_abstains_and_new_human_evidence_can_initialize(tmp_path, monkeypatch):
     store = Store(tmp_path)
     host, guest, _ = host_fixture(store, include_guest=True)
     allow_reuse(store, host)
@@ -158,13 +158,13 @@ def test_manual_correction_during_capture_abstains_and_failed_capture_is_not_rep
                                   consent=True,profile_revision=kwargs["profile_revision"])
     monkeypatch.setattr(voices,"analyze",correct_during_capture)
     task = store.claim()
-    with pytest.raises(Conflict,match="Episode changed"):
-        _run_task(store.root,task["id"])
+    _run_task(store.root,task["id"])
+    assert voices.host_setup(store, FEED)["hosts"][0]["initialization"]["status"] == "waiting"
     assert store.get(assigned["id"])["speakers"][0]["person_id"] == guest["id"]
     future, choice = human_sample(store, host, "next-human")
     assign_person(store,future["id"],future["revision"],choice["speaker_id"],host["id"])
-    assert store.tasks(future["id"]) == []
-    assert voices.host_setup(store, FEED)["hosts"][0]["status"] == "missing_clean_evidence"
+    assert len(store.tasks(future["id"])) == 1
+    assert voices.host_setup(store, FEED)["hosts"][0]["status"] == "initializing"
 
 
 def test_persistent_consent_revocation_invalidates_queued_capture(tmp_path, monkeypatch):
@@ -296,8 +296,7 @@ def test_real_capture_path_revalidates_human_identity_after_extraction(tmp_path,
     monkeypatch.setattr(voices,"extract_evidence",extract)
     task = store.claim()
     if correct_target:
-        with pytest.raises(Conflict,match="sample changed"):
-            _run_task(store.root,task["id"])
+        _run_task(store.root,task["id"])
         assert voices.host_setup(store, FEED)["hosts"][0]["references"] == []
     else:
         _run_task(store.root,task["id"])

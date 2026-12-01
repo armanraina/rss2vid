@@ -1,0 +1,42 @@
+import {useEffect,useState} from "react";
+import {api,Job,post} from "./types";
+import {errorText} from "./libraryTypes";
+import {HostSetup,canLearn,recognitionOn} from "./hostRecognition";
+
+export default function HostRecognitionStatus({job,disabled,action,receive}:{
+  job:Job;disabled:boolean;action:(work:()=>Promise<void>)=>Promise<void>;receive:(job:Job)=>void;
+}) {
+  const [setup,setSetup]=useState<HostSetup>(),[error,setError]=useState("");
+  useEffect(()=>{
+    let active=true,timer:ReturnType<typeof setTimeout>;
+    async function read(){try{
+      const current=await api<HostSetup>(`/shows/hosts/setup?feed=${encodeURIComponent(job.episode.feed)}`);
+      if(active){setSetup(current);setError("");timer=setTimeout(read,4000);}
+    }catch(error){if(active)setError(errorText(error));}}
+    void read();return()=>{active=false;clearTimeout(timer);};
+  },[job.episode.feed]);
+  if(error)return <p role="status">Host recognition status unavailable: {error}</p>;
+  if(!setup||!setup.hosts.length)return null;
+  const comparison=job.voice_matching?.comparison;
+  const preparing=setup.hosts.some(host=>host.status==="initializing"||host.initialization?.status==="running");
+  const canCompare=!!comparison&&comparison.eligible_groups>0&&["eligible","setup_required"].includes(comparison.status)&&
+    setup.hosts.some(host=>host.usable_reference_count>0||canLearn(host));
+  return <section aria-label="Automatic host recognition" className="panel">
+    {!recognitionOn(setup)?<p>Host recognition is off. Enable “Recognize hosts automatically” once in People to allow short local voice fingerprints.</p>:
+      preparing?<p role="status">Preparing known host voices for this podcast. No sample selection is needed.</p>:
+      setup.setup_complete?<><p role="status">Known host voices are ready. Strong, unique matches receive their name and photo automatically.</p>
+        {comparison?.status==="complete"&&<p className="muted">Only uncertain or unknown voices need manual review.</p>}
+      </>:<><p role="status">{setup.hosts.some(host=>host.initialization?.status==="error")?
+        "Local host recognition needs attention. Details are in People → Edit → Voice details.":
+        setup.hosts.some(canLearn)?
+        "Host voices can be learned from already identified speech. No clips need to be supplied.":
+        "Waiting for confirmed host speech. Names and photos alone never identify a voice."}</p>
+      </>}
+    {recognitionOn(setup)&&!preparing&&canCompare&&<button className="quiet" disabled={disabled}
+      onClick={()=>void action(async()=>{
+        const current=await api<Job>(`/jobs/${job.id}?editor=true`);
+        await post(`/jobs/${job.id}/hosts/compare`,{revision:current.revision});
+        receive(await api<Job>(`/jobs/${job.id}?editor=true`));
+      })}>Match known hosts</button>}
+  </section>;
+}

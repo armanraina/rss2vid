@@ -2,6 +2,7 @@
 import json
 import math
 import tempfile
+import time
 import wave
 from pathlib import Path
 
@@ -409,6 +410,7 @@ def _sample_reason(store, job, group, person_id):
 def host_setup(store, feed):
     """Bounded metadata-only People setup; never open/decode a recording."""
     from .profiles import get_show_profile
+    from .host_initialization import available
     profile = get_show_profile(store, feed)
     references, _, _, _ = _reference_state(store, {"id":""}, profile)
     with store.connection() as db:
@@ -419,6 +421,7 @@ def host_setup(store, feed):
         captures = db.execute("SELECT id,status,input FROM tasks WHERE kind='voice-reference' "
                               "AND json_extract(input,'$.host_setup')=1 AND json_extract(input,'$.feed')=? "
                               "ORDER BY created DESC LIMIT 100", (profile["feed"],)).fetchall()
+        running = {r["id"] for r in db.execute("SELECT id FROM tasks WHERE status IN ('queued','running')")}
     initializing = {sample["person_id"] for row in active
                     for sample in json.loads(row["input"]).get("samples", [])
                     if json.loads(row["input"]).get("feed") == profile["feed"]}
@@ -438,7 +441,7 @@ def host_setup(store, feed):
         if not person.get("recurring_host"):
             continue
         refs = [r for r in references if r["person_id"] == person["id"]]
-        candidates, reasons = [], {}
+        candidates, options, reasons, candidate_count = [], [], {}, 0
         ready = any(r["usable"] for r in refs)
         if not ready:
             for row in rows:
@@ -448,17 +451,31 @@ def host_setup(store, feed):
                         continue
                     reason = _sample_reason(store, source, group, person["id"])
                     if reason == "ready" and person.get("rights_confirmed"):
+                        candidate_count += 1
                         if len(candidates) < 3:
                             candidates.append({"person_id":person["id"], "job_id":source["id"],
                                                "speaker_id":group["id"], "revision":source["revision"],
                                                "title":source["title"], "speaker_label":group["label"]})
+                            options.append({"job_id":source["id"], "speaker_id":group["id"],
+                                            "fingerprint":fingerprint(source, group["id"]),
+                                            "source_epoch":source.get("source_epoch", 0)})
                     else:
                         reasons[reason] = reasons.get(reason, 0) + 1
         last = last_capture.get(person["id"])
         failed = bool(last and last["status"] in ("failed", "cancelled", "interrupted")
                       and person["id"] not in initializing)
+        learned = profile.get("host_reference_initialization", {}).get(person["id"], {})
+        learning_available = not ready and available(profile, person["id"], options)
+        if ready:
+            learned = {**learned, "status":"ready", "reason":"Voice ready"}
+        elif learning_available and learned.get("status") in ("waiting", "error"):
+            learned = {**learned, "status":"available", "reason":"New confirmed speech is available"}
+        elif (learned.get("status") == "running" and person["id"] not in initializing and
+              (learned.get("task_id") and learned["task_id"] not in running or
+               not learned.get("task_id") and time.time()-learned.get("started", 0) >= 300)):
+            learned = {**learned, "status":"error", "reason":"Local capture was interrupted; retry in People"}
         status = ("ready" if ready else "initializing" if person["id"] in initializing else
-                  "missing_clean_evidence" if failed else
+                  "missing_clean_evidence" if failed or learned.get("status") in ("waiting", "error") else
                   "setup_required" if candidates else "missing_clean_evidence")
         hosts.append({"person_id":person["id"], "name":person["name"], "status":status,
                       "reference_count":len(refs), "usable_reference_count":sum(r["usable"] for r in refs),
@@ -466,21 +483,28 @@ def host_setup(store, feed):
                       "auto_capture_suppressed":person["id"] in profile.get("host_capture_suppressed", []),
                       "invalid_reasons":[r["reason"] for r in refs if not r["usable"]],
                       "sample_rejections":reasons, "candidates":candidates,
+                      "candidate_count":candidate_count,
+                      "learning_available":learning_available,
+                      "initialization":{k:learned[k] for k in ("status", "reason", "tried") if k in learned},
                       "last_capture":last,
-                      "consent_required":not ready and status != "initializing",
+                      "consent_required":not ready and status != "initializing" and
+                                         not profile.get("host_fingerprint_consent"),
                       "reason":("Reusable local reference is current." if ready else
                                 "Local capture is queued or waiting for existing local work." if
                                 status == "initializing" else
-                                "Local capture did not produce a usable reference; choose another clean "
-                                "human-confirmed sample or retry after checking the local task." if failed else
-                                "Select one human-confirmed sample and allow its local fingerprint once."
+                                learned["reason"] if learned.get("status") in ("waiting", "error") else
+                                "Local capture did not produce a usable reference; check the local task "
+                                "or wait for more confirmed speech." if failed else
+                                "Known host speech will be learned automatically during preparation."
                                 if candidates else
                                 "No suitable human-confirmed source with two clean windows was found "
-                                "in the latest 100 prepared episodes; explicitly map a clean host sample.")})
+                                "in the latest 100 prepared episodes. Waiting for confirmed speech.")})
     return {"feed":profile["feed"], "revision":profile["revision"],
             "enabled":bool(profile.get("voice_matching_enabled")),
             "auto_reuse_hosts_enabled":bool(profile.get("auto_reuse_hosts_enabled")),
             "host_fingerprint_consent":bool(profile.get("host_fingerprint_consent")),
+            "recognition_enabled":all(profile.get(k) for k in ("voice_matching_enabled",
+                                      "auto_reuse_hosts_enabled", "host_fingerprint_consent")),
             "consent_required":any(h["consent_required"] for h in hosts),
             "setup_complete":bool(hosts) and all(h["status"] == "ready" for h in hosts),
             "candidate_episode_limit":100, "hosts":hosts}
@@ -587,6 +611,7 @@ def request_host_capture(store, job, speaker_id, person_id):
 def reconcile_host_captures(store, *, job_id=None):
     """Bounded worker-only reconciliation of previously requested human captures."""
     from .profiles import _read
+    from .host_initialization import active_captures, available, candidates
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
         sql = ("SELECT id,data FROM jobs WHERE json_extract(data,'$.host_reuse.reference_requests') "
@@ -603,20 +628,25 @@ def reconcile_host_captures(store, *, job_id=None):
                          and profile.get("auto_reuse_hosts_enabled"))
             refs, _, _, _ = _reference_state(store, {"id":""}, profile, db=db)
             ready = {r["person_id"] for r in refs if r["usable"]}
-            tasks = db.execute("SELECT input FROM tasks WHERE kind='voice-reference' "
-                               "AND json_extract(input,'$.automatic_host_capture')=1 "
-                               "AND json_extract(input,'$.feed')=?", (profile["feed"],)).fetchall()
-            attempted = {s["person_id"] for task in tasks for s in json.loads(task["input"])["samples"]}
+            active = bool(active_captures(db, profile["feed"]))
+            choices = None
             people = {p["id"] for p in profile["people"] if p.get("recurring_host") and p["rights_confirmed"]}
             selected = []
             for person_id, request in list(requests.items()):
                 identity = request["speaker_id"]
                 group = next((g for g in current.get("speakers", []) if g["id"] == identity), {})
-                if (not permitted or person_id not in people or person_id in ready | attempted or
+                if (not permitted or person_id not in people or person_id in ready or
                         person_id in profile.get("host_capture_suppressed", []) or
                         request.get("profile_revision") != profile["revision"] or
                         request["fingerprint"] != fingerprint(current, identity) or
                         _sample_reason(store, current, group, person_id) != "ready"):
+                    requests.pop(person_id)
+                    continue
+                if active:
+                    continue
+                if choices is None:
+                    choices = candidates(store, profile, db)
+                if not available(profile, person_id, choices.get(person_id, [])):
                     requests.pop(person_id)
                     continue
                 if len(selected) < 10:
@@ -626,6 +656,7 @@ def reconcile_host_captures(store, *, job_id=None):
             if selected:
                 store.enqueue_in(db, current["id"], "voice-reference",
                                  {"host_setup":True, "automatic_host_capture":True, "feed":profile["feed"],
+                                  "automatic_reference_setup":True,
                                   "revision":current["revision"], "profile_revision":profile["revision"],
                                   "consent":True, "samples":selected})
             db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(current), current["id"]))
@@ -644,7 +675,14 @@ def queue_host_comparison(store, job_id, revision):
             raise ValueError("Enable this podcast's matching and recurring-host reuse permissions first")
         _, usable, queries, people = _reference_state(store, job, profile, db=db)
         if not any(people[r["person_id"]].get("recurring_host") for r in usable):
-            raise ValueError("Set up a current human-confirmed host reference in People first")
+            from .host_initialization import active_captures, available, candidates, enabled
+            if not enabled(profile):
+                raise ValueError("Allow automatic host recognition once in People first")
+            if active_captures(db, profile["feed"]):
+                raise Conflict("Known host voices are already being prepared; wait for that capture")
+            if not any(available(profile, person, options)
+                       for person, options in candidates(store, profile, db).items()):
+                raise ValueError("Waiting for confirmed host speech; no suitable known sample is available")
         existing = db.execute("SELECT id,input FROM tasks WHERE job_id=? AND kind='voice-match' "
                               "AND status IN ('queued','running')", (job_id,)).fetchone()
         if existing and json.loads(existing["input"]).get("host_reuse"):
@@ -658,10 +696,19 @@ def queue_host_comparison(store, job_id, revision):
     return {"task_id":task_id, "status":"queued"}
 
 
-def run_host_task(store, job, inputs, progress):
+def run_host_task(store, job, inputs, progress, *, task_id=None):
     from .profiles import get_show_profile
     from .store import Conflict
+    from .host_initialization import enabled, initialize
     profile = get_show_profile(store, job["episode"]["feed"])
+    if inputs.get("automatic_reference_setup") or inputs.get("host_setup") and enabled(profile):
+        if (profile["revision"] != inputs["profile_revision"] or not enabled(profile) or
+                inputs.get("automatic_host_capture") and
+                inputs.get("source_epoch", 0) != job.get("source_epoch", 0)):
+            raise Conflict("Episode or People permissions changed; request host recognition again")
+        initialize(store, profile["feed"], progress, task_id=task_id, owner_job=job["id"],
+                   retry=inputs.get("retry", False), persons={s["person_id"] for s in inputs["samples"]})
+        return store.get(job["id"])
     automatic = inputs.get("automatic_host_capture", False)
     if ((job["revision"] != inputs["revision"] and not automatic) or
             inputs.get("source_epoch", 0) != job.get("source_epoch", 0) or
@@ -706,6 +753,10 @@ def reuse_hosts(store, job, progress):
     profile = get_show_profile(store, job["episode"]["feed"])
     if not (profile.get("voice_matching_enabled") and profile.get("auto_reuse_hosts_enabled", False)):
         return job
+    if profile.get("host_fingerprint_consent"):
+        from .host_initialization import initialize
+        initialize(store, profile["feed"], progress, owner_job=job["id"])
+        profile = get_show_profile(store, job["episode"]["feed"])
     _, usable, queries, people = _reference_state(store, job, profile)
     if not any(people[r["person_id"]].get("recurring_host", False) for r in usable):
         return job
