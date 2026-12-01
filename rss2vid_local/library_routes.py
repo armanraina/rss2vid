@@ -52,6 +52,12 @@ class UnclusteredReview(Contract):
     revision: int = Field(ge=0)
     person_id: str = Field(default="",pattern=r"^(|[a-f0-9]{32})$")
     not_main: bool = False
+    start_us: int | None = Field(default=None,ge=0,strict=True)
+    end_us: int | None = Field(default=None,gt=0,strict=True)
+
+class PassageUndo(Contract):
+    revision: int = Field(ge=0)
+    speaker_id: str = Field(pattern=r"^[a-f0-9]{32}$")
 
 
 def library_router(store):
@@ -126,7 +132,7 @@ def library_router(store):
     @router.post("/jobs/{job_id}/unclustered")
     def review_unclustered(job_id: str,payload: UnclusteredReview):
         from .models import Speaker, SpeakerTurn, identifier
-        from .readiness import unclustered_spans
+        from .readiness import _uncovered, review_passages, unclustered_spans
         from .profiles import assign_person
         from .reels import describe
         from .store import Conflict
@@ -138,20 +144,52 @@ def library_router(store):
         if payload.person_id and not any(person["id"]==payload.person_id and person["rights_confirmed"]
                 for person in get_show_profile(store,job["episode"]["feed"])["people"]):
             raise ValueError("Choose a rights-confirmed person saved to this podcast")
-        spans = unclustered_spans(job)
-        if not spans:
+        uncovered = unclustered_spans(job)
+        if not uncovered:
             raise ValueError("No unclustered speech remains to review")
+        if payload.start_us is None or payload.end_us is None:
+            raise ValueError("Choose one current bounded passage before making a voice decision")
+        selected = {"start_us":payload.start_us,"end_us":payload.end_us}
+        if selected not in review_passages(uncovered):
+            raise Conflict("Speech coverage changed; reload and listen to a current passage")
+        spans = [(payload.start_us,payload.end_us)]
         groups = job.get("speakers",[])
         group = Speaker(id=identifier(),label=f"Speaker {max((int(g['label'].split()[-1]) for g in groups),default=0)+1}",
                         not_main=payload.not_main).model_dump()
         known = {g["id"] for g in groups}
         turns = [turn for turn in job.get("speaker_turns",[]) if turn.get("speaker_id") in known]
+        # Keep remaining caption-only speech explicitly unknown: a partial match
+        # must not relabel the rest of a caption through majority cue assignment.
+        turns.extend(SpeakerTurn(start_us=start,end_us=end).model_dump()
+                     for start,end in _uncovered(uncovered,spans,[payload.end_us]))
         turns.extend(SpeakerTurn(start_us=start,end_us=end,speaker_id=group["id"],confirmed=True).model_dump()
                      for start,end in spans)
         turns.sort(key=lambda turn:(turn["start_us"],turn["end_us"],turn["id"]))
-        saved = store.edit(job_id,payload.revision,{"speakers":[*groups,group],"speaker_turns":turns})
+        decision = {**selected,"speaker_id":group["id"]}
+        saved = store.edit(job_id,payload.revision,{"speakers":[*groups,group],"speaker_turns":turns,
+            "unclustered_decisions":[*job.get("unclustered_decisions",[]),decision]})
         if payload.person_id:
             assign_person(store,job_id,saved["revision"],group["id"],payload.person_id)
+        return describe(store,job_id)
+
+    @router.post("/jobs/{job_id}/unclustered/undo")
+    def undo_passage(job_id: str,payload: PassageUndo):
+        from .models import SpeakerTurn
+        from .reels import describe
+        from .store import Conflict
+        job = store.get(job_id)
+        if job["revision"]!=payload.revision:
+            raise Conflict("Episode changed; reload before undoing this passage")
+        decisions = job.get("unclustered_decisions",[])
+        decision = next((item for item in decisions if item["speaker_id"]==payload.speaker_id),None)
+        turns = [turn for turn in job.get("speaker_turns",[]) if turn["speaker_id"]==payload.speaker_id]
+        if not decision or len(turns)!=1 or any(turns[0][key]!=decision[key] for key in ("start_us","end_us")):
+            raise Conflict("This passage was changed in speaker corrections; review its current timing")
+        remaining = [turn for turn in job["speaker_turns"] if turn["speaker_id"]!=payload.speaker_id]
+        remaining.append(SpeakerTurn(start_us=decision["start_us"],end_us=decision["end_us"]).model_dump())
+        remaining.sort(key=lambda turn:(turn["start_us"],turn["end_us"],turn["id"]))
+        store.edit(job_id,payload.revision,{"speakers":[g for g in job["speakers"] if g["id"]!=payload.speaker_id],
+            "speaker_turns":remaining,"unclustered_decisions":[item for item in decisions if item!=decision]})
         return describe(store,job_id)
 
     @router.get("/people")

@@ -81,6 +81,18 @@ def test_photo_never_hides_unconfirmed_name_with_stale_not_main():
     assert not speaker_readiness(value)["ready"]
 
 
+def test_already_mapped_overlapping_speech_duplicate_captions_and_silence_leave_no_false_blocker():
+    value=recording(600_000_000)
+    for index in range(8):
+        identity=f"part-{index}"
+        group(value,identity,name="Confirmed person",confirmed=True,portrait="portrait.png",portrait_confirmed=True)
+        turn(value,identity,index*30,index*30+40)
+        value["cues"].extend([{"start_us":index*30_000_000,"end_us":(index*30+40)*1_000_000,"text":"Speech."}]*2)
+    value["cues"].append({"start_us":300_000_000,"end_us":500_000_000,"text":"[Silence]"})
+    assert speaker_readiness(value)["ready"]
+    assert speaker_readiness(value)["unclustered_passages"]==[]
+
+
 def test_interval_accounting_preserves_overlaps_gaps_clipping_and_duplicate_cues():
     import random
     randomizer = random.Random(731)

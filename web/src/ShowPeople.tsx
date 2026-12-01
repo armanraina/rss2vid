@@ -37,8 +37,8 @@ export default function ShowPeople({feed}:{feed:string}) {
     </article>)}</div>
     {profile&&!profile.people.length&&<p>No saved people yet. Add a person, then match their real voice in an episode.</p>}
     {profile&&<section className="host-setup"><h3>One-time local recurring-host setup</h3>
-      <p className="muted">Choose hosts above, match their real voices in one prepared episode, then use
-        “Remember this voice locally” there with your permission. Photos and names alone never prove attendance.</p>
+      <p className="muted">These permissions are saved once for this podcast, not enabled again in each episode.
+        A clean, human-confirmed voice example is needed for each host. Photos and names alone never prove attendance.</p>
       <label className="check"><input type="checkbox" checked={!!profile.voice_matching_enabled} disabled={busy}
         onChange={event=>void act(()=>hostSettings({voice_matching_enabled:event.target.checked,
           ...(!event.target.checked?{auto_reuse_hosts_enabled:false}:{})}))}/>
@@ -46,8 +46,8 @@ export default function ShowPeople({feed}:{feed:string}) {
       <label className="check"><input type="checkbox" checked={!!profile.auto_reuse_hosts_enabled}
         disabled={busy||!profile.voice_matching_enabled}
         onChange={event=>void act(()=>hostSettings({auto_reuse_hosts_enabled:event.target.checked}))}/>
-        I permit strong confirmed host voice evidence to reuse these host photos during future requested preparation.</label>
-      <p className="muted">Off by default. This enables no scan, schedule or upload. Guests, absent hosts and uncertain/noisy
+        I permit strong confirmed host voice evidence to be reused across episodes of this podcast.</label>
+      <p className="muted">Off by default. This authorizes no blanket historical scan, schedule or upload. Guests, absent hosts and uncertain/noisy
         matches are never filled in by expectation. A substantial unresolved voice holds only its episode.
         Disable this permission or remove a saved voice reference at any time; existing exports stay unchanged.</p>
     </section>}

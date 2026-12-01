@@ -27,6 +27,7 @@ try {
   // Editor responses/mutations stay in this fixture; no stored job or media changes.
   function fixture(held=false) {
     const job=structuredClone(base);
+    job.show_profile.people=job.show_profile.people.map(p=>({...p,recurring_host:p.id===person.id}));
     job.workflow={phase:"ready",auto_preview:false};job.tasks=[];job.voice_undo=[];
     job.speakers=held?[{...first,label:"Speaker 1"},{...other,name:"",confirmed:false,person_id:"",
       portrait:"",portrait_confirmed:false,label:"Speaker 2"},
@@ -83,6 +84,9 @@ try {
     console.log("Captured synthetic three-fragment baseline; no stored data changed.");
   } else {
     const matched=voices.locator(".matched-person");
+    await expect(voices.getByRole("heading",{name:"Speakers matched",exact:true})).toBeVisible();
+    await expect(matched).toHaveCount(0);
+    await voices.getByRole("button",{name:"Edit speakers",exact:true}).click();
     await expect(matched).toHaveCount(1);
     await expect(voices.getByText("Speaker 7",{exact:true})).toHaveCount(0);
     await expect(voices.getByRole("button",{name:/^Listen to /})).toHaveCount(0);
@@ -125,7 +129,8 @@ try {
     await page.setViewportSize({width:1280,height:1000});
     fixture(true);await page.reload({waitUntil:"domcontentloaded"});
     await expect(voices.locator(".matched-person")).toHaveCount(1);
-    await expect(page.getByRole("heading",{name:"A voice needs your attention",exact:true})).toBeVisible();
+    await expect(page.getByRole("button",{name:"Review voices",exact:true})).toBeVisible();
+    await expect(page.getByRole("complementary",{name:"Next episode action",exact:true})).toHaveCount(0);
     await expect(voices.getByRole("button",{name:"Listen to Speaker 2",exact:true})).toBeVisible();
     await expect(voices.getByRole("button",{name:`Assign ${person.name} to Speaker 2`,exact:true})).toBeVisible();
     await expect(voices.getByRole("button",{name:"Mark not a main speaker",exact:true})).toBeVisible();
@@ -136,7 +141,7 @@ try {
     expect(state.speakers[0].person_id).toBe(person.id);
     expect(state.speakers[1].not_main).toBe(true);
     expect(errors).toEqual([]);
-    const result={initial_person_rows:1,initial_fragment_rows:0,expanded_fragments:3,
+    const result={initial_resolved_summary:true,expanded_person_rows:1,initial_fragment_rows:0,expanded_fragments:3,
       scenarios:["three fragments one compact person","no initial mutation","fragment audition/reassignment/separation/undo",
         "crop once for mapped person","keyboard expansion/re-collapse","narrow layout","substantial guest visible",
         "minor unmatched disclosure","explicit not-main resolves hold"],stored_data_changed:false,errors};

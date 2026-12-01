@@ -94,6 +94,10 @@ def test_durable_hold_releases_only_resolved_episode_and_never_approves(library,
     with pytest.raises(Conflict):
         restored.release(held["item_id"])
     guest(store, jobs[0], excluded=True)
+    assert library_state(store, FEED)["counts"]["held"] == 0
+    with store.connection() as db:
+        assert db.execute("SELECT status FROM batch_items WHERE id=?", (held["item_id"],)).fetchone()[0]=="held"
+    assert not restored.advance()
     assert restored.release(held["item_id"]) == {"status":"queued"}
     assert restored.advance()
     run_task(store.root, store.claim()["id"])

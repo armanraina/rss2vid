@@ -149,9 +149,15 @@ try{
   await page.getByRole("combobox",{name:"Show episodes",exact:true}).selectOption("attention");
   const heldRow=page.locator(".library-row").filter({has:page.getByRole("heading",{name:held.title,exact:true})});
   await heldRow.getByRole("button",{name:"Match voices",exact:true}).click();
-  await expect(page.getByRole("heading",{name:"A voice needs your attention",exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Review voices",exact:true})).toBeVisible();
+  await expect(page.getByRole("complementary",{name:"Next episode action",exact:true})).toHaveCount(0);
   for(const [name,label] of [["Ari","Speaker 1"],["Bo","Speaker 2"]]){
     const button=page.getByRole("button",{name:`Assign ${name} to ${label}`,exact:true});
+    if(!await button.isVisible()){
+      const search=page.getByRole("region",{name:`Unmatched ${label}`,exact:true}).locator(".saved-person-search");
+      await search.locator("summary").click();
+      await search.getByLabel("Search saved people",{exact:true}).fill(name);
+    }
     await expect(button).toBeVisible();await button.click();
   }
   await expect(page.getByRole("heading",{name:"Your preview is ready",exact:true})).toBeVisible({timeout:15000});

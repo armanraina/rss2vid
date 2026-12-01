@@ -23,7 +23,8 @@
    Python, or development server is used.
 
 Use **Add podcast** to save an RSS feed. One library row represents each episode,
-including previously prepared projects. Select one or several and choose
+including previously prepared projects. Open a row to review it, or use **Select episodes**
+to deliberately select one or several and choose
 **Prepare selected locally**. On first use, confirm
 recording/artwork rights and allow any missing public speech/voice models to download.
 Later episodes reuse that feed's rights and installed models. Download, transcription,
@@ -42,8 +43,8 @@ podcast **People**. Map anonymous voices to people; the app never guesses a face
 from a group number. An existing confirmed
 photo can be saved for future use with the matching **Save ... for this podcast**
 button. Consecutive edits coalesce short preview renders; they do not approve or
-upload anything. Opening an old prepared episode can refresh a short preview,
-but never retranscribes, scans the People library or renders a full episode.
+upload anything. Opening an episode only reads its current state; it does not
+request a render, retranscribe or scan historical recordings.
 
 With artwork permission saved, channel-level RSS artwork becomes the default icon
 automatically and is cached across episodes, without changing your accent. Custom
@@ -52,18 +53,26 @@ automatically** switches back. Missing/unreadable artwork gives a notice and a
 no-icon preview. For an older empty icon whose remove intent was never recorded,
 choose Remove logo once to keep it explicitly empty.
 
-Choose the same saved person for duplicate voice fragments to group them directly
-in **Match voices to photos**. One person gets one video tile; every fragment keeps
-its own Listen, change/separate and Undo controls. Selecting a person already used
-is labeled **Group with**. Caption text, original timings and audio are not merged.
+Voice review lives in one place below the preview, not a second sidebar. Review
+one outstanding item at a time: listen, match a person/photo or explicitly mark
+**Not a main speaker**. Unassigned speech is reviewed in bounded passages; deciding
+one does not identify or exclude the others. Listening alone is not a saved decision.
+Quick choices contain this podcast's recurring hosts; deliberately search saved
+people for a returning guest, or add someone new.
+
+Choose the same saved person for duplicate voice fragments to group them directly.
+One person gets one collapsed row and one video tile. Open that person's details
+only when you need individual Listen, change/separate or Undo controls. Once
+resolved, voice review becomes a small **Speakers matched** summary with optional
+**Edit speakers**. Caption text, original timings and audio are not merged.
 Both photo layouts keep wrapped titles separate from portraits and name/rim areas.
 
-**Remember voices across this podcast** is optional. Enable matching and confirm
-permission before saving a confirmed fragment's local voice fingerprint. References
-show their source and can be removed; disabling clears comparison caches, and
-deleting a saved person removes their references. Newly detected episodes can use
-these show-local examples. Suggestions normally require your confirmation.
-In **People**, automatic reuse of designated recurring hosts has a **separate opt-in**.
+Local voice comparisons are optional and configured once for this podcast in
+**People**, not enabled again in each episode. A clean, human-confirmed voice
+example is needed for each host; a photo or previously played sample is not
+automatically a reusable reference. References can be removed; disabling clears
+comparison caches, and deleting a saved person removes their references.
+Automatic reuse of designated recurring hosts has a **separate show-level opt-in**.
 It requires strong current same-show acoustic evidence from explicitly saved references,
 shows the reason and correction/undo, and abstains on uncertain guests, absent hosts
 or noisy speech. Names, attendance frequency and anonymous IDs are never evidence.

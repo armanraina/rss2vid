@@ -10,8 +10,6 @@ const ReelsPanel=lazy(()=>import("./ReelsPanel"));
 const CameraEdition=lazy(()=>import("./CameraEdition"));
 const ProductionSettings=lazy(()=>import("./ProductionSettings"));
 const SpeakerCorrections=lazy(()=>import("./SpeakerCorrections"));
-type Readiness={ready:boolean;unresolved:{speaker_id:string;label:string;reason:string}[];reasons:string[]};
-type CurrentJob=Job&{speaker_readiness?:Readiness};
 
 export default function EpisodeWorkspace({id,status,initialOutput="episode",clipId,onBack,rows,onFeed,onOpenCamera}:{
   id:string;status?:Status;initialOutput?:EpisodeOutput;clipId?:string;onBack:()=>void;
@@ -22,28 +20,25 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",clip
   const [watched,setWatched]=useState<string[]>([]),[history,setHistory]=useState(false),[publish,setPublish]=useState(false);
   const [rights,setRights]=useState(false),[models,setModels]=useState(false),[destination,setDestination]=useState<Destination|null>(null);
   const [download,setDownload]=useState("");
-  const [unclusteredListened,setUnclusteredListened]=useState(false);
   const [cameraTask,setCameraTask]=useState<CameraTask|null>(null);
-  const editor=useJobEditor(setError),job=editor.job as CurrentJob|undefined;
+  const editor=useJobEditor(setError),job=editor.job;
   const audio=useRef<HTMLAudioElement>(null),auditionEnd=useRef(0);
   const live=useRef(true);
   async function action(work:()=>Promise<void>){setBusy(true);setError("");setNotice("");
     try{await work();}catch(error){setError(errorText(error));}finally{setBusy(false);}}
   async function refresh() {
-    const current=await api<CurrentJob>(`/jobs/${id}?editor=true`);
+    const current=await api<Job>(`/jobs/${id}?editor=true`);
     if(live.current&&!editor.dirtyRef.current)editor.receive(current);
   }
   useEffect(()=>{
     live.current=true;let stopped=false,timer:ReturnType<typeof setTimeout>;
     async function open(){
       try{
-        const saved=await api<CurrentJob>(`/jobs/${id}?editor=true`);
+        const saved=await api<Job>(`/jobs/${id}?editor=true`);
         if(stopped)return;
         onFeed(saved.audio_settings.show_key||saved.episode.feed);
         const loaded=editor.load(saved);
         if(!loaded)return;
-        if(initialOutput!=="camera"&&!editor.dirtyRef.current&&loaded.workflow?.auto_preview)
-          editor.receive(await post<Job>(`/jobs/${id}/preview`,{revision:loaded.revision}));
         const settings=await api<Production>(`/library/settings?scope=show&feed=${encodeURIComponent(saved.episode.feed)}`);
         if(!stopped)setDestination(settings.destination||null);
       }catch(error){if(!stopped)setError(errorText(error));}
@@ -92,8 +87,11 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",clip
   }
   function play(group:SpeakerSummary){
     const sample=group.samples.find(sample=>!sample.overlap)||group.samples[0];
-    if(!audio.current||!sample)return;
-    audio.current.currentTime=sample.start_us/1e6;auditionEnd.current=sample.end_us/1e6;
+    if(sample)playRange(sample.start_us,sample.end_us);
+  }
+  function playRange(start:number,end:number){
+    if(!audio.current||!job)return;
+    audio.current.currentTime=Math.max(0,start)/1e6;auditionEnd.current=Math.min(job.duration_us,end)/1e6;
     void audio.current.play().catch(error=>setError(`Playback: ${errorText(error)}`));
   }
   if(!job)return <section className="panel"><button className="quiet" onClick={onBack}>Back to library</button>
@@ -131,6 +129,10 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",clip
         <span className="count">{job.clips.filter(clip=>!clip.rejected).length}</span></button>
       <button aria-pressed={output==="camera"} onClick={()=>chooseOutput("camera")}>Camera edition <small>Optional / 16:9</small></button>
     </nav>
+    {output==="episode"&&held&&<div className="voice-review-prompt" role="status">Voice review needed
+      <button className="quiet" aria-controls="episode-voice-review" onClick={()=>{
+        const target=document.getElementById("episode-voice-review");target?.scrollIntoView({block:"start"});target?.focus({preventScroll:true});
+      }}>Review voices</button></div>}
     {output==="camera"?<Suspense fallback={<p role="status">Opening camera edition…</p>}>
       <CameraEdition job={job} rows={rows} busy={busy} outdated={editor.dirty||editor.saving||editor.failed} destination={destination}
         action={action} flush={editor.flush} refresh={refresh} task={cameraTask} setTask={setCameraTask}
@@ -139,7 +141,7 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",clip
         }}/>
       <button className="quiet" aria-expanded={history} onClick={()=>setHistory(!history)}>Rendered version history</button>
     </Suspense>:output==="reels"?<Suspense fallback={<p role="status">Opening Reels...</p>}><ReelsPanel job={job} busy={busy}
-      action={action} flush={editor.flush} receive={editor.receive}/></Suspense>:<div className="workspace-grid">
+      action={action} flush={editor.flush} receive={editor.receive}/></Suspense>:<div className={`workspace-grid${held?" needs-voice-review":""}`}>
       <div>
         {final&&review&&<section className="panel full-review"><h2>Review exact full video</h2>
           <span className="badge">{final.decision==="approved"?"Approved exact version":"Awaiting your review"}</span>
@@ -151,17 +153,17 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",clip
         </section>}
         <PreviewFirst job={job} status={status} busy={busy} editable={editable} outdated={editor.dirty||editor.saving}
           managed hidePlayer={!!final&&review} change={editor.change} action={action} flush={editor.flush}
-          receive={editor.receive} play={play} renderFinal={()=>void action(renderFinal)} resume={()=>void action(resume)}
+          receive={editor.receive} play={play} playRange={playRange} renderFinal={()=>void action(renderFinal)} resume={()=>void action(resume)}
           refreshPreview={()=>void action(async()=>{const saved=await editor.flush();if(saved)
             editor.receive(await post<Job>(`/jobs/${id}/preview`,{revision:saved.revision}));})}/>
         <audio ref={audio} preload="none" src={job.source?`/api/jobs/${id}/source`:undefined} controls aria-label="Listen to original episode"
           onTimeUpdate={()=>{if(audio.current&&auditionEnd.current&&audio.current.currentTime>=auditionEnd.current){
             audio.current.pause();auditionEnd.current=0;}}}/>
       </div>
-      <aside className="episode-next panel" aria-label="Next episode action">
+      {!held&&<aside className="episode-next panel" aria-label="Next episode action">
         <p className="eyebrow">Full episode</p>
         <h2>{active?active.kind==="youtube-upload"?"Transferring to YouTube":"Preparing locally":
-          held?"A voice needs your attention":final?.decision==="approved"?"Ready to publish":final?"Ready for your review":
+          final?.decision==="approved"?"Ready to publish":final?"Ready for your review":
           needsPreparation?"Prepare your episode":"Your preview is ready"}</h2>
         {job.library_item?.origin==="daily"&&["held","failed"].includes(job.library_item.status)&&<>
           <p className="warning">This episode belongs to your previously authorized private-publishing policy.
@@ -173,32 +175,7 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",clip
         {active?<><progress max="1" value={active.progress}/><p role="status">{active.message||"Working locally..."}</p>
           <button className="quiet" disabled={busy} onClick={()=>void action(async()=>{
             await post(`/jobs/${id}/cancel`);await refresh();
-          })}>Stop current task</button></>:held?<>
-          <p>Only this episode is held. Other episodes keep going. Listen, match a saved person, add a photo,
-            or explicitly mark the voice not a main speaker.</p>
-          <ul>{readiness?.unresolved.map(group=><li key={group.speaker_id}>{group.label}: {group.reason}</li>)}</ul>
-          {readiness?.unresolved.some(group=>!group.speaker_id)&&<div className="unclustered-review">
-            <p>Unclustered speech has no confirmed person. Listen to the original audio, then decide explicitly.
-              A match below applies only to the currently uncovered spans, never future speech.</p>
-            <label className="check"><input type="checkbox" checked={unclusteredListened}
-              onChange={event=>setUnclusteredListened(event.target.checked)}/>I listened to all current unclustered speech.</label>
-            {job.show_profile?.people.map(person=><button className="quiet" key={person.id}
-              disabled={busy||!unclusteredListened} onClick={()=>void action(async()=>{
-                const saved=await editor.flush();if(!saved)return;
-                editor.receive(await post<Job>(`/library/jobs/${id}/unclustered`,
-                  {revision:saved.revision,person_id:person.id}));setUnclusteredListened(false);
-              })}>Match current unclustered speech to {person.name}</button>)}
-            <button className="quiet" disabled={busy||!unclusteredListened} onClick={()=>void action(async()=>{
-              const saved=await editor.flush();if(!saved)return;
-              editor.receive(await post<Job>(`/library/jobs/${id}/unclustered`,
-                {revision:saved.revision,not_main:true}));setUnclusteredListened(false);
-            })}>Mark current unclustered speech not a main speaker</button>
-          </div>}
-          <button onClick={()=>document.querySelector(".minimal-voices")?.scrollIntoView({behavior:"smooth"})}>Resolve episode voices</button>
-          <button className="quiet" disabled={busy} onClick={()=>void action(async()=>{
-            await editor.flush();await renderFinal();
-          })}>Recheck and prepare full video</button>
-        </>:final?.decision==="approved"?<>
+          })}>Stop current task</button></>:final?.decision==="approved"?<>
           <p>This full version is approved. Nothing transfers automatically. Reels are not approved with it.</p>
           {!!destination?.channel_id&&!publish&&<button disabled={busy} onClick={()=>setPublish(true)}>
             Upload to {destination.channel_title}</button>}
@@ -227,12 +204,14 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",clip
         </>:<><p>Check voices and words, then prepare the full landscape video for a separate review.</p>
           <button disabled={busy||editor.failed} onClick={()=>void action(renderFinal)}>Prepare full video for review</button></>}
         {final&&<button className="quiet" onClick={()=>setReview(!review)}>{review?"Back to current preview":"Watch full video"}</button>}
-        <hr/><button className="quiet" aria-expanded={adjust} onClick={()=>setAdjust(!adjust)}>Episode adjustments</button>
-        <p className="muted">Inherited podcast settings unless explicitly overridden. No fine-tuning is required for confirmed photos.</p>
-        <button className="quiet" aria-expanded={history} onClick={()=>setHistory(!history)}>Rendered version history</button>
-      </aside>
+      </aside>}
+    </div>}
+    {output==="episode"&&<div className="toolbar episode-tools">
+      <button className="quiet" aria-expanded={adjust} onClick={()=>setAdjust(!adjust)}>Episode adjustments</button>
+      <button className="quiet" aria-expanded={history} onClick={()=>setHistory(!history)}>Rendered version history</button>
     </div>}
     {adjust&&output==="episode"&&<Suspense fallback={<p>Loading adjustments...</p>}><div className="panel">
+      <p className="muted">Inherited podcast settings unless explicitly overridden.</p>
       <label>Episode title<input value={job.title} maxLength={200} disabled={!editable||busy}
         onChange={event=>editor.change({title:event.target.value})}/></label>
       <ProductionSettings scope="episode" feed={job.episode.feed} job={job} beforeSave={editor.flush} onChange={refresh}/>

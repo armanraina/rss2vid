@@ -74,6 +74,16 @@ def unclustered_spans(job):
     return _union(_speech_spans(job).get("", []))
 
 
+def review_passages(spans):
+    passages = []
+    for start, end in spans:
+        while start < end:
+            stop = min(end, start + 12_000_000)
+            passages.append({"start_us":start, "end_us":stop})
+            start = stop
+    return passages
+
+
 def speaker_readiness(job):
     """Resolve only confirmed photos or explicit photo-less editorial exclusions."""
     duration = max(0, int(job.get("duration_us", 0)))
@@ -97,5 +107,6 @@ def speaker_readiness(job):
     unresolved.sort(key=lambda item: (-item["total_us"], item["speaker_id"]))
     reasons = [f"{item['label']}: {item['reason']}" for item in unresolved]
     return {"ready": not unresolved, "unresolved": unresolved, "reasons": reasons,
+            "unclustered_passages":review_passages(_union(by_id.get("", []))),
             "substantial_us": threshold,
             "threshold_reason": "5% of duration, with a 6-second floor and 30-second ceiling"}

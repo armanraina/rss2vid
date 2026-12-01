@@ -82,7 +82,12 @@ def _project_episode(store, db, group, transfers):
             return set_state("failed", "Check the existing transfer in YouTube before retrying",
                              retryable=bool(row and row["status"] == "failed"))
     if row and row["status"] == "held":
-        return set_state("held", row["message"], releasable=True)
+        if not job_id:
+            return set_state("held", row["message"], releasable=True)
+        data = db.execute("SELECT json_remove(data,'$.history') FROM jobs WHERE id=?", (job_id,)).fetchone()
+        if not voice_status(store._audio_job(db,json.loads(data[0])))["ready"]:
+            return set_state("held", row["message"], releasable=True)
+        # Clear the displayed blocker, not the queue's consent gate. GET never queues media.
     if row and row["status"] in ("queued", "working"):
         return set_state("uploading" if row["artifact_id"] else "preparing", row["message"])
     if ids:

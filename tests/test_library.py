@@ -353,7 +353,8 @@ def test_unclustered_speech_requires_explicit_review_and_does_not_exclude_future
             json={"revision":job["revision"],"output_id":"episode","sample":False})
         assert response.status_code==400 and "Speaker review" in response.json()["detail"]
         assert client.post(url,json={"revision":0}).status_code==400
-        response = client.post(url,json={"revision":0,"not_main":True})
+        assert client.post(url,json={"revision":0,"not_main":True}).status_code==400
+        response = client.post(url,json={"revision":0,"not_main":True,"start_us":0,"end_us":12_000_000})
         assert response.status_code==200, response.text
         assert response.json()["speaker_readiness"]["ready"]
         changed = store.get(job["id"])
@@ -361,3 +362,41 @@ def test_unclustered_speech_requires_explicit_review_and_does_not_exclude_future
         store.save_pipeline(changed)
         assert not client.get(detail).json()["speaker_readiness"]["ready"]
         assert client.post(url,json={"revision":0,"not_main":True}).status_code==409
+
+
+@pytest.mark.parametrize("native_turns",[False,True])
+@pytest.mark.parametrize("seconds",[18,36])
+def test_unclustered_decision_is_bounded_preserves_other_unknown_turns_and_never_queues_fulls(tmp_path,monkeypatch,native_turns,seconds):
+    from rss2vid_local.models import Cue, SpeakerTurn
+    app = create_app(tmp_path,start_worker=False)
+    store = app.state.store
+    job = store.create(episode(1))
+    job.update(source="fixture.wav",source_hash="fixture",duration_us=60_000_000,
+               cues=[Cue(start_us=0,end_us=seconds*1_000_000,text="Several unassigned voices.").model_dump()],
+               speaker_turns=[SpeakerTurn(start_us=0,end_us=seconds*1_000_000).model_dump()] if native_turns else [])
+    store.save_pipeline(job)
+    monkeypatch.setattr("rss2vid_local.catalog.refresh_missing",lambda *args:None)
+    with TestClient(app,base_url="http://127.0.0.1:8765",
+                    headers={"Origin":"http://127.0.0.1:8765"}) as client:
+        url=f"/api/library/jobs/{job['id']}/unclustered"
+        detail=f"/api/jobs/{job['id']}?editor=true"
+        first=client.get(detail).json()
+        assert first["speaker_readiness"]["unclustered_passages"]==[
+            {"start_us":i,"end_us":min(seconds*1_000_000,i+12_000_000)} for i in range(0,seconds*1_000_000,12_000_000)]
+        assert client.post(url,json={"revision":0,"not_main":True,"start_us":0,"end_us":36_000_000}).status_code==409
+        for start in range(0,seconds*1_000_000,12_000_000):
+            current=client.get(detail).json()
+            response=client.post(url,json={"revision":current["revision"],"not_main":True,
+                                          "start_us":start,"end_us":min(seconds*1_000_000,start+12_000_000)})
+            assert response.status_code==200,response.text
+            state=response.json()["speaker_readiness"]
+            assert state["ready"]==(seconds*1_000_000-start<=12_000_000)
+        assert client.get(detail).json()["speaker_readiness"]["unclustered_passages"]==[]
+        assert not store.tasks(job["id"])
+        assert not store.artifacts(job["id"])
+        current=client.get(detail).json()
+        decision=current["unclustered_decisions"][0]
+        undone=client.post(url+"/undo",json={"revision":current["revision"],"speaker_id":decision["speaker_id"]})
+        assert undone.status_code==200,undone.text
+        assert not undone.json()["speaker_readiness"]["ready"]
+        assert undone.json()["speaker_readiness"]["unclustered_passages"]==[{"start_us":0,"end_us":12_000_000}]
