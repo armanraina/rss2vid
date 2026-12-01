@@ -12,7 +12,9 @@ from .speakers import MODEL_HASHES
 
 MODEL = MODEL_HASHES["embedding.onnx"]
 MIN_SCORE, MIN_MARGIN, MIN_WINDOW_SCORE = .68, .15, .60
-AUTO_SCORE, AUTO_MARGIN, AUTO_WINDOW_SCORE = .88, .22, .82
+AUTO_SCORE, AUTO_MARGIN, AUTO_WINDOW_SCORE = .48, .20, .35
+AUTO_SINGLE_THRESHOLDS = (.88, .22, .82)
+AUTO_POLICY = "relative-host-v1"
 MAX_COMPARISON_GROUPS = 32
 
 
@@ -81,6 +83,9 @@ def best_match(query, references, *, automatic=False):
     runner_up = sum(scores[ranking[1]])/len(vectors) if len(ranking) > 1 else 0
     floor, margin, window = ((AUTO_SCORE, AUTO_MARGIN, AUTO_WINDOW_SCORE) if automatic else
                              (MIN_SCORE, MIN_MARGIN, MIN_WINDOW_SCORE))
+    if automatic and len(ranking) < 2:
+        # A missing competing reference is not evidence of a uniquely better host.
+        floor, margin, window = AUTO_SINGLE_THRESHOLDS
     if (score < floor or score-runner_up < margin or min(scores[best]) < window
             or any(scores[person][i] > scores[best][i] for person in ranking[1:] for i in range(len(vectors)))):
         return None
@@ -341,11 +346,12 @@ def _comparison_plan(job, usable, queries):
                        if g["id"] == identity)):
             continue
         key = digest([fingerprint(job, identity), context])
-        if state.get("attempted", {}).get(identity) == key:
-            continue
         row = cached.get(identity)
         fresh = bool(row and _fingerprint_matches(row["fingerprint"], job, identity)
                      and _valid_evidence(json.loads(row["data"])))
+        if state.get("attempted", {}).get(identity) == key and (
+                state.get("policies", {}).get(identity) == AUTO_POLICY or not fresh):
+            continue
         pending.append((identity, key, fresh))
     return pending[:MAX_COMPARISON_GROUPS]
 
@@ -774,22 +780,27 @@ def reuse_hosts(store, job, progress):
             raise Conflict("Episode changed before recurring-host comparison")
         state = current.setdefault("host_reuse", {})
         attempted = state.setdefault("attempted", {})
+        policies = state.setdefault("policies", {})
         for identity, key, _ in plan:
             attempted[identity] = key
+            policies[identity] = AUTO_POLICY
         if not pending:
             return store.get(job["id"])
         state.setdefault("assignments", {})
         db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(current), job["id"]))
     try:
         return _complete_host_comparison(store, job, profile, plan, progress)
-    except Exception:
+    except BaseException:
+        # Worker shutdown must not leave unfinished comparisons marked complete.
         with store.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             latest = json.loads(db.execute("SELECT data FROM jobs WHERE id=?", (job["id"],)).fetchone()["data"])
             attempted = latest.get("host_reuse", {}).get("attempted", {})
+            policies = latest.get("host_reuse", {}).get("policies", {})
             for identity, key, _ in plan:
                 if attempted.get(identity) == key:
                     attempted.pop(identity)
+                    policies.pop(identity, None)
             db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(latest), job["id"]))
         raise
 
@@ -858,11 +869,11 @@ def _complete_host_comparison(store, job, profile, plan, progress):
             group.update(person_id=person["id"], name=person["name"], confirmed=True,
                          portrait=person["portrait"], portrait_confirmed=True, crop=person["crop"], not_main=False)
             latest["host_reuse"]["assignments"][group["id"]] = {
-                **match, "method":"authorized_local_recurring_host", "model":MODEL,
+                **match, "method":"authorized_local_recurring_host", "model":MODEL, "policy":AUTO_POLICY,
                 "reference_ids":[r["reference_id"] for r in usable if r["person_id"] == person["id"]],
                 "fingerprint":fingerprint(latest, group["id"]), "profile_revision":profile["revision"],
-                "reason":"Strong agreement across clean current local audio windows and explicitly authorized "
-                         "same-show references; separate recurring-host reuse permission enabled."}
+                "reason":"A clear advantage over other saved voices across clean current local audio windows "
+                         "and authorized same-show references; recurring-host reuse enabled."}
         resolve_speakers(latest)
         if latest["cues"] != previous_cues:
             latest["transcript_revision"] += 1

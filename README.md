@@ -168,7 +168,7 @@ alone never merge people. Both photo presets reserve measured title and portrait
 areas in landscape and vertical output.
 
 **Optional same-podcast host recognition:** In **People**, enable **Recognize hosts
-automatically** once to permit local fingerprint storage, comparison and strong-match
+automatically** once to permit local fingerprint storage, comparison and clear-best-match
 reuse across this podcast. Older, narrower permissions remain unchanged until that
 explicit action. Hosts show one useful voice status; guests and person creation are
 secondary. Role changes, voice troubleshooting and forgetting an example live in **Edit**.
@@ -191,8 +191,17 @@ unchanged successes, abstentions and failures are not repeatedly queued. No capt
 or matching starts on GET/open, and no blanket reprocess or render is requested.
 **Retry host matching** and **People / Advanced** remain deliberate recovery paths
 for failures, changed permissions or work outside these bounds.
-Strong, unique same-show acoustic matches apply the confirmed host name
-and photo without another Listen/confirm step. Weaker suggestions need confirmation.
+With competing saved voices, host reuse requires a mean cosine similarity of at
+least .48, a .20 advantage over the next person, at least .35 in every clean window,
+and the same winning person in every window. These are acoustic comparisons, not
+identity probabilities. A single available person's reference retains the stricter
+.88 mean/.82 window gates rather than inventing a margin against a missing voice.
+Clear same-show host matches apply the saved name and photo without another
+Listen/confirm step. Known guest references still compete but never become automatic
+host assignments; weak, close, mixed or insufficient speech stays held for review.
+Policy upgrades reconsider cached abstentions once without re-decoding unchanged
+speech previously found insufficient. Corrections, exclusions and upload review remain
+independent of recognition.
 Reuse retains its explanation and correction/undo actions; names, frequency and
 anonymous group IDs are never attendance evidence. Forgetting an example pauses
 that host's learning until explicitly restored in **Edit**. Disabling recognition

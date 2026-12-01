@@ -30,6 +30,41 @@ def test_audio_suggestions_abstain_for_absent_new_ambiguous_and_mixed_voices():
     assert voices.best_match({"vectors":[[1.,0.,0.],[0.,1.,0.]],"model":voices.MODEL,"seconds":12}, refs) is None
 
 
+@pytest.mark.parametrize("scores,winner", [
+    ([(.72,.05),(.74,.06)], "host-a"),
+    ([(.20,.60),(.15,.58)], "host-b"),
+    ([(.25,.45),(.30,.55)], "host-b"),
+    ([(.61,.15),(.56,.12)], "host-a"),
+])
+def test_automatic_host_match_accepts_channel_variation_with_a_clear_margin(scores, winner):
+    import math
+    refs = [{"person_id":"host-a","vectors":[[1.,0.,0.]]},
+            {"person_id":"host-b","vectors":[[0.,1.,0.]]}]
+    query = {"model":voices.MODEL,"seconds":12,
+             "vectors":[[a,b,math.sqrt(1-a*a-b*b)] for a,b in scores]}
+    assert voices.best_match(query, refs, automatic=True)["person_id"] == winner
+
+
+@pytest.mark.parametrize("scores", [
+    [(.52,.40),(.55,.42)],
+    [(.40,.10),(.42,.12)],
+    [(.90,.05),(.45,.50)],
+    [(.75,.05),(.25,.10)],
+])
+def test_relative_host_match_holds_close_weak_or_inconsistent_windows(scores):
+    import math
+    refs = [{"person_id":"host-a","vectors":[[1.,0.,0.]]},
+            {"person_id":"host-b","vectors":[[0.,1.,0.]]}]
+    query = {"model":voices.MODEL,"seconds":12,
+             "vectors":[[a,b,math.sqrt(1-a*a-b*b)] for a,b in scores]}
+    assert voices.best_match(query, refs, automatic=True) is None
+
+
+def test_single_reference_does_not_invent_a_margin_against_an_absent_voice():
+    assert voices.best_match(evidence([.6,.8,0.]),
+        [{"person_id":"only-host","vectors":[[1.,0.,0.]]}], automatic=True) is None
+
+
 def test_only_opted_in_confirmed_same_show_references_can_suggest_changed_group_ids(tmp_path):
     store = Store(tmp_path)
     person = add_person(store, FEED, "Arman", picture(), True)
@@ -215,7 +250,7 @@ def test_hosts_only_multiple_fragments_reuse_with_provenance_and_undo_sticks(tmp
     assert len(voices.describe(store, reopened)["mapped_groups"]) == 1
 
 
-@pytest.mark.parametrize("second", [[0.,1.,0.], [0.,0.,1.], [.71,.70,0.], [.84,.40,.36]])
+@pytest.mark.parametrize("second", [[0.,1.,0.], [0.,0.,1.], [.71,.70,0.], [.40,.35,.85]])
 def test_known_guest_unknown_noisy_and_ambiguous_voices_remain_unresolved(tmp_path, monkeypatch, second):
     from rss2vid_local.readiness import speaker_readiness
     store = Store(tmp_path)

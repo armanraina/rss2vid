@@ -159,6 +159,52 @@ def test_followup_bounds_busy_deferral_and_no_extra_pass_for_remaining_groups(tm
     assert len(get_show_profile(store,FEED)["host_comparison_followup"]["jobs"])==2
 
 
+def test_policy_upgrade_rechecks_cached_abstentions_once_without_reencoding_missing_speech(tmp_path,monkeypatch):
+    store, hosts, current = scenario(tmp_path)
+    calls = []
+    original_best = voices.best_match
+    def legacy_best(query, references, *, automatic=False):
+        return None if automatic else original_best(query, references)
+    def analyze(store, value, progress, **kwargs):
+        for identity in kwargs["group_ids"]:
+            if identity == "e"*32:
+                continue
+            calls.append(identity)
+            vector = [1.,0.,0.] if identity=="c"*32 else [0.,1.,0.]
+            voices.cache_evidence(store, value, identity, evidence(vector))
+    monkeypatch.setattr(voices,"AUTO_POLICY","legacy-policy",raising=False)
+    monkeypatch.setattr(voices,"best_match",legacy_best)
+    monkeypatch.setattr(voices,"analyze",analyze)
+    assert len(followup.reconcile(store)) == 1
+    _run_task(store.root,store.claim()["id"])
+    with store.connection() as db:
+        db.execute("UPDATE jobs SET data=json_remove(data,'$.host_reuse.policies') WHERE id=?",(current["id"],))
+    assert not any(group["person_id"] for group in store.get(current["id"])["speakers"])
+    monkeypatch.setattr(voices,"AUTO_POLICY","calibrated-policy")
+    monkeypatch.setattr(voices,"best_match",original_best)
+    assert len(followup.reconcile(store)) == 1
+    _run_task(store.root,store.claim()["id"])
+    assert_matched(store,hosts,current["id"])
+    assert len(calls) == 2, "Policy changes must reuse evidence and leave insufficient speech alone"
+    assert followup.reconcile(Store(tmp_path)) == []
+
+
+def test_interrupted_comparison_rolls_back_attempt_markers_for_a_real_retry(tmp_path,monkeypatch):
+    store, hosts, current = scenario(tmp_path)
+    def interrupted(*args, **kwargs):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(voices,"analyze",interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        voices.reuse_hosts(store,current,lambda *args:None)
+    state = store.get(current["id"])["host_reuse"]
+    assert not state["attempted"]
+    assert not state.get("policies")
+    calls = []
+    monkeypatch.setattr(voices,"analyze",analysis(hosts,calls))
+    voices.reuse_hosts(store,store.get(current["id"]),lambda *args:None)
+    assert_matched(store,hosts,current["id"])
+
+
 def test_group_bound_does_not_repeat_automatically_for_same_source_reference_generation(tmp_path,monkeypatch):
     store,hosts,current=scenario(tmp_path)
     current["speakers"] += [Speaker(id=f"{i:032x}",label=f"Speaker {i+1}").model_dump() for i in range(3,43)]

@@ -17,8 +17,8 @@ def eligible(job):
 
 
 def context(job, usable):
-    from .voice_matching import _reference_key, fingerprint
-    return digest([job.get("source_epoch", 0), fingerprint(job, ""), _reference_key(usable)])
+    from .voice_matching import AUTO_POLICY, _reference_key, fingerprint
+    return digest([job.get("source_epoch", 0), fingerprint(job, ""), _reference_key(usable), AUTO_POLICY])
 
 
 def source_ready(store, job):
