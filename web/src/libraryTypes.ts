@@ -7,6 +7,8 @@ export type Destination={revision:number;channel_id:string;channel_title:string}
 export type LibraryEpisode={identity:string;feed:string;job_id:string|null;title:string;date:string|null;
   episode_number:number|null;episode_header:string;number_source:string|null;status:LibraryStatus;
   duration_us:number;message:string;item_id:string|null;artifact_id:string|null;progress?:number;version_check_required?:boolean;
+  failure_kind?:"source"|"transfer"|"preparation";continue_preparation?:boolean;
+  retryable?:boolean;releasable?:boolean;
   enclosures:{url:string;type:string;length:string}[]};
 export type ShowArtwork={has_artwork:boolean;artwork_key:string;artwork_notice:string};
 export type Library={shows:({feed:string;title:string;error:string}&ShowArtwork)[];
@@ -19,5 +21,5 @@ export const statusLabel:Record<LibraryStatus,string>={new:"Not prepared",prepar
   uploaded:"Uploaded",failed:"Needs attention"};
 export const nextAction:Record<LibraryStatus,string>={new:"Prepare",preparing:"Open progress",
   held:"Resolve voices",review:"Review video",ready:"Open approved video",uploading:"View transfer",
-  uploaded:"View episode",failed:"Resolve issue"};
+  uploaded:"View episode",failed:"Review episode issue"};
 export const errorText=(error:unknown)=>error instanceof Error?error.message:String(error);

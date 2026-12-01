@@ -79,7 +79,8 @@ def library(store, feed=None, *, projection=None):
                 if key in rows:
                     rows[key].update({name:item[name] for name in
                         ("job_id","status","message","artifact_id","item_id","transfer_id",
-                         "retryable","releasable","version_check_required") if name in item})
+                         "retryable","releasable","version_check_required","failure_kind",
+                         "continue_preparation") if name in item})
         for row in rows.values():
             episode = row.pop("episode")
             if not row["duration_us"]:

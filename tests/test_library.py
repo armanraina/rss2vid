@@ -136,6 +136,68 @@ def test_summary_clears_only_the_displayed_resolved_voice_hold(tmp_path):
         assert db.execute("SELECT count(*) FROM tasks").fetchone()[0] == 0
 
 
+@pytest.mark.parametrize("source", ["", "fixture.wav"])
+def test_interrupted_preparation_is_resumable_not_a_failure(tmp_path, source):
+    from rss2vid_local.batch import Batch
+    from rss2vid_local.library import library
+    store = Store(tmp_path)
+    item, = Batch(store).queue_manual([episode(1)], True, "en")["items"]
+    job = store.get(item["job_id"])
+    job["source"] = source
+    store.save_pipeline(job)
+    task = store.enqueue(job["id"], "batch_render", {})
+    store.finish(task, "interrupted", "Worker stopped; retry stage")
+    with store.connection() as db:
+        db.execute("UPDATE batch_items SET status='failed',task_id=?,message='Worker stopped; retry stage' WHERE id=?",
+                   (task, item["id"]))
+    row, = library(store, FEED)["episodes"]
+    assert row["status"] == ("review" if source else "new")
+    assert row["continue_preparation"] and "failure_kind" not in row
+    with store.connection() as db:
+        assert db.execute("SELECT status FROM batch_items WHERE id=?", (item["id"],)).fetchone()[0] == "failed"
+
+
+@pytest.mark.parametrize("old_status", ["interrupted", "failed"])
+def test_new_success_supersedes_old_batch_failure_without_rewriting_history(tmp_path, old_status):
+    from rss2vid_local.batch import Batch
+    from rss2vid_local.library import library
+    store = Store(tmp_path)
+    item, = Batch(store).queue_manual([episode(1)], True, "en")["items"]
+    job = store.get(item["job_id"])
+    job["source"] = "fixture.wav"
+    store.save_pipeline(job)
+    old = store.enqueue(job["id"], "batch_render", {})
+    store.finish(old, old_status, "Old preparation stopped")
+    with store.connection() as db:
+        db.execute("UPDATE batch_items SET status='failed',task_id=?,message='Old preparation stopped' WHERE id=?",
+                   (old, item["id"]))
+    newer = store.enqueue(job["id"], "workflow", {})
+    store.finish(newer, "succeeded", "Ready for review")
+    row, = library(store, FEED)["episodes"]
+    assert row["status"] == "review"
+    assert "failure_kind" not in row and not row.get("continue_preparation")
+    with store.connection() as db:
+        assert db.execute("SELECT status FROM batch_items WHERE id=?", (item["id"],)).fetchone()[0] == "failed"
+        assert db.execute("SELECT status FROM tasks WHERE id=?", (old,)).fetchone()[0] == old_status
+
+
+def test_real_preparation_failure_is_not_hidden_by_unrelated_reel_success(tmp_path):
+    from rss2vid_local.batch import Batch
+    from rss2vid_local.library import library
+    store = Store(tmp_path)
+    item, = Batch(store).queue_manual([episode(1)], True, "en")["items"]
+    task = store.enqueue(item["job_id"], "batch_render", {})
+    store.finish(task, "failed", "Local video encoder failed")
+    with store.connection() as db:
+        db.execute("UPDATE batch_items SET status='failed',task_id=?,message='Local video encoder failed' WHERE id=?",
+                   (task, item["id"]))
+    reel = store.enqueue(item["job_id"], "render", {"output_id": "clip-1"})
+    store.finish(reel, "succeeded")
+    row, = library(store, FEED)["episodes"]
+    assert row["status"] == "failed" and row["failure_kind"] == "preparation"
+    assert row["message"] == "Local video encoder failed"
+
+
 def test_batch_scale_cold_summary_has_no_render_plans_or_full_edit_drafts(tmp_path, monkeypatch, record_property):
     import time
     from rss2vid_local.batch import Batch

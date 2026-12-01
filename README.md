@@ -16,6 +16,8 @@ Have camera footage too? **Add camera recording** in the podcast library links a
 local MOV/MP4 without copying or uploading it. Confirm the suggested episode,
 then verify sync in **Camera edition**. This creates a second landscape output
 with RSS audio; your regular waveform edition and Reels stay available.
+Selecting a recording remains available during an unrelated library refresh;
+attaching it still waits for pending changes and your explicit episode choice.
 [Camera matching, manual sync checks, and moved-file recovery](docs/windows-studio.md#optional-camera-edition).
 
 To use a different recording for just one episode, open **Episode adjustments
@@ -72,6 +74,9 @@ Project polling uses lightweight library summaries and never starts a render.
 Saved videos are marked for version checking when opened, not optimistically called
 current or approved. Episode review/export and transfer preflight still check the
 exact current render and approval independently.
+Episode actions reflect current work rather than superseded queue failures.
+Interrupted preparation can continue from saved progress; current audio,
+preparation and transfer failures have specific review actions.
 Open **Local setup and diagnostics** to measure **Studio data** beside **Drive free**.
 This on-demand, briefly cached logical-size estimate counts the managed data folder
 (including media, models, imports, renders and exports), not external recordings

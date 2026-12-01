@@ -98,7 +98,7 @@ def _project_episode(store, db, group, transfers, summary=False):
             if row and row["status"] == "held":
                 return set_state("held", row["message"], releasable=True)
             return set_state("failed", "Check the existing transfer in YouTube before retrying",
-                             retryable=bool(row and row["status"] == "failed"))
+                             retryable=bool(row and row["status"] == "failed"), failure_kind="transfer")
     held_job = None
     if row and row["status"] == "held":
         if not job_id:
@@ -116,7 +116,16 @@ def _project_episode(store, db, group, transfers, summary=False):
             return set_state("uploading" if active["kind"] in ("youtube-upload", "batch_private") else "preparing",
                              "Episode already has queued or running work", job_id=active["job_id"])
     if row and row["status"] == "failed":
-        return set_state("failed", row["message"], retryable=True)
+        failed = db.execute("SELECT id,kind,status,created,rowid AS sequence FROM tasks WHERE id=?",
+                            (row["task_id"],)).fetchone()
+        latest = _latest_preparation(db, job_id) if job_id else None
+        superseded = bool(failed and failed["kind"] in ("workflow", "render", "batch_render") and
+                          (failed["status"] in ("interrupted", "cancelled") or
+                           latest and latest["status"] == "succeeded" and
+                           (latest["created"], latest["sequence"]) > (failed["created"], failed["sequence"])))
+        if not superseded:
+            return set_state("failed", row["message"] or "Episode preparation could not finish",
+                             retryable=True, failure_kind="transfer" if row["transfer_status"] else "preparation")
     if not job_id:
         return set_state("new", row["message"] if row else "")
     # Older stores may already contain multiple jobs for what the catalog now resolves as one episode.
@@ -127,13 +136,20 @@ def _project_episode(store, db, group, transfers, summary=False):
     return max(states, key=lambda s: priority[s["status"]])
 
 
+def _latest_preparation(db, job_id):
+    return db.execute("SELECT id,status,message,created,rowid AS sequence FROM tasks WHERE job_id=? AND "
+                      "(kind IN ('workflow','batch_render') OR kind='render' AND "
+                      "coalesce(json_extract(input,'$.output_id'),'episode')='episode') "
+                      "ORDER BY created DESC,rowid DESC LIMIT 1", (job_id,)).fetchone()
+
+
 def _job_state(store, db, job_id, make, summary=False, job=None):
     def set_state(status, message="", **changes):
         return make(status, message, job_id=job_id, **changes)
     if job is None:
         job = _read_job(store, db, job_id, summary)
     if job.get("source_issue"):
-        return set_state("failed", job["source_issue"])
+        return set_state("failed", job["source_issue"], failure_kind="source")
     readiness = voice_status(job)
     if readiness["unresolved"]:
         return set_state("held", "; ".join(readiness["reasons"]))
@@ -156,8 +172,12 @@ def _job_state(store, db, job_id, make, summary=False, job=None):
             return set_state("ready" if approved else "review", "Reviewed final" if approved else "Review current final",
                              artifact_id=current["id"])
         return set_state("review", "Render a current full episode")
-    last = db.execute("SELECT status,message FROM tasks WHERE job_id=? AND kind IN ('workflow','render','batch_render') "
-                      "ORDER BY created DESC LIMIT 1", (job_id,)).fetchone()
-    if last and last["status"] in ("failed", "interrupted"):
-        return set_state("failed", last["message"])
+    last = _latest_preparation(db, job_id)
+    if last and last["status"] == "failed":
+        return set_state("failed", last["message"] or "Episode preparation could not finish",
+                         failure_kind="preparation")
+    if last and last["status"] in ("interrupted", "cancelled"):
+        return set_state("review" if job.get("source") else "new",
+                         "Preparation stopped; continue from saved progress when ready",
+                         continue_preparation=True)
     return set_state("review" if job.get("source") else "new")

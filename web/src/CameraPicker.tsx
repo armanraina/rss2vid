@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from "react";
-import {LibraryEpisode} from "./libraryTypes";
+import {errorText,LibraryEpisode} from "./libraryTypes";
 import {post,time} from "./types";
 
 export type CameraRecording={id:string;name:string;duration_us:number;capture_time:string|null};
@@ -11,29 +11,34 @@ export default function CameraPicker({feed,rows,disabled,replace=false,action,be
 }){
   const [picked,setPicked]=useState<Picked|null>(null),[identity,setIdentity]=useState("");
   const [progress,setProgress]=useState("");
+  const [picking,setPicking]=useState(false),[error,setError]=useState("");
   const live=useRef(false);
   useEffect(()=>{live.current=true;return()=>{live.current=false;};},[]);
   const catalog=rows.filter(row=>row.feed===feed);
   const selected=catalog.find(row=>row.identity===identity);
   const suggestions=picked?.suggestions.filter(s=>catalog.some(row=>row.identity===s.identity))||[];
   return <div className="camera-picker">
-    {!picked&&<button className="quiet" disabled={disabled||!catalog.length} onClick={()=>void action(async()=>{
+    {!picked&&<button className="quiet" disabled={picking||!feed} onClick={()=>void (async()=>{
+      setPicking(true);setError("");
       setProgress("Choose a local camera recording in the system file picker.");
       try{
         const recording=await post<Picked|null>("/library/camera/pick",{feed});
         if(!live.current)return;
         const matches=recording?.suggestions.filter(s=>catalog.some(row=>row.identity===s.identity));
         setIdentity(matches?.length===1?matches[0].identity:"");setPicked(recording);
-      }finally{if(live.current)setProgress("");}
-    })}>{replace?"Replace camera recording":"Add camera recording"}</button>}
+      }catch(error){if(live.current)setError(errorText(error));}
+      finally{if(live.current){setProgress("");setPicking(false);}}
+    })()}>{replace?"Replace camera recording":"Add camera recording"}</button>}
     {progress&&<p role="status">{progress}</p>}
+    {error&&<p className="error" role="alert">{error}</p>}
     {picked&&<section className="panel" aria-label="Match camera recording">
       <p className="eyebrow">Local camera recording</p><h3>{picked.name}</h3>
       <p>{time(picked.duration_us)} long{picked.capture_time?` · Captured ${picked.capture_time}`:" · Capture time unavailable"}</p>
       {suggestions.length?<><p>{suggestions.length===1?"Suggested episode":"Possible episodes — choose the correct match"}:</p>
         <ul>{suggestions.map(s=><li key={s.identity}><strong>{s.title}</strong> · {s.reason}</li>)}</ul></>:
         <p>No suggested match. Choose the episode from this podcast below.</p>}
-      <label>Episode for this recording<select value={selected?.identity||""} disabled={disabled}
+      {!catalog.length&&<p role="status">The episode list is not available yet. Wait for it to load, or refresh this podcast before attaching.</p>}
+      <label>Episode for this recording<select value={selected?.identity||""} disabled={disabled||!catalog.length}
         onChange={event=>setIdentity(event.target.value)}>
         <option value="">Choose an episode</option>
         {catalog.map(row=><option key={row.identity} value={row.identity}>{row.title}{row.episode_header?` · ${row.episode_header}`:""}</option>)}

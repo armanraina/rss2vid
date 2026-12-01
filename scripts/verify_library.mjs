@@ -128,20 +128,27 @@ try{
   expect(afterReel.artifacts.find(artifact=>artifact.id===approved.artifact_id).decision).toBe("approved");
   await page.getByRole("button",{name:"Back to episode library",exact:true}).click();
 
-  // Per-show host permission persists, but enabling it alone never scans jobs.
+  // This fixture has no hosts; saving permission changes no episodes.
   await page.getByRole("button",{name:"People",exact:true}).click();
-  const matching=page.getByRole("checkbox",{name:"Enable local voice comparisons for this podcast",exact:true});
+  const matching=page.getByRole("checkbox",{name:"Recognize hosts automatically",exact:true});
   await expect(matching).toBeVisible();
+  const saveRecognition=async enabled=>{
+    if(await matching.isChecked()===enabled)return;
+    const [response]=await Promise.all([page.waitForResponse(response=>
+      response.request().method()==="POST"&&new URL(response.url()).pathname==="/api/shows/hosts/recognition"),
+      matching.click()]);
+    expect(response.ok()).toBe(true);
+    await expect(matching).toBeChecked({checked:enabled});
+  };
+  await saveRecognition(false);
   const before=await (await page.request.get(`${origin}/api/jobs?summary=true`)).json();
-  await matching.check();
-  const reuse=page.getByRole("checkbox",{name:/I permit strong confirmed host voice evidence/});
-  await reuse.check();
+  await saveRecognition(true);
   await page.reload({waitUntil:"domcontentloaded"});
   await page.getByRole("button",{name:"People",exact:true}).click();
-  await expect(reuse).toBeChecked();
+  await expect(matching).toBeChecked();
   const after=await (await page.request.get(`${origin}/api/jobs?summary=true`)).json();
   expect(after).toEqual(before);
-  await reuse.uncheck();await matching.uncheck();
+  await saveRecognition(false);
   await page.screenshot({path:path.join(output,"people-desktop.png"),fullPage:true});
 
   // A held episode can be corrected without touching other jobs or inventing attendance.
@@ -217,7 +224,7 @@ try{
   expect(requests.some(request=>/youtube.*upload/.test(request.path)&&request.method==="POST")).toBe(false);
   const result={ready_ms:readyMs,encoded_landscape:decoded,encoded_vertical:verticalSize,
     scenarios:["stable unified catalog","one/many preparation","actual primary MP4","full-only export","wrong-channel transfer blocked",
-      "independent exact Reel approval/export","host permission persistence without scans","held voice correction",
+      "independent exact Reel approval/export","single host permission persistence with read-only browsing","held voice correction",
       "account-free settings","guarded concurrent settings save","scoped policy recovery without competing queue",
       "optional precise controls","mobile keyboard/overflow","interactive pending startup"],errors};
   await fs.writeFile(path.join(output,"browser-evidence.json"),JSON.stringify(result,null,2));

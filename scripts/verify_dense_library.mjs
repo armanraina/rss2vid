@@ -20,12 +20,14 @@ try {
     const status=statuses[index%statuses.length];
     return {...base,identity:`dense-${index}`,item_id:(index+1).toString(16).padStart(32,"0"),
       job_id:status==="new"?null:base.job_id,status,version_check_required:status==="review",
+      releasable:status==="held",retryable:status==="failed",
+      failure_kind:status==="failed"?"source":undefined,continue_preparation:index===10,
       episode_number:46-index,episode_header:`Episode ${46-index} · Nov 21, 2026`,
       number_source:"local",duration_us:30*60e6,title:index<4?
         `Housing, public policy and the difficult choices facing growing cities — a deliberately long synthetic conversation ${index+1}`:
         `Synthetic conversation ${index+1}: A clear, readable episode title`,
       message:status==="held"?Array.from({length:9},(_,i)=>`Speaker ${i+1}: listen and confirm this substantial voice or mark it not a main speaker.`).join(" "):
-        status==="failed"?"Synthetic disk interruption. Reconnect the local disk before retrying.":
+        status==="failed"?"Synthetic source unavailable. Reconnect the local disk before retrying.":
         status==="review"?"Review current final":status==="ready"?"Approved full video":"Preparing locally."};
   });
   const calls=[],errors=[];
