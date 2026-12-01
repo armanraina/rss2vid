@@ -290,7 +290,8 @@ def test_real_capture_path_revalidates_human_identity_after_extraction(tmp_path,
         SpeakerEmbeddingExtractorConfig=lambda **k: SimpleNamespace(validate=lambda:True),
         SpeakerEmbeddingExtractor=lambda config: object()))
     monkeypatch.setattr(speakers,"local_models",lambda root:(tmp_path,{}))
-    def extract(store, value, identity, extractor):
+    def extract(store, value, identity, extractor, **kwargs):
+        assert not kwargs.get("pool_short")  # Enrollment never pools short fragments.
         assign_person(store,value["id"],value["revision"],"c"*32 if correct_target else "d"*32,guest["id"])
         return evidence([1.,0.,0.])
     monkeypatch.setattr(voices,"extract_evidence",extract)

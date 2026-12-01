@@ -70,7 +70,7 @@ try{
   await page.unroute("**/api/library/prepare");
 
   const approvedRow=page.locator(".library-row").filter({has:page.getByRole("heading",{name:approved.title,exact:true})});
-  await approvedRow.getByRole("button",{name:approved.version_check_required?"Review saved video":"Open approved video",exact:true}).click();
+  await approvedRow.getByRole("button",{name:approved.version_check_required?"Open review":"Open approved video",exact:true}).click();
   await expect(page.getByRole("heading",{name:approved.title,exact:true})).toBeVisible();
   const movie=page.locator(".primary-preview video");
   await expect(movie).toHaveAttribute("src",`/api/artifacts/${approved.artifact_id}/video.mp4`);

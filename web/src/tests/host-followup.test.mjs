@@ -41,10 +41,14 @@ test("existing held episode auto-matches after capture, without Match or Listen,
   page.on("request",request=>{if(request.method()==="POST")mutations.push(new URL(request.url()).pathname);});
   await page.route(/\/api\/library(?:\?.*)?$/,route=>route.fulfill({json:{
     shows:[{feed:metadata.feed,title:"Synthetic show"}],episodes:[{feed:metadata.feed,identity:"synthetic",
-      title:metadata.title,job_id:metadata.id,status:"held",duration_us:240e6,enclosures:[]}],counts:{}}}));
+      title:metadata.title,job_id:metadata.id,status:"held",duration_us:240e6,enclosures:[]},
+      ...[true,false].map((saved,index)=>({feed:metadata.feed,identity:`review-${index}`,
+        title:`Synthetic review ${index}`,job_id:metadata.id,status:"review",
+        version_check_required:saved,duration_us:240e6,enclosures:[]}))],counts:{}}}));
   await page.route("**/api/status",route=>route.fulfill({json:{model_ready:true,speaker_model_ready:true}}));
   await page.route("**/api/library/artwork/resolve",route=>route.fulfill({json:{has_artwork:false}}));
   await page.goto(origin);
+  await expect(page.locator('.library-row[data-status="review"] .row-primary')).toHaveText(["Open review","Open review"]);
   await page.getByRole("button",{name:`Details and actions for ${metadata.title}`,exact:true}).click();
   await page.getByRole("button",{name:"Audio source…",exact:true}).click();
   await expect(page.getByText("Preparing known host voices for this podcast. No sample selection is needed.",{exact:true})).toBeVisible();
@@ -80,6 +84,72 @@ test("existing held episode auto-matches after capture, without Match or Listen,
   assert.deepEqual(idle.queued,[[],[],[],[]]);
   assert.equal(idle.tasks.length,1);assert.equal(idle.calls,5);
   assert.equal(mutations.filter(path=>path.endsWith("/hosts/compare")||path.endsWith("/people/assign")).length,0);
+  const reelJob=await (await page.request.get(`${origin}/api/jobs/${metadata.id}?editor=true`)).json();
+  reelJob.tasks=[];reelJob.duration_us=1200e6;reelJob.clips=[];
+  reelJob.cues=[[965,966],[970,972.14],[980,985],[1058,1060]].map(([start,end],index)=>({
+    id:String(index+1).padStart(32,"0"),start_us:Math.round(start*1e6),end_us:Math.round(end*1e6),
+    text:`Synthetic sentence ${index+1}`,speaker:"",speaker_id:"",confirmed:false,words:[]}));
+  let picks=0;
+  const voiceEdits=[];
+  await page.route(new RegExp(`/api/jobs/${metadata.id}(?:\\?.*)?$`),route=>{
+    if(route.request().method()==="PATCH"){
+      const patch=route.request().postDataJSON();voiceEdits.push(patch);
+      Object.assign(reelJob,patch,{revision:reelJob.revision+1});
+      reelJob.speaker_summaries=reelJob.speaker_summaries.map(summary=>({
+        ...summary,...reelJob.speakers.find(group=>group.id===summary.id)}));
+    }
+    return route.fulfill({json:reelJob});
+  });
+  await page.route(`**/api/jobs/${metadata.id}/reels/pick`,route=>{
+    picks++;return route.fulfill({json:reelJob});
+  });
+  await page.reload();
+  await page.getByRole("button",{name:/^Reels Instagram/}).click();
+  await expect(page.getByRole("heading",{name:"Reels",exact:true})).toBeVisible();
+  await expect(page.getByText(/not semantic highlight AI|No Instagram connection|No cue editing/)).toHaveCount(0);
+  await page.getByText("Pick from script",{exact:true}).click();
+  await page.getByLabel(/^Start at/).selectOption(reelJob.cues[0].id);
+  await page.getByLabel(/^End after/).selectOption(reelJob.cues[1].id);
+  await expect(page.getByRole("status").filter({hasText:"Pick at least 15 s"})).toContainText("8 s more");
+  await expect(page.getByRole("button",{name:"Keep selection as reel",exact:true})).toBeDisabled();
+  await page.getByLabel(/^End after/).selectOption(reelJob.cues[3].id);
+  await expect(page.getByRole("status").filter({hasText:"Keep it under 90 s"})).toContainText("5 s shorter");
+  await expect(page.getByRole("button",{name:"Keep selection as reel",exact:true})).toBeDisabled();
+  assert.equal(picks,0);
+  await page.getByLabel(/^End after/).selectOption(reelJob.cues[2].id);
+  await expect(page.getByRole("button",{name:"Keep selection as reel",exact:true})).toBeEnabled();
+  await page.getByRole("button",{name:"Keep selection as reel",exact:true}).click();
+  await expect.poll(()=>picks).toBe(1);
+  await page.screenshot({path:resolve(folder,"reels-valid-selection-mobile.png"),fullPage:true});
+  const guest=reelJob.speakers.find(group=>!group.person_id),alias="f".repeat(32),other="9".repeat(32);
+  reelJob.speakers.push({...guest,id:alias,label:"Speaker 4",same_voice_as:guest.id},
+    {...guest,id:other,label:"Speaker 5",not_main:true});
+  const summary=reelJob.speaker_summaries.find(group=>group.id===guest.id);
+  summary.total_us=100e6;
+  reelJob.speaker_summaries.push({...summary,...reelJob.speakers.at(-2),total_us:40e6},
+    {...summary,...reelJob.speakers.at(-1),total_us:20e6});
+  reelJob.voice_matching={...reelJob.voice_matching,likely_guest_id:guest.id,suggestions:[],
+    defaults:[{speaker_id:other,kind:"other",reason:"No close acoustic match."}]};
+  reelJob.speaker_readiness={...reelJob.speaker_readiness,ready:false,
+    unresolved:[{speaker_id:guest.id,total_us:140e6,label:guest.label,reason:"Name this guest"}]};
+  await page.reload();
+  await page.getByRole("button",{name:/^Full episode/}).click();
+  await expect(page.getByRole("heading",{name:"Likely guest",exact:true})).toBeVisible();
+  await expect(page.getByRole("textbox",{name:`Person name for ${guest.label}`,exact:true})).toBeVisible();
+  await expect(page.getByText("Grouped fragments (2)",{exact:true})).toBeVisible();
+  const otherAudio=page.getByText("Other audio and brief fragments (1)",{exact:true});
+  await otherAudio.focus();await otherAudio.press("Enter");
+  await expect(page.getByText("No close acoustic match.",{exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Review as speaker",exact:true})).toBeVisible();
+  await page.screenshot({path:resolve(folder,"guest-group-and-reversible-other-mobile.png"),fullPage:true});
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+  await page.getByRole("button",{name:"Review as speaker",exact:true}).click();
+  await expect.poll(()=>voiceEdits.length).toBe(1);
+  assert.equal(voiceEdits[0].speakers.find(group=>group.id===other).not_main,false);
+  await page.getByText("Grouped fragments (2)",{exact:true}).click();
+  await page.getByRole("button",{name:"Review separately",exact:true}).click();
+  await expect.poll(()=>voiceEdits.length).toBe(2);
+  assert.equal(voiceEdits[1].speakers.find(group=>group.id===alias).same_voice_as,"");
   assert.deepEqual(errors,[]);
   await writeFile(resolve(folder,"result.json"),JSON.stringify({capture_followup:capture.tasks[0].kind,
     hosts_matched:metadata.hosts.map(host=>host.name),reload_persisted:true,unknown_abstained:true,

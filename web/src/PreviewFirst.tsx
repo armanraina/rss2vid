@@ -30,10 +30,12 @@ export default function PreviewFirst({job,status,busy,editable,outdated,refreshP
   const groups=job.speaker_summaries || [];
   const people=[...(job.show_profile?.people || [])].sort((a,b)=>Number(!!b.recurring_host)-Number(!!a.recurring_host));
   const bundles:SpeakerSummary[][]=[];
-  for(const summary of groups) {
+  for(const summary of [...groups].sort((a,b)=>Number(!!job.speakers?.find(g=>g.id===a.id)?.same_voice_as)-
+    Number(!!job.speakers?.find(g=>g.id===b.id)?.same_voice_as))) {
     const group=job.speakers?.find(person=>person.id===summary.id) || summary;
     const same=group.person_id && hasConfirmedPhoto(group) ?
-      bundles.find(bundle=>bundle[0].person_id===group.person_id && hasConfirmedPhoto(bundle[0])):undefined;
+      bundles.find(bundle=>bundle[0].person_id===group.person_id && hasConfirmedPhoto(bundle[0])):
+      group.same_voice_as?bundles.find(bundle=>bundle[0].id===group.same_voice_as):undefined;
     const resolved={...summary,...group};
     if(same)same.push(resolved);else bundles.push([resolved]);
   }
@@ -42,7 +44,8 @@ export default function PreviewFirst({job,status,busy,editable,outdated,refreshP
     !bundle[0].not_main && bundle.reduce((sum,g)=>sum+g.total_us,0)>60e6);
   const others=bundles.filter(bundle=>!main.includes(bundle));
   const matched=main.filter(bundle=>hasConfirmedPhoto(bundle[0]));
-  const pending=main.filter(bundle=>!hasConfirmedPhoto(bundle[0]));
+  const pending=main.filter(bundle=>!hasConfirmedPhoto(bundle[0])).sort((a,b)=>
+    Number(b[0].id===job.voice_matching?.likely_guest_id)-Number(a[0].id===job.voice_matching?.likely_guest_id));
   const allPassages=job.speaker_readiness?.unclustered_passages||[];
   const passages=job.speaker_readiness?.unresolved.some(item=>!item.speaker_id)?allPassages:[];
   const reviewCount=pending.length+passages.length;
@@ -59,10 +62,19 @@ export default function PreviewFirst({job,status,busy,editable,outdated,refreshP
         const saved=await flush();if(!saved)return;
         receive(await post<Job>(`/jobs/${saved.id}/people/remember`,{revision:saved.revision,speaker_id:group.id}));
       })}>Save {group.name}'s confirmed photo for this podcast</button>;
-  const card=(summary:SpeakerSummary,fragment=false)=>{
+  const card=(summary:SpeakerSummary,fragment=false,members=[summary.id])=>{
     const group=job.speakers?.find(person=>person.id===summary.id) || summary;
+    const likelyGuest=!fragment&&group.id===job.voice_matching?.likely_guest_id;
+    if(group.not_main&&!hasConfirmedPhoto(group))return <article className="voice-map" key={group.id}>
+      <h4>Not a main speaker</h4>
+      <p className="muted">{job.voice_matching?.defaults?.find(item=>item.speaker_id===group.id)?.reason||
+        "Excluded from voice review and speaker graphics."}</p>
+      <div className="toolbar"><button className="quiet" disabled={!summary.samples.length} onClick={()=>play(summary)}>Listen</button>
+        <button className="quiet" disabled={busy||!editable} onClick={()=>change({speakers:job.speakers?.map(speaker=>
+          speaker.id===group.id?{...speaker,not_main:false,same_voice_as:""}:speaker)})}>Review as speaker</button></div>
+    </article>;
     return <article className={`voice-map${fragment?" voice-fragment":""}`} key={group.id}>
-      <div className="section-heading"><h4>{fragment?group.label:"Voice to review"}</h4>
+      <div className="section-heading"><h4>{fragment?group.label:likelyGuest?"Likely guest":"Voice to review"}</h4>
         <button className="quiet" aria-label={`Listen to ${group.label}`} disabled={!summary.samples.length}
           onClick={()=>play(summary)}>Listen</button></div>
       <p className="muted">{time(summary.total_us)} speaking</p>
@@ -82,20 +94,26 @@ export default function PreviewFirst({job,status,busy,editable,outdated,refreshP
         <option value="">Separate / no photo (keep caption name)</option>
         {people.map(person=><option key={person.id} value={person.id}>{person.name}
           {groups.some(other=>other.id!==group.id && other.person_id===person.id)?" (group with existing voice)":""}</option>)}
-      </select></label>:<SavedPersonChoices job={job} disabled={busy||!editable}
-        label={person=>`Assign ${person.name} to ${group.label}`} onChoose={id=>void assign(summary,id)}/>}
+      </select></label>:likelyGuest?<details><summary>Choose an existing person instead</summary>
+        <SavedPersonChoices job={job} disabled={busy||!editable}
+          label={person=>`Assign ${person.name} to ${group.label}`} onChoose={id=>void assign(summary,id)}/></details>:
+        <SavedPersonChoices job={job} disabled={busy||!editable}
+          label={person=>`Assign ${person.name} to ${group.label}`} onChoose={id=>void assign(summary,id)}/>}
       {job.voice_undo?.includes(group.id) && <button className="quiet" disabled={busy || !editable}
         onClick={()=>void action(async()=>{
           const saved=await flush();if(!saved)return;
           receive(await post<Job>(`/jobs/${saved.id}/people/undo`,{revision:saved.revision,speaker_id:group.id}));
         })}>Undo last assignment for {group.label}</button>}
       <button className="quiet" disabled={busy||!editable||!!group.not_main&&!hasConfirmedPhoto(group)}
-        onClick={()=>change({speakers:job.speakers?.map(speaker=>speaker.id===group.id?
-          {...speaker,portrait:"",portrait_confirmed:false,person_id:"",not_main:true}:speaker)})}>
+        onClick={()=>change({speakers:job.speakers?.map(speaker=>members.includes(speaker.id)?
+          {...speaker,portrait:"",portrait_confirmed:false,person_id:"",not_main:true,same_voice_as:""}:speaker)})}>
         {fragment?"Exclude this fragment":hasConfirmedPhoto(group)?"Remove photo / not a main speaker":
-          group.not_main?"Not a main speaker":"Mark not a main speaker"}</button>
-      {!fragment&&<details><summary>Add a person and photo</summary>
-        <p className="muted">Saved to this podcast for next time. Choosing a photo confirms the name-to-voice mapping.</p>
+          "Ad, clip or other audio"}</button>
+      {group.same_voice_as&&<button className="quiet" disabled={busy||!editable}
+        onClick={()=>change({speakers:job.speakers?.map(speaker=>speaker.id===group.id?
+          {...speaker,same_voice_as:""}:speaker)})}>Review separately</button>}
+      {!fragment&&<details open={likelyGuest||undefined}><summary>{likelyGuest?"Name and photo":"Add a person and photo"}</summary>
+        {members.length>1&&<p className="muted">This names all {members.length} acoustically grouped fragments. Edit them separately below if needed.</p>}
         <label>Person name<input aria-label={`Person name for ${group.label}`} value={name} maxLength={80}
           disabled={busy || !editable} onChange={event=>setName(event.target.value)}/></label>
         <label className="check"><input type="checkbox" checked={rights} disabled={busy || !editable}
@@ -118,7 +136,9 @@ export default function PreviewFirst({job,status,busy,editable,outdated,refreshP
   const personCard=(bundle:SpeakerSummary[])=>{
     const group=bundle[0],person=people.find(person=>person.id===group.person_id);
     if(!hasConfirmedPhoto(group))return <section className="person-group" key={group.id}
-      aria-label={`Unmatched ${group.label}`}>{bundle.map(summary=>card(summary))}</section>;
+      aria-label={`Unmatched ${group.label}`}>{card({...group,total_us:bundle.reduce((sum,item)=>sum+item.total_us,0)},false,bundle.map(item=>item.id))}
+      {bundle.length>1&&<details><summary>Grouped fragments ({bundle.length})</summary>
+        {bundle.map(summary=>card(summary,true))}</details>}</section>;
     const identity=group.person_id||group.id,open=openPeople.includes(identity);
     const fragmentIds=new Set(bundle.map(fragment=>fragment.id));
     return <details className="matched-person" key={identity} open={open} aria-label={`Matched person ${group.name}`}
@@ -204,7 +224,7 @@ export default function PreviewFirst({job,status,busy,editable,outdated,refreshP
           receive={receive} playRange={playRange}/>}
         {!ready&&!reviewCount&&<p role="status">Reload the episode to see the current voice review item.</p>}
         {!!matched.length&&<div className="speaker-grid matched-people">{matched.map(personCard)}</div>}
-        {!!others.length&&<details><summary>Other voices ({others.length})</summary><div className="speaker-grid">{others.map(personCard)}</div></details>}
+        {!!others.length&&<details><summary>Other audio and brief fragments ({others.length})</summary><div className="speaker-grid">{others.map(personCard)}</div></details>}
         {!passages.length&&!!allPassages.length&&<details><summary>Other unassigned speech ({allPassages.length} passages)</summary>
           <p className="muted">Below the main-speaker review threshold. Optional to label; unknown names stay out of graphics.</p>
           <UnclusteredVoice job={job} passage={allPassages[0]} busy={busy} editable={editable}

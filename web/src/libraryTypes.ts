@@ -20,6 +20,6 @@ export const statusLabel:Record<LibraryStatus,string>={new:"Not prepared",prepar
   held:"Needs attention",review:"Ready to review",ready:"Approved",uploading:"Transferring to YouTube",
   uploaded:"Uploaded",failed:"Needs attention"};
 export const nextAction:Record<LibraryStatus,string>={new:"Prepare",preparing:"Open progress",
-  held:"Resolve voices",review:"Review video",ready:"Open approved video",uploading:"View transfer",
+  held:"Resolve voices",review:"Open review",ready:"Open approved video",uploading:"View transfer",
   uploaded:"View episode",failed:"Review episode issue"};
 export const errorText=(error:unknown)=>error instanceof Error?error.message:String(error);

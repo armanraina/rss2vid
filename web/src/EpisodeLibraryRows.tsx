@@ -20,7 +20,7 @@ function EpisodeRow({row,selecting,selected,busy,onSelect,onOpen,onRecover,onAud
       {row.status==="held"?"Match voices":row.continue_preparation?"Continue preparation":
         row.status==="failed"?({source:"Repair episode audio",transfer:"Review transfer issue",
           preparation:"Review preparation error"}[row.failure_kind||"preparation"]):
-        row.status==="review"&&row.version_check_required?"Review saved video":nextAction[row.status]}</button>
+        nextAction[row.status]}</button>
     <button className="quiet row-more" ref={more} aria-label={`Details and actions for ${row.title}`}
       aria-expanded={details} aria-controls={detailsId} onClick={()=>setDetails(!details)}>
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">

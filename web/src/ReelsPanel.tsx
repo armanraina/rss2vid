@@ -43,14 +43,19 @@ function ScriptPicker({job,disabled,onPick}:{
   onPick:(value:{start_us:number;end_us:number;title:string})=>void;
 }) {
   const [first,setFirst]=useState(""), [last,setLast]=useState(""),[open,setOpen]=useState(false);
+  const selectionStatus=useId();
   const start=job.cues.find(cue=>cue.id===first), end=job.cues.find(cue=>cue.id===last);
   const duration=start&&end?end.end_us-start.start_us:0;
+  const valid=!!start&&!!end&&duration>=15e6&&duration<=90e6;
+  const feedback=duration<=0?"Choose an ending after the start.":duration<15e6?
+    `Pick at least 15 s — ${Math.ceil((15e6-duration)/1e6)} s more.`:duration>90e6?
+    `Keep it under 90 s — ${Math.ceil((duration-90e6)/1e6)} s shorter.`:
+    `${seconds(duration)} seconds selected`;
   return <details className="reel-script" onToggle={event=>setOpen(event.currentTarget.open)}>
     <summary>Pick from script</summary>
-    <p>Choose the first and last sentence of a contiguous 15–90 second reel. No cue editing required.</p>
     {open&&(!job.cues.length?<p>Prepare this episode's transcript first.</p>:<form onSubmit={event=>{
       event.preventDefault();
-      if(start&&end)onPick({start_us:start.start_us,end_us:end.end_us,title:start.text.slice(0,120)});
+      if(valid)onPick({start_us:start.start_us,end_us:end.end_us,title:start.text.slice(0,120)});
     }}>
       <fieldset disabled={disabled}>
         <legend>Script selection</legend>
@@ -66,8 +71,9 @@ function ScriptPicker({job,disabled,onPick}:{
             {time(cue.end_us)} · {cue.text.slice(0,180)}
           </option>)}
         </select></label>
-        {start&&end&&<p role="status">{seconds(duration)} seconds selected</p>}
-        <button type="submit" disabled={duration<15e6||duration>90e6}>Keep selection as reel</button>
+        {start&&end&&<p role="status" id={selectionStatus}>{feedback}</p>}
+        <button type="submit" aria-describedby={start&&end?selectionStatus:undefined}
+          disabled={!valid}>Keep selection as reel</button>
       </fieldset>
     </form>)}
   </details>;
@@ -110,11 +116,8 @@ export default function ReelsPanel({job,busy,flush,receive,action}:ReelsPanelPro
   }
   return <section className="reel-panel" aria-labelledby={heading}>
     <header>
-      <h2 id={heading}>Reels · Instagram local export</h2>
-      <p>Keep a moment, watch its vertical video, then approve and export that exact file.
-        No Instagram connection or upload is available.</p>
-      <p>Up to three candidates are prepared once per transcript revision using local sentence
-        boundaries and speech timing—not semantic highlight AI. Opening this panel generates nothing.</p>
+      <h2 id={heading}>Reels</h2>
+      <p>Pick 15–90 seconds, review the video, then export.</p>
     </header>
     {error&&<p role="alert">{error}</p>}
     {active&&<p role="status">Episode work is in progress. Reels are read-only until it finishes.</p>}

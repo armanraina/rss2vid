@@ -13,6 +13,70 @@ def evidence(vector):
     return {"model": voices.MODEL, "seconds": 12, "vectors": [vector, vector]}
 
 
+def test_episode_decisions_compare_guest_and_hosts_before_excluding_unfamiliar_audio():
+    identities = [f"{i+1:032x}" for i in range(6)]
+    value = {"duration_us": 1000_000_000, "speakers": [], "speaker_turns": [], "cues": []}
+    start = 0
+    for i, seconds in enumerate([400, 45, 42, 38, 35, 30]):
+        value["speakers"].append(Speaker(id=identities[i], label=f"Speaker {i+1}").model_dump())
+        value["speaker_turns"].append({"speaker_id":identities[i], "start_us":start,
+                                      "end_us":start+seconds*1_000_000})
+        start += seconds*1_000_000
+    refs = [{"person_id":"host-a","vectors":[[1.,0.,0.,0.]]},
+            {"person_id":"host-b","vectors":[[0.,1.,0.,0.]]}]
+    samples = dict(zip(identities, map(evidence, [
+        [0.,0.,1.,0.], [.05,.02,.99,.02], [.99,.02,.05,.02],
+        [0.,0.,0.,1.], [.707,0.,.707,0.]])))
+    result = voices.episode_decisions(value, samples, refs)
+    assert result["guest_id"] == identities[0]
+    choices = result["decisions"]
+    assert choices[identities[1]]["kind"] == "guest"
+    assert choices[identities[1]]["target_speaker_id"] == identities[0]
+    assert choices[identities[2]]["person_id"] == "host-a"
+    assert choices[identities[3]]["kind"] == "other"
+    assert choices[identities[4]]["kind"] == "review"
+    assert choices[identities[5]]["kind"] == "review"  # Not measured is not a low score.
+    value["speakers"][3]["confirmed"] = True
+    value["speakers"][3]["name"] = "Human correction"
+    assert identities[3] not in voices.episode_decisions(value, samples, refs)["decisions"]
+    value["history"] = [{"speakers":[{"id":identities[0],"person_id":"undone-person"}]}]
+    corrected = voices.episode_decisions(value,samples,refs)
+    assert corrected["guest_id"] != identities[0]
+    assert identities[0] not in corrected["decisions"]
+
+
+def test_short_turn_pooling_uses_disjoint_clean_speech_without_lowering_reference_requirements():
+    identity = "a"*32
+    value = {"duration_us":30_000_000, "speaker_turns":[
+        {"speaker_id":identity,"start_us":i*2_000_000,"end_us":(i*2+1)*1_000_000}
+        for i in range(12)]}
+    assert voices.voice_windows(value, identity) == []
+    windows = voices.pooled_voice_windows(value, identity)
+    assert len(windows) == 2
+    spans = sorted(span for window in windows for span in window)
+    assert all(3_000_000 <= sum(b-a for a,b in window) <= 6_000_000 for window in windows)
+    assert all(end <= following for (_,end),(following,_) in zip(spans,spans[1:]))
+    assert voices.voice_windows(value, identity) == []  # Enrollment keeps its clean-window gate.
+
+
+def test_announced_break_never_overrides_clear_or_near_tied_known_voices():
+    identities = [f"{i+1:032x}" for i in range(3)]
+    value = {"duration_us":300_000_000,"speakers":[
+        Speaker(id=key,label=f"Speaker {i}").model_dump() for i,key in enumerate(identities)],
+        "speaker_turns":[{"speaker_id":key,"start_us":(20+i*25)*1_000_000,
+                          "end_us":(40+i*25)*1_000_000} for i,key in enumerate(identities)],
+        "cues":[{"start_us":0,"end_us":10_000_000,"text":"We do need to take an ad break."},
+                {"start_us":100_000_000,"end_us":101_000_000,"text":"And we're back."}]}
+    refs = [{"person_id":"host-a","vectors":[[1.,0.,0.]]},
+            {"person_id":"host-b","vectors":[[0.,1.,0.]]}]
+    samples = dict(zip(identities,map(evidence,[[1.,0.,0.],[.707,.707,0.],[0.,0.,1.]])))
+    result = voices.episode_decisions(value,samples,refs)["decisions"]
+    assert [result[key]["kind"] for key in identities] == ["person","review","other"]
+    value["host_reuse"] = {"assignments":{identities[2]:{"kind":"other"}}}
+    assert voices.episode_decisions(value,samples,refs)["guest_id"] == ""
+
+
+
 def mapped(store, guid, person):
     value = job(store, guid)
     value["speakers"] = [Speaker(id=("a" if guid == "old" else "b")*32, label="Speaker 1").model_dump()]

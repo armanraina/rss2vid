@@ -76,6 +76,45 @@ def assert_matched(store, hosts, identity):
     return value
 
 
+def test_guest_grouping_and_other_audio_are_reversible_and_name_guest_once(tmp_path, monkeypatch):
+    store, hosts, current = scenario(tmp_path)
+    identities = [f"{i+6:032x}" for i in range(4)]
+    for i, identity in enumerate(identities):
+        current["speakers"].append(Speaker(id=identity,label=f"Speaker {i+4}").model_dump())
+        current["speaker_turns"].append({"id":f"{i+20:032x}","speaker_id":identity,
+            "start_us":(180+i*12)*1_000_000,"end_us":(190+i*12)*1_000_000,"confirmed":False})
+    store.save_pipeline(current)
+    def compare(store, value, progress, **kwargs):
+        vectors = {"c"*32:[1.,0.,0.,0.],"d"*32:[0.,1.,0.,0.],"e"*32:[0.,0.,1.,0.],
+            identities[0]:[0.,0.,1.,0.],identities[1]:[0.,0.,0.,1.],
+            identities[2]:[.707,0.,.707,0.],identities[3]:[1.,0.,0.,0.]}
+        # References in scenario have 3 dimensions; keep its first two vectors compatible.
+        with store.connection() as db:
+            for row in db.execute("SELECT id,data FROM voice_references").fetchall():
+                data=json.loads(row["data"])
+                data["vectors"]=[vector+[0.] for vector in data["vectors"]]
+                if data.get("prototype"):data["prototype"] += [0.]
+                db.execute("UPDATE voice_references SET data=? WHERE id=?",(json.dumps(data),row["id"]))
+        for identity in kwargs["group_ids"]:
+            voices.cache_evidence(store,value,identity,evidence(vectors[identity]))
+    # Prepare synthetic evidence before the reference-generation CAS is captured.
+    compare(store,current,lambda *_:None,group_ids=[g["id"] for g in current["speakers"]])
+    monkeypatch.setattr(voices,"analyze",lambda *a,**k:pytest.fail("All evidence is cached"))
+    result=voices.reuse_hosts(store,store.get(current["id"]),lambda *_:None)
+    groups={g["id"]:g for g in result["speakers"]}
+    assert groups[identities[0]]["same_voice_as"]=="e"*32
+    assert groups[identities[1]]["not_main"]
+    assert not groups[identities[2]]["not_main"] and not groups[identities[2]]["person_id"]
+    assert groups[identities[3]]["person_id"]==hosts[0]["id"]
+    guest=add_person(store,FEED,"Named interview guest",picture(),True)
+    result=assign_person(store,result["id"],result["revision"],"e"*32,guest["id"])
+    assert all(next(g for g in result["speakers"] if g["id"]==identity)["person_id"]==guest["id"]
+               for identity in ["e"*32,identities[0]])
+    restored=[{**g,"not_main":False} if g["id"]==identities[1] else g for g in result["speakers"]]
+    result=store.edit(result["id"],result["revision"],{"speakers":restored})
+    assert not next(g for g in voices.reuse_hosts(store,result,lambda *_:None)["speakers"]
+                    if g["id"]==identities[1])["not_main"]
+
 def test_capture_completion_automatically_matches_existing_held_episode_and_survives_reload(tmp_path, monkeypatch):
     store, hosts, current = scenario(tmp_path, references=False)
     calls = []

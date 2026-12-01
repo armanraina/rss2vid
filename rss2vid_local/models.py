@@ -124,6 +124,7 @@ class Speaker(Contract):
     portrait_confirmed: bool = False
     crop: Crop = Field(default_factory=Crop)
     not_main: bool = False
+    same_voice_as: str = Field(default="", pattern=r"^(|[a-f0-9]{32})$")
     person_id: str = Field(default="", pattern=r"^(|[a-f0-9]{32})$")
 
     @model_validator(mode="after")

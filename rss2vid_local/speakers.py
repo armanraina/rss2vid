@@ -4,6 +4,7 @@ import tarfile
 from pathlib import Path
 
 from .models import Cue, Speaker, SpeakerTurn, digest, file_hash
+from .readiness import guest_root
 
 RELEASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
 ARCHIVE_HASH = "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488"
@@ -109,6 +110,8 @@ def resolve_speakers(job: dict):
     by_id = {group["id"]: group for group in groups}
     if len(by_id) != len(groups) or len({group["label"] for group in groups}) != len(groups):
         raise ValueError("Duplicate speaker group ID or label")
+    if any(group.get("same_voice_as") and not guest_root(by_id,group["id"]) for group in groups):
+        raise ValueError("A same-voice link must join two unidentified groups directly to one existing root")
     turns = [SpeakerTurn(**value).model_dump() for value in job.get("speaker_turns", [])]
     ids = set()
     previous = 0
@@ -143,6 +146,14 @@ def merge_groups(job: dict, source_id: str, target_id: str) -> dict:
     surviving = copy.deepcopy([group for group in groups if group["id"] != source_id])
     source = next(group for group in groups if group["id"] == source_id)
     target = next(group for group in surviving if group["id"] == target_id)
+    if target.get("same_voice_as") == source_id:
+        target["same_voice_as"] = ""
+    root = target.get("same_voice_as") or target_id
+    linked_root = next(group for group in surviving if group["id"] == root)
+    for group in surviving:
+        if group.get("same_voice_as") == source_id:
+            group["same_voice_as"] = ("" if any(linked_root.get(key) for key in
+                ("name","confirmed","person_id","not_main","portrait")) else root)
     if source.get("portrait") and target.get("portrait") and (
             source["portrait"] != target["portrait"] or source["name"] != target["name"]):
         target["portrait_confirmed"] = False

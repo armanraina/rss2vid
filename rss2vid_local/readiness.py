@@ -70,6 +70,28 @@ def _speech_spans(job):
     return by_id
 
 
+def editorial_non_main(job):
+    cues = sorted(job.get("cues", []), key=lambda cue:cue["start_us"])
+    start, segments = None, []
+    for cue in cues:
+        text = cue.get("text", "").strip()
+        if re.search(r"\bwe (?:do )?need to take an? (?:ad|commercial) break\b", text, re.I):
+            start = cue["end_us"]
+        elif start is not None and cue["start_us"]-start < 45_000_000 and re.search(
+                r"\btake a (?:quick|short) break\b", text, re.I):
+            start = cue["end_us"]
+        elif start is not None and re.match(r"^(?:and )?(?:we['’]re|we are|welcome) back\b", text, re.I):
+            if 0 < cue["start_us"]-start <= 360_000_000:
+                segments.append((start, cue["start_us"]))
+            start = None
+    if not segments:
+        return set()
+    covered = _union(segments)
+    ends = [end for _,end in covered]
+    return {identity for identity,spans in _speech_spans(job).items()
+            if identity and spans and not list(_uncovered(spans, covered, ends))}
+
+
 def unclustered_spans(job):
     return _union(_speech_spans(job).get("", []))
 
@@ -84,12 +106,27 @@ def review_passages(spans):
     return passages
 
 
+def guest_root(groups, identity):
+    group = groups.get(identity, {})
+    target = group.get("same_voice_as", "")
+    root = groups.get(target, {})
+    protected = ("name", "confirmed", "person_id", "not_main", "portrait")
+    if (target and target != identity and root and not root.get("same_voice_as") and
+            not any(group.get(key) or root.get(key) for key in protected)):
+        return target
+    return ""
+
+
 def speaker_readiness(job):
     """Resolve only confirmed photos or explicit photo-less editorial exclusions."""
     duration = max(0, int(job.get("duration_us", 0)))
     threshold = max(6_000_000, min(30_000_000, duration // 20))
     groups = {g["id"]: g for g in job.get("speakers", [])}
     by_id = _speech_spans(job)
+    for identity in list(by_id):
+        target = guest_root(groups, identity)
+        if target:
+            by_id.setdefault(target, []).extend(by_id.pop(identity))
     unresolved = []
     for identity, spans in by_id.items():
         total = sum(end - start for start, end in _union(spans))

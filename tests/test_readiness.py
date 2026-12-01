@@ -81,6 +81,42 @@ def test_photo_never_hides_unconfirmed_name_with_stale_not_main():
     assert not speaker_readiness(value)["ready"]
 
 
+def test_same_voice_guest_fragments_are_one_review_item_without_becoming_an_identity():
+    value = recording()
+    group(value, "guest")
+    group(value, "fragment", same_voice_as="guest")
+    turn(value, "guest", 0, 100)
+    turn(value, "fragment", 100, 140)
+    state = speaker_readiness(value)
+    assert [(item["speaker_id"],item["total_us"]) for item in state["unresolved"]] == [
+        ("guest",140_000_000)]
+    assert not value["speakers"][0]["confirmed"]
+
+
+def test_malformed_legacy_guest_links_never_hide_substantial_voices():
+    value = recording()
+    group(value,"a",same_voice_as="b")
+    group(value,"b",same_voice_as="a")
+    turn(value,"a",0,100)
+    turn(value,"b",100,200)
+    assert len(speaker_readiness(value)["unresolved"]) == 2
+
+
+def test_break_classification_requires_a_bounded_return_and_excludes_straddling_groups():
+    from rss2vid_local.readiness import editorial_non_main
+    value = recording()
+    group(value,"inside")
+    group(value,"straddles")
+    turn(value,"inside",20,40)
+    turn(value,"straddles",0,60)
+    value["cues"] = [{"start_us":0,"end_us":10_000_000,"text":"We need to take an ad break."}]
+    assert editorial_non_main(value) == set()
+    value["cues"].append({"start_us":50_000_000,"end_us":51_000_000,"text":"And we're back."})
+    assert editorial_non_main(value) == {"inside"}
+    value["cues"][-1]["start_us"] = 400_000_000
+    assert editorial_non_main(value) == set()
+
+
 def test_already_mapped_overlapping_speech_duplicate_captions_and_silence_leave_no_false_blocker():
     value=recording(600_000_000)
     for index in range(8):

@@ -65,6 +65,38 @@ def test_dangling_and_duplicate_groups_are_rejected(grouped):
         store.edit(job["id"], job["revision"], {"speakers": groups})
 
 
+@pytest.mark.parametrize("target", [A, "c"*32])
+def test_guest_links_require_another_existing_root(grouped, target):
+    store, job = grouped
+    groups = copy.deepcopy(job["speakers"])
+    groups[0]["same_voice_as"] = target
+    with pytest.raises(ValueError, match="voice"):
+        store.edit(job["id"], 0, {"speakers":groups})
+
+
+def test_guest_links_cannot_cycle_or_hide_an_identity(grouped):
+    store, job = grouped
+    groups = copy.deepcopy(job["speakers"])
+    groups[0]["same_voice_as"] = B
+    groups[1]["same_voice_as"] = A
+    with pytest.raises(ValueError, match="voice"):
+        store.edit(job["id"], 0, {"speakers":groups})
+    groups[1].update(same_voice_as="",name="Human",confirmed=True)
+    with pytest.raises(ValueError, match="voice"):
+        store.edit(job["id"], 0, {"speakers":groups})
+
+
+def test_merging_guest_root_retargets_fragments_without_chains(grouped):
+    from rss2vid_local.speakers import merge_groups
+    store, job = grouped
+    third = {"id":"c"*32,"label":"Speaker 3","same_voice_as":A}
+    job = store.edit(job["id"],0,{"speakers":[*job["speakers"],third]})
+    merged = store.edit(job["id"],job["revision"],merge_groups(job,A,B))
+    assert merged["speakers"][-1]["same_voice_as"] == B
+    merged = store.edit(job["id"],merged["revision"],merge_groups(merged,B,third["id"]))
+    assert merged["speakers"][0]["same_voice_as"] == ""
+
+
 def test_new_group_supports_correction_without_invalidating_unaffected_outputs(grouped):
     from rss2vid_local.speakers import reassign_turn
     store, job = grouped

@@ -140,6 +140,8 @@ Opening does not regenerate them or replace manual, edited or skipped clips.
 Use **Keep / Trim / Skip** or **Pick from script**, play the actual vertical preview,
 then render, review and export that exact Reel independently. **Reels to review** spans
 saved episodes. A full-video approval/export never approves or includes its Reels.
+Script selections show the seconds still needed below 15 seconds, or the excess above
+90 seconds, before **Keep selection as reel** becomes available.
 There is **no Instagram connection or posting**.
 
 **People:** Reusable portraits and recurring-host preferences belong to the podcast.
@@ -197,11 +199,20 @@ and the same winning person in every window. These are acoustic comparisons, not
 identity probabilities. A single available person's reference retains the stricter
 .88 mean/.82 window gates rather than inventing a margin against a missing voice.
 Clear same-show host matches apply the saved name and photo without another
-Listen/confirm step. Known guest references still compete but never become automatic
-host assignments; weak, close, mixed or insufficient speech stays held for review.
-Policy upgrades reconsider cached abstentions once without re-decoding unchanged
-speech previously found insufficient. Corrections, exclusions and upload review remain
-independent of recognition.
+Listen/confirm step. Saved former guests compete but cannot be assigned automatically
+unless already confirmed in this episode. Confirmed episode people also provide local
+comparison evidence; no guest is enrolled as a reusable host.
+The largest substantial unfamiliar voice becomes **Likely guest**. Clearly matching
+fragments join it as one reversible name/photo decision, without inventing an identity.
+Short groups with no close voice default to **Not a main speaker**, outside review
+counts and graphics. A bounded announced break can support that default, but never
+overrides a clear known-voice match or a near tie; competing or mixed voices stay for
+review. **Review separately** and **Review as speaker** undo these defaults.
+Policy upgrades reconsider cached abstentions once. Query-only comparisons can pool
+bounded disjoint clean turns into two to three windows when no long clean turn exists;
+reference enrollment retains its stricter clean-window requirements. Previously
+insufficient short-turn evidence gets one bounded retry, not a loop on every open.
+Corrections, exclusions and upload review remain independent of recognition.
 Reuse retains its explanation and correction/undo actions; names, frequency and
 anonymous group IDs are never attendance evidence. Forgetting an example pauses
 that host's learning until explicitly restored in **Edit**. Disabling recognition

@@ -110,7 +110,7 @@ def test_existing_episode_comparison_uses_current_cache_and_deduplicates_task_an
     assigned = store.get(current["id"])
     assert assigned["speakers"][0]["person_id"] == host["id"]
     assert not assigned["speakers"][1]["person_id"]
-    assert calls == [{"group_ids":["d"*32]}]
+    assert calls == [{"group_ids":["d"*32],"pool_short":True}]
     assert voices.queue_host_comparison(store, assigned["id"], assigned["revision"])["status"] == "complete"
     assert len(store.tasks(current["id"])) == 1
 

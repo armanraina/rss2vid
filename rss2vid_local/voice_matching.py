@@ -14,7 +14,7 @@ MODEL = MODEL_HASHES["embedding.onnx"]
 MIN_SCORE, MIN_MARGIN, MIN_WINDOW_SCORE = .68, .15, .60
 AUTO_SCORE, AUTO_MARGIN, AUTO_WINDOW_SCORE = .48, .20, .35
 AUTO_SINGLE_THRESHOLDS = (.88, .22, .82)
-AUTO_POLICY = "relative-host-v1"
+AUTO_POLICY = "relative-episode-v2"
 MAX_COMPARISON_GROUPS = 32
 
 
@@ -52,12 +52,12 @@ def _stable_reference(data):
                for left in vectors for right in vectors)
 
 
-def best_match(query, references, *, automatic=False):
+def voice_scores(query, references):
     if not _valid_evidence(query):
-        return None
+        return {}
     vectors = [_normal(v) for v in query.get("vectors", [])]
     if query.get("model") != MODEL or query.get("seconds", 0) < 6 or len(vectors) < 2:
-        return None
+        return {}
     by_person = {}
     for ref in references:
         if ref.get("model", MODEL) != MODEL:
@@ -75,6 +75,12 @@ def best_match(query, references, *, automatic=False):
     for person_id, examples in by_person.items():
         scores[person_id] = [max(sum(a*b for a,b in zip(vector, example)) for example in examples
                                 if len(example) == len(vector)) for vector in vectors]
+    return scores
+
+
+def best_match(query, references, *, automatic=False):
+    scores = voice_scores(query, references)
+    vectors = query.get("vectors", []) if scores else []
     ranking = sorted(scores, key=lambda person: -sum(scores[person])/len(vectors))
     if not ranking:
         return None
@@ -92,6 +98,63 @@ def best_match(query, references, *, automatic=False):
     return {"person_id":best, "similarity":round(score, 3), "margin":round(score-runner_up, 3)}
 
 
+def episode_decisions(job, samples, references):
+    from .readiness import _speech_spans, _union, editorial_non_main
+    spans = _speech_spans(job)
+    totals = {identity:sum(b-a for a,b in _union(items)) for identity,items in spans.items()}
+    groups = {g["id"]:g for g in job.get("speakers", [])}
+    corrected = {g["id"] for entry in job.get("history", []) for g in entry.get("speakers", [])
+                 if g.get("person_id")}
+    eligible = {identity:g for identity,g in groups.items()
+                if not any(g.get(key) for key in ("person_id", "confirmed", "not_main", "same_voice_as"))
+                and identity not in job.get("host_reuse", {}).get("assignments", {})
+                and identity not in corrected}
+    refs = list(references)
+    assignable = {r["person_id"] for r in refs if r.get("recurring_host", True)}
+    for identity, group in groups.items():
+        if group.get("person_id") and group.get("confirmed") and _valid_evidence(samples.get(identity)):
+            refs.append({**samples[identity], "person_id":group["person_id"]})
+            assignable.add(group["person_id"])
+    excluded = editorial_non_main(job)
+    initial = {identity:best_match(samples.get(identity), refs, automatic=True) for identity in eligible}
+    threshold = max(6_000_000, min(30_000_000, job.get("duration_us", 0)//20))
+    possible = [identity for identity in eligible if identity not in excluded and not initial[identity]
+                and totals.get(identity, 0) >= threshold and _valid_evidence(samples.get(identity))
+                and max((sum(values)/len(values) for values in
+                         voice_scores(samples[identity], refs).values()), default=0) < AUTO_SCORE]
+    guest = max(possible, key=lambda identity:totals[identity], default="")
+    if guest:
+        refs.append({**samples[guest], "person_id":"guest:"+guest})
+    decisions = {}
+    for identity in eligible:
+        if identity == guest:
+            continue
+        match = best_match(samples.get(identity), refs, automatic=True)
+        if match:
+            if match["person_id"].startswith("guest:"):
+                decisions[identity] = {**match, "kind":"guest", "person_id":"",
+                    "target_speaker_id":guest, "reason":"Clear acoustic match to the same episode's likely guest voice; identity is still unconfirmed."}
+            elif match["person_id"] in assignable:
+                decisions[identity] = {**match, "kind":"person",
+                    "reason":"Clear acoustic advantage over the other known episode voices."}
+            else:
+                decisions[identity] = {"kind":"review", "person_id":"",
+                    "reason":"A saved guest voice may match; confirm their presence in this episode."}
+        else:
+            scores = voice_scores(samples.get(identity), refs)
+            strongest = max((sum(values)/len(values) for values in scores.values()), default=None)
+            if identity in excluded and (strongest is None or strongest < .35):
+                decisions[identity] = {"kind":"other", "person_id":"",
+                    "reason":"Inside an announced break; no clear or competing known voice match."}
+                continue
+            other = strongest is not None and strongest < .35 and totals.get(identity, 0) <= 90_000_000
+            decisions[identity] = {"kind":"other" if other else "review", "person_id":"",
+                "similarity":round(strongest, 3) if strongest is not None else None,
+                "reason":"No close acoustic match to a known voice; short audio defaults to not a main speaker."
+                         if other else "Competing voices or insufficient clean evidence; keep for review."}
+    return {"guest_id":guest, "decisions":decisions}
+
+
 def fingerprint(job, speaker_id):
     # Labels, confirmation flags, and turn IDs do not change the sampled audio.
     spans = [[t["speaker_id"], t["start_us"], t["end_us"]] for t in job.get("speaker_turns", [])]
@@ -103,7 +166,7 @@ def _fingerprint_matches(value, job, speaker_id):
     return value in (fingerprint(job, speaker_id), legacy)
 
 
-def voice_windows(job, speaker_id):
+def _clean_voice_spans(job, speaker_id, minimum=3_000_000):
     turns = job.get("speaker_turns", [])
     intervals = []
     for turn in turns:
@@ -118,8 +181,13 @@ def voice_windows(job, speaker_id):
         for a,b in clean:
             begin = a + (150_000 if a > 0 else 0)
             end = b - (150_000 if b != job.get("duration_us",0) else 0)
-            if end-begin >= 3_000_000:
+            if end-begin >= minimum:
                 intervals.append((begin,end))
+    return intervals
+
+
+def voice_windows(job, speaker_id):
+    intervals = _clean_voice_spans(job, speaker_id)
     selected = []
     for a,b in sorted(intervals, key=lambda span: -(span[1]-span[0])):
         count = min(3-len(selected), (b-a)//3_000_000)
@@ -134,6 +202,30 @@ def voice_windows(job, speaker_id):
         if len(selected) == 3:
             break
     return sorted(selected) if len(selected) >= 2 else []
+
+
+def pooled_voice_windows(job, speaker_id):
+    from .readiness import _union
+    spans = sorted(_union(_clean_voice_spans(job, speaker_id, 350_000)),
+                   key=lambda span:-(span[1]-span[0]))[:24]
+    total = min(18_000_000, sum(b-a for a,b in spans))
+    count = min(3, total//3_000_000)
+    if count < 2:
+        return []
+    length = total//count
+    windows, current, remaining = [], [], length
+    for start, end in spans:
+        while start < end and len(windows) < count:
+            stop = min(end, start+remaining)
+            current.append((start, stop))
+            remaining -= stop-start
+            start = stop
+            if not remaining:
+                windows.append(current)
+                current, remaining = [], length
+        if len(windows) == count:
+            break
+    return windows
 
 
 def cache_evidence(store, job, speaker_id, evidence):
@@ -340,7 +432,7 @@ def _comparison_plan(job, usable, queries):
     for group in job.get("speakers", []):
         identity = group["id"]
         # A previous mapping (including a deliberate undo) must never be refilled.
-        if (group.get("person_id") or group.get("confirmed") or group.get("not_main")
+        if (group.get("person_id") or group.get("confirmed") or group.get("not_main") or group.get("same_voice_as")
                 or identity in state.get("assignments", {})
                 or any(g.get("person_id") for h in job.get("history", []) for g in h.get("speakers", [])
                        if g["id"] == identity)):
@@ -349,9 +441,11 @@ def _comparison_plan(job, usable, queries):
         row = cached.get(identity)
         fresh = bool(row and _fingerprint_matches(row["fingerprint"], job, identity)
                      and _valid_evidence(json.loads(row["data"])))
-        if state.get("attempted", {}).get(identity) == key and (
-                state.get("policies", {}).get(identity) == AUTO_POLICY or not fresh):
-            continue
+        if state.get("attempted", {}).get(identity) == key:
+            policy = state.get("policies", {}).get(identity)
+            if policy == AUTO_POLICY or not fresh and (
+                    policy != "relative-host-v1" or not pooled_voice_windows(job, identity)):
+                continue
         pending.append((identity, key, fresh))
     return pending[:MAX_COMPARISON_GROUPS]
 
@@ -375,7 +469,7 @@ def describe(store, job):
                                     "recurring_host":person.get("recurring_host",False)})
     assignments = job.get("host_reuse", {}).get("assignments", {})
     mapped = [{**assignments[g["id"]], "speaker_id":g["id"]} for g in job.get("speakers", [])
-              if g["id"] in assignments and g.get("person_id") == assignments[g["id"]]["person_id"]
+              if g["id"] in assignments and g.get("person_id") == assignments[g["id"]].get("person_id")
               and g.get("portrait_confirmed") and g.get("confirmed")]
     hosts_available = any(people[r["person_id"]].get("recurring_host") for r in usable)
     pending = _comparison_plan(job, usable, queries) if hosts_available else []
@@ -385,9 +479,12 @@ def describe(store, job):
                           "ORDER BY created DESC LIMIT 1", (job["id"],)).fetchone()
         from .host_followup import status
         followup = status(store, db, job, profile, usable, pending, task)
+    defaults = [{**assignments[g["id"]], "speaker_id":g["id"]} for g in job.get("speakers", [])
+                if g["id"] in assignments and (g.get("not_main") or g.get("same_voice_as"))]
     return {"enabled":bool(profile.get("voice_matching_enabled")),
             "auto_reuse_hosts_enabled":bool(profile.get("auto_reuse_hosts_enabled", False)),
-            "mapped_groups":mapped, "references":references,
+            "mapped_groups":mapped, "references":references, "defaults":defaults,
+            "likely_guest_id":job.get("host_reuse", {}).get("guest_id", ""),
             "suggestions":suggestions, "cached_groups":len(queries),
             "comparison":{"eligible_groups":len(pending), "references_ready":hosts_available,
                           "automatic_followup":followup,
@@ -813,22 +910,20 @@ def _complete_host_comparison(store, job, profile, plan, progress):
     pending = {identity for identity, _, _ in plan}
     missing = [identity for identity, _, fresh in plan if not fresh]
     if missing:
-        analyze(store, store.get(job["id"]), progress, group_ids=missing)
+        analyze(store, store.get(job["id"]), progress, group_ids=missing, pool_short=True)
     current = store.get(job["id"])
     if current["revision"] != job["revision"]:
         raise Conflict("Episode changed during recurring-host comparison; manual edits were preserved")
     _, usable, queries, people = _reference_state(store, current, profile)
-    candidates = {}
-    for row in queries:
-        identity = row["speaker_id"]
-        if identity not in pending or not _fingerprint_matches(row["fingerprint"], current, identity):
-            continue
-        match = best_match(json.loads(row["data"]), usable, automatic=True)
-        if match and people[match["person_id"]].get("recurring_host", False):
-            candidates[identity] = match
-    if not candidates:
-        return current
+    samples = {row["speaker_id"]:json.loads(row["data"]) for row in queries
+               if _fingerprint_matches(row["fingerprint"], current, row["speaker_id"])}
+    outcome = episode_decisions(current, samples, usable)
+    candidates = {identity:decision for identity,decision in outcome["decisions"].items()
+                  if identity in pending and decision["kind"] != "review"
+                  and (decision["kind"] != "person" or decision["person_id"] in people)}
     for match in candidates.values():
+        if match["kind"] != "person":
+            continue
         person = people[match["person_id"]]
         _copy_asset(profile_dir(store, profile["feed"]) / "assets",
                     store.job_dir(job["id"]) / "assets", person["portrait"])
@@ -858,35 +953,46 @@ def _complete_host_comparison(store, job, profile, plan, progress):
                 raise Conflict("Voice references changed during recurring-host comparison")
         import copy
         previous_cues = copy.deepcopy(latest["cues"])
-        latest["history"].append({"speaker_revision":latest["revision"], "cues":previous_cues,
+        if candidates:
+            latest["history"].append({"speaker_revision":latest["revision"], "cues":previous_cues,
                                   "speakers":copy.deepcopy(latest["speakers"]),
                                   "speaker_turns":copy.deepcopy(latest.get("speaker_turns", []))})
+        latest["host_reuse"]["guest_id"] = outcome["guest_id"]
         for group in latest["speakers"]:
             match = candidates.get(group["id"])
             if not match:
                 continue
-            person = people[match["person_id"]]
-            group.update(person_id=person["id"], name=person["name"], confirmed=True,
+            if match["kind"] == "person":
+                person = people[match["person_id"]]
+                group.update(person_id=person["id"], name=person["name"], confirmed=True,
                          portrait=person["portrait"], portrait_confirmed=True, crop=person["crop"], not_main=False)
+            elif match["kind"] == "guest":
+                group["same_voice_as"] = match["target_speaker_id"]
+            else:
+                group["not_main"] = True
             latest["host_reuse"]["assignments"][group["id"]] = {
-                **match, "method":"authorized_local_recurring_host", "model":MODEL, "policy":AUTO_POLICY,
-                "reference_ids":[r["reference_id"] for r in usable if r["person_id"] == person["id"]],
+                **match, "method":("authorized_local_recurring_host" if match["kind"]=="person" and
+                                  people[match["person_id"]].get("recurring_host") else "authorized_local_episode_voice"),
+                "model":MODEL, "policy":AUTO_POLICY,
+                "reference_ids":[r["reference_id"] for r in usable if r["person_id"] == match["person_id"]],
                 "fingerprint":fingerprint(latest, group["id"]), "profile_revision":profile["revision"],
-                "reason":"A clear advantage over other saved voices across clean current local audio windows "
-                         "and authorized same-show references; recurring-host reuse enabled."}
+                "reason":match["reason"]}
         resolve_speakers(latest)
         if latest["cues"] != previous_cues:
             latest["transcript_revision"] += 1
         latest["visual"] = {**latest.get("visual", {}), "featured":featured_people(latest, list(candidates))}
-        latest["revision"] += 1
+        if candidates:
+            latest["revision"] += 1
         db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(latest), job["id"]))
     return store.get(job["id"])
 
 
-def extract_evidence(store, job, speaker_id, extractor):
+def extract_evidence(store, job, speaker_id, extractor, *, pool_short=False, scratch=None):
     import numpy as np
     from .media import command
-    windows = voice_windows(job,speaker_id)
+    windows = [[span] for span in voice_windows(job,speaker_id)]
+    if not windows and pool_short:
+        windows = pooled_voice_windows(job, speaker_id)
     if not windows:
         raise InsufficientVoice("Need at least six seconds in two clean, non-overlapping voice windows")
     vectors, blocks = [], []
@@ -894,14 +1000,17 @@ def extract_evidence(store, job, speaker_id, extractor):
     source = directory / job["source"]
     if source.resolve().parent != directory or not source.is_file() or file_hash(source) != job["source_hash"]:
         raise ValueError("Original source missing or changed; voice reference refused")
-    with tempfile.TemporaryDirectory(prefix="voice-",dir=directory) as temporary:
-        for start,end in windows:
-            path = Path(temporary)/"window.wav"
-            command(["ffmpeg","-nostdin","-v","error","-y","-ss",str(start/1e6),"-i",str(source),
+    with tempfile.TemporaryDirectory(prefix="voice-",dir=scratch or directory) as temporary:
+        for window in windows:
+            parts = []
+            for start,end in window:
+                path = Path(temporary)/"window.wav"
+                command(["ffmpeg","-nostdin","-v","error","-y","-ss",str(start/1e6),"-i",str(source),
                      "-t",str((end-start)/1e6),"-vn","-ac","1","-ar","16000","-c:a","pcm_s16le",str(path)],
                     timeout=90,guard_path=directory)
-            with wave.open(str(path)) as audio:
-                samples = np.frombuffer(audio.readframes(audio.getnframes()),dtype="<i2").astype(np.float32)/32768
+                with wave.open(str(path)) as audio:
+                    parts.append(np.frombuffer(audio.readframes(audio.getnframes()),dtype="<i2").astype(np.float32)/32768)
+            samples = np.concatenate(parts)
             if float(np.sqrt(np.mean(samples**2))) < .0001:
                 raise InsufficientVoice("Voice window is near-silent; no usable reference was saved")
             stream = extractor.create_stream()
@@ -916,12 +1025,12 @@ def extract_evidence(store, job, speaker_id, extractor):
     pooled.input_finished()
     if not extractor.is_ready(pooled):
         raise InsufficientVoice("Local model could not build a stable pooled reference")
-    return {"model":MODEL, "seconds":sum((b-a)/1e6 for a,b in windows), "vectors":vectors,
+    return {"model":MODEL, "seconds":sum((b-a)/1e6 for window in windows for a,b in window), "vectors":vectors,
             "prototype":list(extractor.compute(pooled))}
 
 
 def analyze(store, job, progress, *, speaker_id=None, consent=False, group_ids=None, profile_revision=None,
-            automatic_host_capture=False):
+            automatic_host_capture=False, pool_short=False):
     import sherpa_onnx
     from .speakers import local_models
     from .profiles import get_show_profile
@@ -941,7 +1050,7 @@ def analyze(store, job, progress, *, speaker_id=None, consent=False, group_ids=N
     for index,group in enumerate(groups):
         progress(index/max(1,len(groups)),f"Comparing {group['label']} locally; no identity is being assigned")
         try:
-            data = extract_evidence(store,job,group["id"],extractor)
+            data = extract_evidence(store,job,group["id"],extractor,pool_short=pool_short and speaker_id is None)
         except InsufficientVoice:
             if speaker_id:
                 raise

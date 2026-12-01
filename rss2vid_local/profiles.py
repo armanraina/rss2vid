@@ -206,19 +206,25 @@ def assign_person(store, job_id: str, revision: int, speaker_id: str, person_id:
         raise ValueError("Detected voice no longer exists; reload before mapping")
     _copy_asset(profile_dir(store, profile["feed"]) / "assets",
                 store.job_dir(job_id) / "assets", person["portrait"])
+    root = next(group for group in job["speakers"] if group["id"] == speaker_id)
+    members = {speaker_id} | {group["id"] for group in job["speakers"]
+                              if not root.get("person_id") and group.get("same_voice_as") == speaker_id
+                              and not group.get("person_id") and not group.get("confirmed")}
     groups = [{**group, "person_id": person_id, "name": person["name"], "confirmed": True,
-               "portrait": person["portrait"], "portrait_confirmed": True, "crop": person["crop"], "not_main": False}
-              if group["id"] == speaker_id else group for group in job["speakers"]]
+               "portrait": person["portrait"], "portrait_confirmed": True, "crop": person["crop"],
+               "not_main": False, "same_voice_as": ""}
+              if group["id"] in members else group for group in job["speakers"]]
     visual = _retarget_selection(job,groups,speaker_id)
     from .visuals import featured_people
     visual["featured"] = featured_people({**job, "speakers": groups, "visual": visual}, [speaker_id])
     import copy
     from .voice_matching import fingerprint, request_host_capture
     reuse = copy.deepcopy(job.get("host_reuse", {}))
-    reuse.setdefault("human_confirmations", {})[speaker_id] = {
-        "person_id":person_id, "fingerprint":fingerprint(job, speaker_id)}
+    for identity in members:
+        reuse.setdefault("human_confirmations", {})[identity] = {
+            "person_id":person_id, "fingerprint":fingerprint(job, identity)}
     saved = store.edit(job_id, revision, {"speakers": groups, "visual": visual, "host_reuse":reuse},
-                       confirmed_portraits={speaker_id})
+                       confirmed_portraits=members)
     request_host_capture(store, saved, speaker_id, person_id)
     return store.get(job_id)
 
@@ -238,7 +244,7 @@ def replace_assignment(store, job_id, revision, speaker_id, *, undo=False):
     current = next((g for g in job.get("speakers", []) if g["id"] == speaker_id), None)
     if not current:
         raise ValueError("Detected voice no longer exists; reload before mapping")
-    replacement = {**current, "person_id": "", "portrait": "", "portrait_confirmed": False}
+    replacement = {**current, "person_id": "", "portrait": "", "portrait_confirmed": False, "same_voice_as": ""}
     if undo:
         previous = previous_assignment(job, speaker_id)
         if previous is None:

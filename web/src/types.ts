@@ -7,6 +7,7 @@ export interface Crop {x:number;y:number;zoom:number}
 export interface Speaker {
   id:string;label:string;name:string;confirmed:boolean;portrait?:string;portrait_confirmed?:boolean;crop?:Crop;
   not_main?:boolean;
+  same_voice_as?:string;
   person_id?:string;
 }
 export const hasConfirmedPhoto=(speaker?:Speaker)=>!!(speaker?.name && speaker.confirmed &&
@@ -38,6 +39,8 @@ export interface VoiceMatching {
   suggestions:{person_id:string;speaker_id:string;name:string;similarity:number;margin:number;recurring_host:boolean}[];
   auto_reuse_hosts_enabled?:boolean;
   mapped_groups?:{speaker_id:string;person_id:string;reason:string;similarity:number}[];
+  likely_guest_id?:string;
+  defaults?:{speaker_id:string;kind:string;reason:string}[];
 }
 export interface Episode {
   feed: string; guid: string; title: string; show: string; description: string;

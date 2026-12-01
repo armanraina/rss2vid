@@ -160,7 +160,7 @@ def _job_state(store, db, job_id, make, summary=False, job=None):
         if summary:
             # A saved file is not proof of a current approved render. The opened
             # episode and transfer preflight still perform the exact version check.
-            return set_state("review", "Saved video; check its current version in the episode",
+            return set_state("review", "A full video is saved. Opening review checks it against your latest edits.",
                              artifact_id=artifacts[0]["id"], version_check_required=True)
         try:
             key = digest(snapshot(job, "episode", False))

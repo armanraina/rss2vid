@@ -110,7 +110,7 @@ try {
     await expect(matched).toHaveCount(1);
     await matched.getByLabel("Person for Speaker 7",{exact:true}).selectOption("");
     await expect(voices.getByText("Speaker 7",{exact:true})).not.toBeVisible();
-    await voices.getByText("Other voices (1)",{exact:true}).click();
+    await voices.getByText("Other audio and brief fragments (1)",{exact:true}).click();
     await voices.getByRole("button",{name:"Undo last assignment for Speaker 7",exact:true}).click();
     await expect(matched).toHaveCount(1);
     await matched.getByText("Portrait crop",{exact:true}).click();
@@ -133,10 +133,10 @@ try {
     await expect(page.getByRole("complementary",{name:"Next episode action",exact:true})).toHaveCount(0);
     await expect(voices.getByRole("button",{name:"Listen to Speaker 2",exact:true})).toBeVisible();
     await expect(voices.getByRole("button",{name:`Assign ${person.name} to Speaker 2`,exact:true})).toBeVisible();
-    await expect(voices.getByRole("button",{name:"Mark not a main speaker",exact:true})).toBeVisible();
+    await expect(voices.getByRole("button",{name:"Ad, clip or other audio",exact:true})).toBeVisible();
     await expect(voices.getByText("Speaker 10",{exact:true})).not.toBeVisible();
     await voices.screenshot({path:path.join(output,"held-guest.png")});
-    await voices.getByRole("button",{name:"Mark not a main speaker",exact:true}).click();
+    await voices.getByRole("button",{name:"Ad, clip or other audio",exact:true}).click();
     await expect(page.getByRole("heading",{name:"Ready to publish",exact:true})).toBeVisible();
     expect(state.speakers[0].person_id).toBe(person.id);
     expect(state.speakers[1].not_main).toBe(true);
