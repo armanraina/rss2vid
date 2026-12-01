@@ -1,0 +1,198 @@
+import {lazy,Suspense,useEffect,useRef,useState} from "react";
+import {api,Artifact,Job,post,SpeakerSummary,Status,time} from "./types";
+import {useJobEditor} from "./useJobEditor";
+import {Destination,errorText,Production} from "./libraryTypes";
+import PreviewFirst from "./PreviewFirst";
+import YouTubePanel from "./YouTubePanel";
+
+const ReelsPanel=lazy(()=>import("./ReelsPanel"));
+const ProductionSettings=lazy(()=>import("./ProductionSettings"));
+type Readiness={ready:boolean;unresolved:{speaker_id:string;label:string;reason:string}[];reasons:string[]};
+type CurrentJob=Job&{speaker_readiness?:Readiness};
+
+export default function EpisodeWorkspace({id,status,initialOutput="episode",clipId,onBack}:{
+  id:string;status?:Status;initialOutput?:"episode"|"reels";clipId?:string;onBack:()=>void;
+}) {
+  const [error,setError]=useState(""),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
+  const [output,setOutput]=useState(initialOutput),[review,setReview]=useState(false),[adjust,setAdjust]=useState(false);
+  const [watched,setWatched]=useState<string[]>([]),[history,setHistory]=useState(false),[publish,setPublish]=useState(false);
+  const [rights,setRights]=useState(false),[models,setModels]=useState(false),[destination,setDestination]=useState<Destination|null>(null);
+  const [download,setDownload]=useState("");
+  const editor=useJobEditor(setError),job=editor.job as CurrentJob|undefined;
+  const audio=useRef<HTMLAudioElement>(null),auditionEnd=useRef(0);
+  const live=useRef(true);
+  async function action(work:()=>Promise<void>){setBusy(true);setError("");setNotice("");
+    try{await work();}catch(error){setError(errorText(error));}finally{setBusy(false);}}
+  async function refresh() {
+    const current=await api<CurrentJob>(`/jobs/${id}?editor=true`);
+    if(live.current&&!editor.dirtyRef.current)editor.receive(current);
+  }
+  useEffect(()=>{
+    live.current=true;let stopped=false,timer:ReturnType<typeof setTimeout>;
+    async function open(){
+      try{
+        const saved=await api<CurrentJob>(`/jobs/${id}?editor=true`);
+        if(stopped)return;
+        const loaded=editor.load(saved);
+        if(!loaded)return;
+        if(!editor.dirtyRef.current&&loaded.workflow?.auto_preview)
+          editor.receive(await post<Job>(`/jobs/${id}/preview`,{revision:loaded.revision}));
+        const settings=await api<Production>(`/library/settings?scope=show&feed=${encodeURIComponent(saved.episode.feed)}`);
+        if(!stopped)setDestination(settings.destination||null);
+      }catch(error){if(!stopped)setError(errorText(error));}
+      finally{if(!stopped)timer=setTimeout(poll,2500);}
+    }
+    async function poll(){
+      try{await refresh();}catch(error){if(!stopped)setError(errorText(error));}
+      finally{if(!stopped)timer=setTimeout(poll,2500);}
+    }
+    void open();
+    return()=>{stopped=true;live.current=false;clearTimeout(timer);audio.current?.pause();};
+  },[id]);
+  useEffect(()=>{if(output==="reels"&&clipId&&job)requestAnimationFrame(()=>{
+    document.getElementById(`reel-${clipId}`)?.scrollIntoView({block:"start"});
+  });},[output,clipId,job?.id]);
+  const active=job?.tasks?.find(task=>["queued","running"].includes(task.status));
+  const editable=!active||active.kind==="render"||active.kind==="workflow"&&["preview","ready","held"].includes(job?.workflow?.phase||"");
+  const final=job?.artifacts?.find(artifact=>artifact.snapshot.output_id==="episode"&&!artifact.sample&&!artifact.stale);
+  const readiness=job?.speaker_readiness;
+  const held=readiness&&!readiness.ready;
+  async function renderFinal(){
+    const saved=await editor.flush();if(!saved)return;
+    await post(`/jobs/${id}/render`,{revision:saved.revision,audio_revision:saved.audio_settings.show_revision,
+      output_id:"episode",sample:false});setReview(true);await refresh();
+  }
+  async function resume(){
+    const saved=await editor.flush();if(!saved)return;
+    await post(`/jobs/${id}/workflow`,{revision:saved.revision,
+      rights_confirmed:rights||saved.show_profile?.rights_confirmed,model_consent:models});
+    await refresh();
+  }
+  async function decide(artifact:Artifact,decision:string){
+    await editor.flush();
+    await post(`/artifacts/${artifact.id}/decision`,{decision,note:"Reviewed in the episode workspace"});
+    await refresh();
+  }
+  async function exportFinal(){
+    if(!final)return;await editor.flush();
+    const result=await post<{directory:string;download_url:string}>(`/library/jobs/${id}/export`,{artifact_id:final.id});
+    setNotice(`Only this approved full episode exported locally: ${result.directory}`);setDownload(result.download_url);
+  }
+  function play(group:SpeakerSummary){
+    const sample=group.samples.find(sample=>!sample.overlap)||group.samples[0];
+    if(!audio.current||!sample)return;
+    audio.current.currentTime=sample.start_us/1e6;auditionEnd.current=sample.end_us/1e6;
+    void audio.current.play().catch(error=>setError(`Playback: ${errorText(error)}`));
+  }
+  if(!job)return <section className="panel"><button className="quiet" onClick={onBack}>Back to library</button>
+    {error?<p role="alert" className="error">{error}</p>:<p role="status">Opening this episode...</p>}
+    {error&&<button onClick={()=>location.reload()}>Reload episode</button>}</section>;
+  const canStart=!job.show_profile?.rights_confirmed&&!rights;
+  const needsPreparation=!job.source||!job.cues.length;
+  return <article className="episode-workspace">
+    <button className="quiet back-link" disabled={busy} onClick={()=>void action(async()=>{
+      await editor.flush();audio.current?.pause();onBack();
+    })}>Back to episode library</button>
+    <div className="section-heading"><div><p className="eyebrow">{job.episode.episode_header||"Publication date unavailable"}</p>
+      <h1>{job.title}</h1></div><span className="save-state" role="status">
+      {editor.saving?"Saving edits...":editor.failed?"Edits not saved":editor.dirty?"Unsaved edits":"Saved locally"}</span></div>
+    {error&&<p role="alert" className="error">{error}</p>}
+    {notice&&<p role="status" className="success">{notice}{download&&<> <a href={download} download>Download the reviewed MP4</a></>}</p>}
+    {editor.failed&&<div className="toolbar">
+      <button onClick={()=>void action(async()=>{await editor.flush();})}>Retry saving</button>
+      <button className="quiet" onClick={()=>{const file=new Blob([JSON.stringify(job,null,2)],{type:"application/json"});
+        const url=URL.createObjectURL(file),link=document.createElement("a");link.href=url;link.download="episode-draft.json";
+        link.click();URL.revokeObjectURL(url);}}>Download unsaved draft</button>
+      <button className="quiet" onClick={()=>void action(async()=>{
+        editor.load(await api<Job>(`/jobs/${id}?editor=true`),true);
+      })}>Discard browser draft and reload saved episode</button>
+    </div>}
+    <nav className="output-tabs" aria-label="Episode outputs">
+      <button aria-pressed={output==="episode"} onClick={()=>setOutput("episode")}>Full episode <small>YouTube / 16:9</small></button>
+      <button aria-pressed={output==="reels"} onClick={()=>setOutput("reels")}>Reels <small>Instagram / 9:16 export</small>
+        <span className="count">{job.clips.filter(clip=>!clip.rejected).length}</span></button>
+    </nav>
+    {output==="reels"?<Suspense fallback={<p role="status">Opening Reels...</p>}><ReelsPanel job={job} busy={busy}
+      action={action} flush={editor.flush} receive={editor.receive}/></Suspense>:<div className="workspace-grid">
+      <div>
+        {final&&review&&<section className="panel full-review"><h2>Review exact full video</h2>
+          <span className="badge">{final.decision==="approved"?"Approved exact version":"Awaiting your review"}</span>
+          <video key={final.id} controls preload="metadata" playsInline aria-label="Current full episode video"
+            src={`/api/artifacts/${final.id}/video.mp4`} poster={`/api/artifacts/${final.id}/preview.png`}/>
+          <p className="muted">Current encoded landscape file. Samples and Reels have independent review decisions.</p>
+          <a href={`/api/artifacts/${final.id}/captions.srt`} target="_blank" rel="noreferrer">Inspect final captions</a>
+        </section>}
+        <PreviewFirst job={job} status={status} busy={busy} editable={editable} outdated={editor.dirty||editor.saving}
+          managed hidePlayer={!!final&&review} change={editor.change} action={action} flush={editor.flush}
+          receive={editor.receive} play={play} renderFinal={()=>void action(renderFinal)} resume={()=>void action(resume)}
+          refreshPreview={()=>void action(async()=>{const saved=await editor.flush();if(saved)
+            editor.receive(await post<Job>(`/jobs/${id}/preview`,{revision:saved.revision}));})}/>
+        <audio ref={audio} preload="none" src={job.source?`/api/jobs/${id}/source`:undefined} controls aria-label="Listen to original episode"
+          onTimeUpdate={()=>{if(audio.current&&auditionEnd.current&&audio.current.currentTime>=auditionEnd.current){
+            audio.current.pause();auditionEnd.current=0;}}}/>
+      </div>
+      <aside className="episode-next panel" aria-label="Next episode action">
+        <p className="eyebrow">Full episode</p>
+        <h2>{active?active.kind==="youtube-upload"?"Transferring to YouTube":"Preparing locally":
+          held?"A voice needs your attention":final?.decision==="approved"?"Ready to publish":final?"Ready for your review":
+          needsPreparation?"Prepare your episode":"Your preview is ready"}</h2>
+        {active?<><progress max="1" value={active.progress}/><p role="status">{active.message||"Working locally..."}</p>
+          <button className="quiet" disabled={busy} onClick={()=>void action(async()=>{
+            await post(`/jobs/${id}/cancel`);await refresh();
+          })}>Stop current task</button></>:held?<>
+          <p>Only this episode is held. Other episodes keep going. Listen, match a saved person, add a photo,
+            or explicitly mark the voice not a main speaker.</p>
+          <ul>{readiness?.unresolved.map(group=><li key={group.speaker_id}>{group.label}: {group.reason}</li>)}</ul>
+          <button onClick={()=>document.querySelector(".minimal-voices")?.scrollIntoView({behavior:"smooth"})}>Resolve episode voices</button>
+          <button className="quiet" disabled={busy} onClick={()=>void action(async()=>{
+            await editor.flush();await renderFinal();
+          })}>Recheck and prepare full video</button>
+        </>:final?.decision==="approved"?<>
+          <p>This full version is approved. Nothing transfers automatically. Reels are not approved with it.</p>
+          {!!destination?.channel_id&&!publish&&<button disabled={busy} onClick={()=>setPublish(true)}>
+            Upload to {destination.channel_title}</button>}
+          <button className={destination?.channel_id?"quiet":""} disabled={busy} onClick={()=>void action(exportFinal)}>
+            Export full episode locally</button>
+          {!destination?.channel_id&&<p className="muted">No channel selected. Set a verified podcast destination in Settings to publish.</p>}
+          {publish&&<YouTubePanel key={final.id} artifact={final} beforeUpload={editor.flush} initialOpen
+            destination={destination} requireDestination/>}
+        </>:final?<>
+          {!review?<><p>Watch the current full video before approving it.</p>
+            <button disabled={busy} onClick={()=>setReview(true)}>Review full video</button></>:<>
+            <label className="check"><input type="checkbox" checked={watched.includes(final.id)}
+              onChange={event=>setWatched(event.target.checked?[final.id]:[])}/>
+              I watched this exact full video and checked captions, speakers and audio.</label>
+            <button disabled={busy||!watched.includes(final.id)||editor.dirty} onClick={()=>void action(()=>decide(final,"approved"))}>
+              Approve this full video</button>
+            <button className="quiet" disabled={busy} onClick={()=>void action(()=>decide(final,"rejected"))}>Reject this version</button>
+          </>}
+        </>:needsPreparation?<>
+          <p>Local transcription, voice grouping and an encoded preview. No account or media upload.</p>
+          {!job.show_profile?.rights_confirmed&&<label className="check"><input type="checkbox" checked={rights}
+            onChange={event=>setRights(event.target.checked)}/>I have permission to adapt this podcast and artwork.</label>}
+          {(!status?.model_ready||!status?.speaker_model_ready)&&<label className="check"><input type="checkbox" checked={models}
+            onChange={event=>setModels(event.target.checked)}/>Allow the one-time public speech/voice model download (about 550 MB).</label>}
+          <button disabled={busy||canStart} onClick={()=>void action(resume)}>Prepare locally</button>
+        </>:<><p>Check voices and words, then prepare the full landscape video for a separate review.</p>
+          <button disabled={busy||editor.failed} onClick={()=>void action(renderFinal)}>Prepare full video for review</button></>}
+        {final&&<button className="quiet" onClick={()=>setReview(!review)}>{review?"Back to current preview":"Watch full video"}</button>}
+        <hr/><button className="quiet" aria-expanded={adjust} onClick={()=>setAdjust(!adjust)}>Episode adjustments</button>
+        <p className="muted">Inherited podcast settings unless explicitly overridden. No fine-tuning is required for confirmed photos.</p>
+        <button className="quiet" aria-expanded={history} onClick={()=>setHistory(!history)}>Rendered version history</button>
+      </aside>
+    </div>}
+    {adjust&&<Suspense fallback={<p>Loading adjustments...</p>}><div className="panel">
+      <label>Episode title<input value={job.title} maxLength={200} disabled={!editable||busy}
+        onChange={event=>editor.change({title:event.target.value})}/></label>
+      <ProductionSettings scope="episode" feed={job.episode.feed} job={job} beforeSave={editor.flush} onChange={refresh}/>
+    </div></Suspense>}
+    {history&&<section className="panel"><h2>Preserved rendered history</h2>
+      <p className="muted">Older files remain unchanged. A saved approval does not make an old or stale file current.</p>
+      {job.artifacts?.map(artifact=><details key={artifact.id}><summary>{artifact.snapshot.output_id==="episode"?"Full episode":"Reel"}
+        {" · "}{artifact.sample?"Sample":artifact.decision}{" · "}{artifact.stale?"out of date":"current"}
+        {" · "}{time(artifact.snapshot.start_us)}–{time(artifact.snapshot.end_us)}</summary>
+        <a href={`/api/artifacts/${artifact.id}/video.mp4`} target="_blank" rel="noreferrer">Open this preserved video</a>
+      </details>)}
+    </section>}
+  </article>;
+}

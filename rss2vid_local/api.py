@@ -127,6 +127,10 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
     app.state.store = store
     from .youtube_routes import youtube_router
     app.include_router(youtube_router(store))
+    from .library_routes import library_router
+    app.include_router(library_router(store))
+    from .reels_routes import reels_router
+    app.include_router(reels_router(store))
 
     @app.middleware("http")
     async def boundary(request: Request, call_next):

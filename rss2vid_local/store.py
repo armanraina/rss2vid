@@ -52,16 +52,27 @@ class Store:
                 CREATE TABLE IF NOT EXISTS episode_aliases(
                     feed TEXT NOT NULL, kind TEXT NOT NULL, value TEXT NOT NULL, identity TEXT NOT NULL,
                     PRIMARY KEY(feed,kind,value,identity));
+                CREATE TABLE IF NOT EXISTS library_feeds(
+                    feed TEXT PRIMARY KEY, url TEXT NOT NULL, title TEXT NOT NULL,
+                    artwork TEXT NOT NULL, language TEXT NOT NULL, updated REAL NOT NULL, error TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS production_settings(
+                    scope TEXT NOT NULL, key TEXT NOT NULL, revision INTEGER NOT NULL, data TEXT NOT NULL,
+                    PRIMARY KEY(scope,key));
+                CREATE TABLE IF NOT EXISTS show_destinations(
+                    feed TEXT PRIMARY KEY, revision INTEGER NOT NULL,
+                    channel_id TEXT NOT NULL, channel_title TEXT NOT NULL);
             """)
             db.execute("INSERT OR IGNORE INTO show_audio VALUES(?,0,'light')", (SHOW_FEED,))
 
     def _audio_job(self, db, job: dict) -> dict:
         from .catalog import resolve
         job = {**job,"episode":resolve(db,job["episode"])}
+        from .production import layers, resolve_job
+        job = resolve_job(db,job)
         key = show_key(job["episode"]["feed"])
         row = db.execute("SELECT revision,mode FROM show_audio WHERE feed=?", (key,)).fetchone()
         settings = {"show_key": key, "show_revision": row["revision"] if row else 0,
-                    "show_mode": row["mode"] if row else "original",
+                    "show_mode": layers(db,job["episode"]["feed"])["values"]["audio_mode"],
                     "episode_mode": job.get("audio_mode", "inherit")}
         value = {**job, "audio_settings": settings}
         settings["effective_mode"] = effective_mode(value)
@@ -117,6 +128,7 @@ class Store:
                    "created": time.time(), "history": [], "speakers": [], "speaker_turns": []}
             from .profiles import apply_show_profile
             job = apply_show_profile(self, job)
+            job.update(settings_version=1,settings_overrides={})
             db.execute("INSERT INTO jobs VALUES(?,?,?)",
                        (job["id"], identity, json.dumps(job)))
         self.job_dir(job["id"])
@@ -142,7 +154,14 @@ class Store:
                 "json_extract(data,'$.duration_us') AS duration_us FROM jobs ORDER BY rowid DESC")]
 
     def save_pipeline(self, job: dict):
-        stored = {key: value for key, value in job.items() if key != "audio_settings"}
+        if job.get("settings_version")==1 and job.get("settings_info"):
+            from .production import episode_values
+            overrides = dict(job.get("settings_overrides",{}))
+            for key,value in episode_values(job).items():
+                if job["settings_info"]["values"].get(key)!=value:
+                    overrides[key] = value
+            job = {**job,"settings_overrides":overrides}
+        stored = {key: value for key, value in job.items() if key not in ("audio_settings","settings_info")}
         with self.connection() as db:
             db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(stored), job["id"]))
 
@@ -155,6 +174,8 @@ class Store:
             job = json.loads(row["data"])
             if job["revision"] != revision:
                 raise Conflict("Another edit changed this job. Reload before saving.")
+            from .production import capture_changes
+            changes = capture_changes(db,job,changes)
             active = db.execute("SELECT 1 FROM tasks WHERE job_id=? AND kind IN "
                                 "('download','transcribe','diarize','batch_render','batch_private') "
                                 "AND status IN ('queued','running')",
@@ -339,11 +360,12 @@ class Store:
             db.execute("UPDATE artifacts SET data=? WHERE id=?", (json.dumps(artifact), artifact_id))
         return artifact
 
-    def export(self, job_id: str) -> Path:
+    def export(self, job_id: str, *, artifact_id: str | None = None) -> Path:
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             eligible = [a for a in self.artifacts(job_id) if a["decision"] == "approved"
-                        and not a["stale"] and not a["sample"]]
+                        and not a["stale"] and not a["sample"]
+                        and (artifact_id is None or a["id"]==artifact_id)]
             if not eligible:
                 raise ValueError("No approved current artifacts to export")
             sources = [(a, self.verified_dir(a)) for a in eligible]

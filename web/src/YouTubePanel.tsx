@@ -7,10 +7,11 @@ type Visibility = "private"|"unlisted"|"public";
 type Metadata = {channel_id:string; title:string; description:string; visibility:Visibility; made_for_kids:boolean};
 type Transfer = {id:string; status:string; sent:number; total:number; video_id:string|null; message:string|null;
   mode:string|null; metadata:Metadata|null; task:{status:string; message:string; progress:number}|null};
-type Props = {artifact?:Artifact; beforeUpload?:()=>Promise<unknown>};
+type Props = {artifact?:Artifact; beforeUpload?:()=>Promise<unknown>;
+  destination?:{channel_id:string;channel_title:string}|null;requireDestination?:boolean;initialOpen?:boolean};
 
-export default function YouTubePanel({artifact,beforeUpload}:Props) {
-  const [open,setOpen]=useState(false), [account,setAccount]=useState<Account|null>(null);
+export default function YouTubePanel({artifact,beforeUpload,destination,requireDestination=false,initialOpen=false}:Props) {
+  const [open,setOpen]=useState(initialOpen), [account,setAccount]=useState<Account|null>(null);
   const [transfer,setTransfer]=useState<Transfer|null>(null), [terms,setTerms]=useState(false);
   const [title,setTitle]=useState(Array.from(artifact?.snapshot.title??"").slice(0,100).join("")), [description,setDescription]=useState("");
   const [visibility,setVisibility]=useState<Visibility>("private"), [kids,setKids]=useState("");
@@ -45,7 +46,8 @@ export default function YouTubePanel({artifact,beforeUpload}:Props) {
   const verified=artifact && !artifact.sample && !artifact.stale && artifact.decision==="approved";
   const accepted=transfer?.status==="uploaded", ambiguous=transfer?.status==="check_studio" ||
     (transfer?.status==="starting" && !running);
-  return <details onToggle={e=>setOpen(e.currentTarget.open)}>
+  const correctDestination=!requireDestination||!!destination?.channel_id&&destination.channel_id===account?.channel?.id;
+  return <details open={open} onToggle={e=>setOpen(e.currentTarget.open)}>
     <summary>{artifact?"Upload to YouTube":"YouTube account"}</summary>
     {open && <div>
       {error && <p role="alert">{error}</p>}
@@ -63,6 +65,9 @@ export default function YouTubePanel({artifact,beforeUpload}:Props) {
           onClick={()=>void act(()=>post("/youtube/connect",{terms_accepted:true}))}>Connect YouTube</button>
       </> : <>
         <p>Connected to <strong>{account.channel.title}</strong> · {account.channel.id}</p>
+        {!correctDestination&&<p role="alert">{destination?.channel_id?
+          `This podcast is assigned to ${destination.channel_title} (${destination.channel_id}), not the connected channel. Connect the correct account or explicitly change this podcast's destination in Settings.`:
+          "Choose this podcast's verified YouTube destination in Settings first. Local preparation, review and export remain available."}</p>}
         {!artifact && <button type="button" disabled={busy}
           onClick={()=>void act(()=>post("/youtube/disconnect"))}>Disconnect YouTube</button>}
         {artifact && !verified && <p>Watch and approve this current final version before uploading it.</p>}
@@ -76,7 +81,7 @@ export default function YouTubePanel({artifact,beforeUpload}:Props) {
           {ambiguous && <> Check <a href="https://studio.youtube.com/" target="_blank" rel="noreferrer">YouTube Studio</a> before trying another upload.</>}</p>}
         {verified && ambiguous && !running && <button type="button" disabled={busy}
           onClick={()=>void act(()=>post(`/youtube/artifacts/${id}/reconcile`))}>I checked YouTube Studio: no copy exists</button>}
-        {verified && !accepted && !ambiguous && !running && <fieldset disabled={busy}>
+        {verified && correctDestination && !accepted && !ambiguous && !running && <fieldset disabled={busy}>
           <label>Video title<input value={title} onChange={e=>setTitle(e.target.value)} /></label>
           <label>Description<textarea value={description} onChange={e=>setDescription(e.target.value)}/></label>
           <label>Visibility<select value={visibility} onChange={e=>setVisibility(e.target.value as Visibility)}>

@@ -6,9 +6,10 @@ import VoiceMemory from "./VoiceMemory";
 type Props={job:Job;status?:Status;busy:boolean;editable:boolean;outdated:boolean;refreshPreview:()=>void;
   action:(work:()=>Promise<void>)=>Promise<void>;flush:()=>Promise<Job|undefined>;
   receive:(job:Job)=>void;change:(value:Partial<Job>)=>void;
-  play:(group:SpeakerSummary)=>void;renderFinal:()=>void;resume:(rights:boolean,models:boolean)=>void};
+  play:(group:SpeakerSummary)=>void;renderFinal:()=>void;resume:(rights:boolean,models:boolean)=>void;
+  managed?:boolean;hidePlayer?:boolean};
 
-export default function PreviewFirst({job,status,busy,editable,outdated,refreshPreview,action,flush,receive,change,play,renderFinal,resume}:Props) {
+export default function PreviewFirst({job,status,busy,editable,outdated,refreshPreview,action,flush,receive,change,play,renderFinal,resume,managed=false,hidePlayer=false}:Props) {
   const [name,setName]=useState(""),[rights,setRights]=useState(false),[recordingRights,setRecordingRights]=useState(false);
   const [models,setModels]=useState(false);
   const current=outdated?undefined:job.artifacts?.find(item=>!item.stale && item.snapshot.output_id==="episode" &&
@@ -73,6 +74,10 @@ export default function PreviewFirst({job,status,busy,editable,outdated,refreshP
           const saved=await flush();if(!saved)return;
           receive(await post<Job>(`/jobs/${saved.id}/people/undo`,{revision:saved.revision,speaker_id:group.id}));
         })}>Undo last assignment for {group.label}</button>}
+      <button className="quiet" disabled={busy||!editable||!!group.not_main&&!hasConfirmedPhoto(group)}
+        onClick={()=>change({speakers:job.speakers?.map(speaker=>speaker.id===group.id?
+          {...speaker,portrait:"",portrait_confirmed:false,person_id:"",not_main:true}:speaker)})}>
+        {hasConfirmedPhoto(group)?"Remove photo / not a main speaker":group.not_main?"Not a main speaker":"Mark not a main speaker"}</button>
       <details><summary>Add a person and photo</summary>
         <p className="muted">Saved to this podcast for next time. Choosing a photo confirms the name-to-voice mapping.</p>
         <label>Person name<input aria-label={`Person name for ${group.label}`} value={name} maxLength={80}
@@ -109,7 +114,7 @@ export default function PreviewFirst({job,status,busy,editable,outdated,refreshP
     </section>;
   };
   return <>
-    <section className="panel primary-preview" aria-label="Video preview">
+    {!hidePlayer&&<section className="panel primary-preview" aria-label="Video preview">
       <div className="section-heading"><h2>Your video preview</h2>
         <span className="badge">{current?.sample?"Speech-first sample":current?"Full episode":"Preparing locally"}</span></div>
       {previewError && <p className="error" role="alert">{previewError}</p>}
@@ -126,7 +131,7 @@ export default function PreviewFirst({job,status,busy,editable,outdated,refreshP
         they never approve or upload a file.</p>
       {!waiting && !current && job.workflow?.auto_preview &&
         <button disabled={busy} onClick={refreshPreview}>{previewError?"Retry short preview":"Refresh short preview"}</button>}
-      {!waiting && !job.workflow?.auto_preview && <>
+      {!managed && !waiting && !job.workflow?.auto_preview && <>
         {!job.show_profile?.rights_confirmed && <label className="check"><input type="checkbox"
           checked={recordingRights} onChange={event=>setRecordingRights(event.target.checked)}/>
           I have permission to adapt this podcast's recordings and artwork.</label>}
@@ -136,12 +141,13 @@ export default function PreviewFirst({job,status,busy,editable,outdated,refreshP
         <button disabled={busy || !job.show_profile?.rights_confirmed && !recordingRights}
           onClick={()=>resume(recordingRights,models)}>Start automatic preview</button>
       </>}
-      {current && <button disabled={busy || !!active} onClick={renderFinal}>Render full video for review</button>}
-    </section>
+      {!managed && current && <button disabled={busy || !!active} onClick={renderFinal}>Render full video for review</button>}
+    </section>}
     {!!groups.length && <section className="panel minimal-voices"><h2>Match voices to photos</h2>
       <p className="muted">One click per saved person after listening. Unmapped voices have no photo, initials or empty graphic.
         Every confirmed episode photo appears automatically, one tile per person. Remove or separate a photo to omit it;
-        there is no second main-speaker setting. No-photo is already the default; you can skip this section.</p>
+        there is no second main-speaker setting. Substantial unresolved voices need a match or an explicit
+        “Not a main speaker” choice before a full video can advance.</p>
       <div className="speaker-grid">{main.map(personCard)}</div>
       {!!others.length && <details><summary>Other voices ({others.length})</summary><div className="speaker-grid">{others.map(personCard)}</div></details>}
       <VoiceMemory key={job.id} job={job} busy={busy} action={action} flush={flush} receive={receive}/>

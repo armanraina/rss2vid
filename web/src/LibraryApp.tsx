@@ -1,0 +1,221 @@
+import {lazy,Suspense,useEffect,useRef,useState} from "react";
+import {api,post,ShowProfile,Status,time} from "./types";
+import {Channel,errorText,Library,LibraryEpisode,LibraryStatus,nextAction,Production,statusLabel} from "./libraryTypes";
+import EpisodeWorkspace from "./EpisodeWorkspace";
+
+const ProductionSettings=lazy(()=>import("./ProductionSettings"));
+const ShowPeople=lazy(()=>import("./ShowPeople"));
+const ReelInbox=lazy(()=>import("./ReelInbox"));
+type PrivateSelection={channel:Channel;count:number;selection_key:string;
+  eligible:{job_id:string;artifact_id:string;title:string;version:string}[];
+  excluded:{job_id:string;reason:string}[]};
+
+function initialEpisode(){const params=new URLSearchParams(location.hash.slice(1)),id=params.get("episode");
+  return id&&/^[a-f0-9]{32}$/.test(id)?{id,output:params.get("output")==="reels"?"reels" as const:"episode" as const,
+    clip:params.get("clip")||undefined}:null;}
+
+export default function LibraryApp(){
+  const [library,setLibrary]=useState<Library>(),[loadError,setLoadError]=useState(""),[status,setStatus]=useState<Status>();
+  const [statusError,setStatusError]=useState(""),[feed,setFeed]=useState(""),[tab,setTab]=useState("episodes");
+  const [episode,setEpisode]=useState(initialEpisode),[filter,setFilter]=useState("all");
+  const [selected,setSelected]=useState<string[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState("");
+  const [notice,setNotice]=useState(""),[url,setUrl]=useState(""),[addFeed,setAddFeed]=useState(false);
+  const [prepare,setPrepare]=useState(false),[rights,setRights]=useState(false),[models,setModels]=useState(false);
+  const [profile,setProfile]=useState<ShowProfile>(),[language,setLanguage]=useState("en");
+  const [enclosures,setEnclosures]=useState<Record<string,string>>({});
+  const [privateReview,setPrivateReview]=useState<PrivateSelection>(),[audience,setAudience]=useState("");
+  const feedRef=useRef(feed);feedRef.current=feed;
+  async function refresh(){
+    const current=feedRef.current;
+    const value=await api<Library>(`/library${current?`?feed=${encodeURIComponent(current)}`:""}`);
+    if(current===feedRef.current){setLibrary(value);setLoadError("");if(!current&&value.shows[0])setFeed(value.shows[0].feed);}
+    return value;
+  }
+  async function readStatus(){try{setStatus(await api("/status"));setStatusError("");}
+    catch(error){setStatusError(errorText(error));}}
+  useEffect(()=>{void readStatus();},[]);
+  useEffect(()=>{
+    let active=true,timer:ReturnType<typeof setTimeout>;
+    async function read(){try{await refresh();}catch(error){if(active)setLoadError(errorText(error));}
+      finally{if(active)timer=setTimeout(read,5000);}}
+    void read();return()=>{active=false;clearTimeout(timer);};
+  },[feed]);
+  useEffect(()=>{
+    setProfile(undefined);setRights(false);setSelected([]);setPrepare(false);setPrivateReview(undefined);setEnclosures({});
+    if(!feed)return;let active=true;
+    api<ShowProfile>(`/library/people?feed=${encodeURIComponent(feed)}`).then(value=>{if(active)setProfile(value);})
+      .catch(error=>{if(active)setError(errorText(error));});return()=>{active=false;};
+  },[feed]);
+  const show=library?.shows.find(show=>show.feed===feed);
+  const allRows=library?.episodes.filter(row=>row.feed===feed)||[];
+  const rows=allRows.filter(row=>filter==="all"||filter==="attention"&&["held","failed"].includes(row.status)||
+    filter==="review"&&["review","ready"].includes(row.status)||filter==="uploaded"&&row.status==="uploaded"||
+    filter==="preparing"&&["preparing","uploading"].includes(row.status));
+  const selection=allRows.filter(row=>selected.includes(row.identity));
+  async function action(work:()=>Promise<void>){setBusy(true);setError("");setNotice("");
+    try{await work();}catch(error){setError(errorText(error));}finally{setBusy(false);}}
+  function open(id:string,output:"episode"|"reels"="episode",clip?:string){
+    setEpisode({id,output,clip});setPrepare(false);
+    history.replaceState(null,"",`${location.pathname}${location.search}#episode=${id}&output=${output}${clip?`&clip=${clip}`:""}`);
+    window.scrollTo({top:0});
+  }
+  async function startPreparation(){
+    const ids=[...selected];await post("/library/prepare",{feed,identities:ids,language,
+      rights_confirmed:!!profile?.rights_confirmed||rights,model_consent:models,enclosures});
+    const next=await refresh();setPrepare(false);setSelected([]);
+    if(ids.length===1){const row=next.episodes.find(row=>row.identity===ids[0]);if(row?.job_id)open(row.job_id);}
+    else setNotice(`${ids.length} episodes selected for local preparation. Holds affect only the episode that needs attention. Nothing is uploaded.`);
+    void readStatus();
+  }
+  async function reviewPrivate(){
+    const settings=await api<Production>(`/library/settings?scope=show&feed=${encodeURIComponent(feed)}`);
+    if(!settings.destination?.channel_id)throw new Error("Choose this podcast's verified YouTube destination in Settings first.");
+    setPrivateReview(await post("/batch/private/preview",{job_ids:selection.map(row=>row.job_id).filter(Boolean),
+      channel_id:settings.destination.channel_id,made_for_kids:audience==="yes"}));
+  }
+  function rowAction(row:LibraryEpisode){
+    if(row.job_id)open(row.job_id);
+    else{setSelected([row.identity]);setPrepare(true);setPrivateReview(undefined);}
+  }
+  const counts={attention:allRows.filter(row=>["held","failed"].includes(row.status)).length,
+    review:allRows.filter(row=>["review","ready"].includes(row.status)).length,
+    uploaded:allRows.filter(row=>row.status==="uploaded").length};
+  return <div className="library-studio">
+    <header className="topbar"><div className="wordmark"><strong>RSS2Vid <span>Studio</span></strong>
+      <small>YOUR PODCAST. READY FOR MORE.</small></div>
+      <div className="toolbar"><span className="privacy"><span className="dot"/>Local creation. You control publishing.</span>
+        {!episode&&<button className="quiet" aria-pressed={tab==="defaults"} onClick={()=>setTab(tab==="defaults"?"episodes":"defaults")}>App defaults</button>}</div></header>
+    <main className="library-main">
+      {episode?<EpisodeWorkspace key={episode.id} id={episode.id} initialOutput={episode.output} clipId={episode.clip}
+        status={status} onBack={()=>{setEpisode(null);history.replaceState(null,"",location.pathname+location.search);void refresh().catch(error=>setLoadError(errorText(error)));}}/>:
+      <>
+        <section className="podcast-hero" aria-label="Saved podcast">
+          <div className="podcast-avatar" aria-hidden="true">{show?.has_artwork?
+            <img src={`/api/library/artwork?feed=${encodeURIComponent(feed)}`} alt=""/>:"RSS"}</div>
+          <div className="podcast-identity"><p className="eyebrow">Podcast library</p>
+            <h1>{show?.title||"Your next episode starts here"}</h1>
+            {library?.shows.length?<label className="show-picker">Saved podcast<select aria-label="Saved podcast" value={feed}
+              onChange={event=>{setFeed(event.target.value);setTab("episodes");}}>
+              {library.shows.map(show=><option key={show.feed} value={show.feed}>{show.title}</option>)}</select></label>:
+              <p>Save an RSS feed once. Prepare, review and publish from one episode list.</p>}
+            {feed&&<small className="feed-address">{feed}</small>}</div>
+          <div className="hero-actions"><button className="quiet" disabled={busy} onClick={()=>{setAddFeed(!addFeed);setUrl("");}}>
+            {addFeed?"Close add podcast":"Add podcast"}</button>
+            {feed&&<button className="quiet" disabled={busy} onClick={()=>void action(async()=>{
+              await post("/library/feeds",{url:feed});await refresh();setNotice("Podcast refreshed. Existing numbers, choices and outputs are preserved.");
+            })}>Refresh RSS</button>}</div>
+        </section>
+        {(addFeed||library&&!library.shows.length)&&<form className="panel feed-form" onSubmit={event=>{
+          event.preventDefault();void action(async()=>{const value=await post<Library>("/library/feeds",{url});
+            setLibrary(value);setFeed(value.shows.find(show=>show.feed===url)?.feed||value.episodes[0]?.feed||url);
+            setAddFeed(false);setTab("episodes");});}}>
+          <label>Podcast RSS URL<input required type="url" placeholder="https://example.org/podcast/feed" value={url}
+            onChange={event=>setUrl(event.target.value)}/></label>
+          <button disabled={busy||!url.trim()}>Save podcast</button>
+          <p className="muted">Only the bounded feed catalog is downloaded here, not full recordings.</p>
+        </form>}
+        {error&&<p role="alert" className="error">{error}</p>}
+        {notice&&<p role="status" className="success">{notice}</p>}
+        {loadError&&<div className="error" role="alert">{loadError} Saved episodes remain available below.
+          <button className="quiet" onClick={()=>void refresh().catch(error=>setLoadError(errorText(error)))}>Retry library</button></div>}
+        <nav className="library-tabs" aria-label="Podcast sections">
+          {[["episodes","Episodes"],["reels","Reels to review"],["people","People"],["settings","Settings"]].map(([value,label])=>
+            <button key={value} className="quiet" aria-current={tab===value?"page":undefined} disabled={!feed&&value!=="reels"}
+              onClick={()=>setTab(value)}>{label}</button>)}
+        </nav>
+        <Suspense fallback={<p role="status">Opening section...</p>}>
+          {tab==="defaults"?<section className="panel"><ProductionSettings feed="" scope="app"/></section>:
+          tab==="settings"&&feed?<section className="panel"><ProductionSettings key={feed} feed={feed}
+            onChange={async()=>{await refresh();}}/></section>:
+          tab==="people"&&feed?<ShowPeople key={feed} feed={feed}/>:
+          tab==="reels"?<ReelInbox onOpen={(id,clip)=>open(id,"reels",clip)}/>:<>
+            <div className="section-heading library-heading"><div><h2>Episodes</h2><p className="muted">
+              One recording, two independent outputs. Prepare locally, then choose what leaves Studio.</p></div>
+              <span className="badge">{allRows.length} saved episodes</span></div>
+            <div className="library-filters" aria-label="Filter episodes">
+              {[["all","All"],["attention",`Needs attention ${counts.attention}`],["review",`Ready to review ${counts.review}`],
+                ["preparing","In progress"],["uploaded",`Uploaded ${counts.uploaded}`]].map(([value,label])=>
+                <button className="quiet" key={value} aria-pressed={filter===value} onClick={()=>setFilter(value)}>{label}</button>)}
+              <button className="quiet" disabled={!rows.length} onClick={()=>setSelected(selected.length?[]:rows.map(row=>row.identity))}>
+                {selected.length?"Clear selection":"Select episodes"}</button>
+            </div>
+            {!!selected.length&&<section className="selection-bar" aria-label="Selected episodes">
+              <strong>{selected.length} selected</strong>
+              <button disabled={busy} onClick={()=>{setPrepare(!prepare);setPrivateReview(undefined);}}>
+                Prepare {selected.length===1?"episode":`${selected.length} episodes`} locally</button>
+              <details><summary>Reviewed full videos → private YouTube</summary>
+                <p>No Reels or unreviewed fulls are included. Review the exact eligible list before the native confirmation.</p>
+                <label>Are these episodes made for kids?<select value={audience}
+                  onChange={event=>{setAudience(event.target.value);setPrivateReview(undefined);}}>
+                  <option value="">Choose audience</option><option value="yes">Yes</option><option value="no">No</option>
+                </select></label>
+                <button className="quiet" disabled={busy||!audience||!selection.some(row=>row.job_id)}
+                  onClick={()=>void action(reviewPrivate)}>Review private transfer selection</button>
+              </details>
+            </section>}
+            {prepare&&selected.length>0&&<section className="panel preparation-options"><h3>Prepare selected recordings</h3>
+              <p>Transcription, real voice checks, current previews and full videos for review. No transfer authorization.</p>
+              {!profile?.rights_confirmed&&<label className="check"><input type="checkbox" checked={rights}
+                onChange={event=>setRights(event.target.checked)}/>I have permission to adapt this podcast's recordings and artwork.</label>}
+              {(!status?.model_ready||!status?.speaker_model_ready)&&<label className="check"><input type="checkbox" checked={models}
+                onChange={event=>setModels(event.target.checked)}/>Allow the one-time public local speech/voice model download (about 550 MB). No audio leaves this computer.</label>}
+              {selected.length>1&&(!status?.model_ready||!status?.speaker_model_ready)&&<p className="warning">
+                Prepare one episode with model-download consent first, then select a batch.</p>}
+              {selection.filter(row=>row.enclosures.length>1).map(row=><label key={row.identity}>Audio for {row.title}
+                <select value={enclosures[row.identity]||row.enclosures[0].url}
+                  onChange={event=>setEnclosures({...enclosures,[row.identity]:event.target.value})}>
+                  {row.enclosures.map(enclosure=><option key={enclosure.url} value={enclosure.url}>
+                    {new URL(enclosure.url,location.origin).hostname} / {enclosure.type}</option>)}</select></label>)}
+              <details><summary>Recording language</summary><label>Language code<input value={language} maxLength={3}
+                onChange={event=>setLanguage(event.target.value)}/></label></details>
+              <button disabled={busy||!profile?.rights_confirmed&&!rights||
+                (!status?.model_ready||!status?.speaker_model_ready)&&(selected.length>1||!models)}
+                onClick={()=>void action(startPreparation)}>Start local preparation</button>
+            </section>}
+            {privateReview&&<section className="panel private-review"><h3>Review private full-video transfer</h3>
+              <p>Destination: <strong>{privateReview.channel.title}</strong> · {privateReview.channel.id}</p>
+              <p>{privateReview.count} exact approved full videos. All remain private; this does not authorize Reels.</p>
+              <ul>{privateReview.eligible.map(item=><li key={item.job_id}>{item.title} · version <code>{item.version}</code></li>)}</ul>
+              {!!privateReview.excluded.length&&<><h4>Not included</h4><ul>{privateReview.excluded.map(item=>
+                <li key={item.job_id}>{allRows.find(row=>row.job_id===item.job_id)?.title||item.job_id}: {item.reason}</li>)}</ul></>}
+              <button disabled={busy||!privateReview.count} onClick={()=>void action(async()=>{
+                const result=await post<{count:number}>("/batch/private/confirm",{job_ids:selection.map(row=>row.job_id).filter(Boolean),
+                  channel_id:privateReview.channel.id,made_for_kids:audience==="yes",selection_key:privateReview.selection_key});
+                setNotice(`${result.count} reviewed full videos authorized for private transfer to ${privateReview.channel.title}.`);
+                setPrivateReview(undefined);setSelected([]);await refresh();
+              })}>Confirm {privateReview.count} private transfers to {privateReview.channel.title}</button>
+              <button className="quiet" onClick={()=>setPrivateReview(undefined)}>Cancel transfer review</button>
+            </section>}
+            <section className="episode-library" aria-label="Saved episodes">
+              {!library&&!loadError&&<p role="status">Loading saved podcast library...</p>}
+              {library&&!rows.length&&<p className="empty-library">{allRows.length?"No episodes match this filter.":"No saved episodes yet. Add or refresh a podcast above."}</p>}
+              {rows.map(row=><article className="library-row" key={`${row.feed}:${row.identity}`}>
+                <input type="checkbox" aria-label={`Select ${row.title}`} checked={selected.includes(row.identity)}
+                  onChange={event=>{setPrivateReview(undefined);setSelected(event.target.checked?
+                    [...selected,row.identity]:selected.filter(id=>id!==row.identity));}}/>
+                <div className="row-title"><h3>{row.title}</h3>
+                  <p>{row.episode_header||"Publication date unavailable"}{row.duration_us>0?` · ${time(row.duration_us)}`:""}
+                    {row.number_source==="local"&&<span className="local-number">Local number</span>}</p>
+                  {row.message&&<small className="row-message">{row.message}</small>}</div>
+                <div className={`episode-status status-${row.status}`}><span className="status-dot"/>{statusLabel[row.status as LibraryStatus]}</div>
+                <button className={row.status==="held"||row.status==="review"?"":"quiet"} disabled={busy}
+                  onClick={()=>rowAction(row)}>{nextAction[row.status as LibraryStatus]}</button>
+                {!!row.item_id&&["held","failed"].includes(row.status)&&<button className="quiet" disabled={busy}
+                  onClick={()=>void action(async()=>{await post(`/batch/${row.item_id}/${row.status==="held"?"release":"retry"}`);
+                    await refresh();})}>{row.status==="held"?"Recheck resolved episode":"Retry preparation"}</button>}
+              </article>)}
+            </section>
+          </>}
+        </Suspense>
+        <details className="local-setup"><summary>Local setup and diagnostics</summary>
+          <p>{status?`${status.free_gib} GiB free · speech model ${status.model_ready?"ready":"not installed"} · voice model ${status.speaker_model_ready?"ready":"not installed"}`:
+            "Setup checks are independent of your library."}</p>
+          {(statusError||status?.error||status?.speaker_model_error)&&<p role="alert" className="warning">
+            {statusError||status?.error||status?.speaker_model_error}</p>}
+          <button className="quiet" onClick={()=>void readStatus()}>Check local setup</button>
+        </details>
+      </>}
+    </main>
+    <footer>Original voices. Local processing. Full episodes and Reels are reviewed independently.</footer>
+  </div>;
+}
