@@ -1,5 +1,5 @@
 import {useEffect,useState} from "react";
-import {api, hasConfirmedPhoto, Job, post, SpeakerSummary, Status, time} from "./types";
+import {api, hasConfirmedPhoto, Job, post, Speaker, SpeakerSummary, Status, time} from "./types";
 import ScriptEditor from "./ScriptEditor";
 import VoiceMemory from "./VoiceMemory";
 
@@ -14,6 +14,7 @@ export default function PreviewFirst({job,status,busy,editable,outdated,refreshP
   const [models,setModels]=useState(false);
   const [voiceConsent,setVoiceConsent]=useState<Record<string,boolean>>({});
   const [playbackError,setPlaybackError]=useState("");
+  const [openPeople,setOpenPeople]=useState<string[]>([]);
   const current=outdated?undefined:job.artifacts?.find(item=>!item.stale && item.snapshot.output_id==="episode" &&
     (!item.sample || item.key===job.preview_key));
   useEffect(()=>setPlaybackError(""),[current?.id]);
@@ -42,20 +43,22 @@ export default function PreviewFirst({job,status,busy,editable,outdated,refreshP
       receive(await post<Job>(`/jobs/${saved.id}/people/assign`,{revision:saved.revision,speaker_id:group.id,person_id}));
     });
   }
-  const card=(summary:SpeakerSummary)=>{
+  const rememberPerson=(group:Speaker)=>
+    group.portrait_confirmed && group.name && !people.some(person=>person.id===group.person_id) &&
+      <button className="quiet" disabled={busy || !editable} onClick={()=>void action(async()=>{
+        const saved=await flush();if(!saved)return;
+        receive(await post<Job>(`/jobs/${saved.id}/people/remember`,{revision:saved.revision,speaker_id:group.id}));
+      })}>Save {group.name}'s confirmed photo for this podcast</button>;
+  const card=(summary:SpeakerSummary,fragment=false)=>{
     const group=job.speakers?.find(person=>person.id===summary.id) || summary;
-    return <article className="voice-map" key={group.id}>
+    return <article className={`voice-map${fragment?" voice-fragment":""}`} key={group.id}>
       <div className="section-heading"><h4>{group.label}</h4>
         <button className="quiet" disabled={!summary.samples.length} onClick={()=>play(summary)}>Listen to {group.label}</button></div>
-      <p className="muted">{time(summary.total_us)} speaking. Match this voice yourself; group numbers never identify a person across episodes.</p>
+      <p className="muted">{time(summary.total_us)} speaking</p>
       {job.voice_matching?.mapped_groups?.filter(item=>item.speaker_id===group.id).map(item=><p className="voice-reuse-reason"
         key={item.speaker_id}>Reused your confirmed host evidence: {item.reason} Change, separate or undo below.</p>)}
-      {group.portrait_confirmed && group.name && !people.some(person=>person.id===group.person_id) &&
-        <button className="quiet" disabled={busy || !editable} onClick={()=>void action(async()=>{
-          const saved=await flush();if(!saved)return;
-          receive(await post<Job>(`/jobs/${saved.id}/people/remember`,{revision:saved.revision,speaker_id:group.id}));
-        })}>Save {group.name}'s confirmed photo for this podcast</button>}
-      {job.voice_matching?.suggestions.filter(suggestion=>suggestion.speaker_id===group.id).map(suggestion=>
+      {!fragment&&rememberPerson(group)}
+      {!fragment&&job.voice_matching?.suggestions.filter(suggestion=>suggestion.speaker_id===group.id).map(suggestion=>
         <div className="voice-suggestion" key={suggestion.person_id}><p>Local audio suggestion: {suggestion.name}
           {suggestion.recurring_host?" (recurring host)":""}. Similarity {suggestion.similarity}; not a confirmed identity.</p>
           <button disabled={busy || !editable} onClick={()=>void assign(summary,suggestion.person_id)}>
@@ -83,7 +86,8 @@ export default function PreviewFirst({job,status,busy,editable,outdated,refreshP
       <button className="quiet" disabled={busy||!editable||!!group.not_main&&!hasConfirmedPhoto(group)}
         onClick={()=>change({speakers:job.speakers?.map(speaker=>speaker.id===group.id?
           {...speaker,portrait:"",portrait_confirmed:false,person_id:"",not_main:true}:speaker)})}>
-        {hasConfirmedPhoto(group)?"Remove photo / not a main speaker":group.not_main?"Not a main speaker":"Mark not a main speaker"}</button>
+        {fragment?"Exclude this fragment":hasConfirmedPhoto(group)?"Remove photo / not a main speaker":
+          group.not_main?"Not a main speaker":"Mark not a main speaker"}</button>
       {group.person_id&&hasConfirmedPhoto(group)&&job.voice_matching?.enabled&&<details>
         <summary>Remember this voice locally</summary>
         <label className="check"><input type="checkbox" checked={!!voiceConsent[group.id]} disabled={busy||!editable}
@@ -94,14 +98,7 @@ export default function PreviewFirst({job,status,busy,editable,outdated,refreshP
             {revision:saved.revision,speaker_id:group.id,consent:true}));setVoiceConsent({...voiceConsent,[group.id]:false});
         })}>Remember {group.name}'s confirmed voice locally</button>
       </details>}
-      {hasConfirmedPhoto(group)&&<details><summary>Portrait crop</summary>
-        {(["x","y","zoom"] as const).map(axis=><label key={axis}>{axis==="x"?"Horizontal position":axis==="y"?"Vertical position":"Zoom"}
-          <input type="range" min={axis==="zoom"?1:0} max={axis==="zoom"?3:1} step=".01"
-            value={group.crop?.[axis]??(axis==="zoom"?1:.5)} disabled={busy||!editable}
-            onChange={event=>change({speakers:job.speakers?.map(speaker=>speaker.id===group.id?
-              {...speaker,crop:{x:.5,y:.5,zoom:1,...speaker.crop,[axis]:Number(event.target.value)}}:speaker)})}/></label>)}
-      </details>}
-      <details><summary>Add a person and photo</summary>
+      {!fragment&&<details><summary>Add a person and photo</summary>
         <p className="muted">Saved to this podcast for next time. Choosing a photo confirms the name-to-voice mapping.</p>
         <label>Person name<input aria-label={`Person name for ${group.label}`} value={name} maxLength={80}
           disabled={busy || !editable} onChange={event=>setName(event.target.value)}/></label>
@@ -119,22 +116,45 @@ export default function PreviewFirst({job,status,busy,editable,outdated,refreshP
               setName("");setRights(false);
             });
           }}/></label>
-      </details>
+      </details>}
     </article>;
   };
   const personCard=(bundle:SpeakerSummary[])=>{
     const group=bundle[0],person=people.find(person=>person.id===group.person_id);
-    return <section className="person-group" key={group.id}
-      aria-label={group.person_id?`Matched person ${group.name}`:`Unmatched ${group.label}`}>
-      {group.person_id && group.portrait_confirmed && <div className="section-heading">
-        {person && <img className="person-avatar" alt="" src={`/api/jobs/${job.id}/people/${person.id}/portrait`}/>}
-        <h3>{group.name}</h3><span>{bundle.length} voice {bundle.length===1?"fragment":"fragments"} / one person</span>
+    if(!hasConfirmedPhoto(group))return <section className="person-group" key={group.id}
+      aria-label={`Unmatched ${group.label}`}>{bundle.map(summary=>card(summary))}</section>;
+    const identity=group.person_id||group.id,open=openPeople.includes(identity);
+    const fragmentIds=new Set(bundle.map(fragment=>fragment.id));
+    return <details className="matched-person" key={identity} open={open} aria-label={`Matched person ${group.name}`}
+      onToggle={event=>{
+        const expanded=event.currentTarget.open;
+        setOpenPeople(previous=>previous.includes(identity)===expanded?previous:
+          expanded?[...previous,identity]:previous.filter(value=>value!==identity));
+      }}>
+      <summary aria-label={`Edit ${group.name}`}>
+        <img className="person-avatar" alt="" src={person?`/api/jobs/${job.id}/people/${person.id}/portrait`:
+          `/api/jobs/${job.id}/speakers/${group.id}/portrait`}/>
+        <span className="matched-person-name">{group.name}</span><span className="matched-person-edit">Edit</span>
+      </summary>
+      {open&&<div className="matched-person-details">
+        <p className="muted">Corrections apply to the chosen fragment only. Excluding one does not remove this person
+          from other fragments or from People.</p>
+        {bundle.map(summary=>card(summary,true))}
+        <div className="person-tools">
+          {rememberPerson(group)}
+          <details><summary>Portrait crop</summary>
+            {(["x","y","zoom"] as const).map(axis=><label key={axis}>{axis==="x"?"Horizontal position":axis==="y"?"Vertical position":"Zoom"}
+              <input type="range" min={axis==="zoom"?1:0} max={axis==="zoom"?3:1} step=".01"
+                value={group.crop?.[axis]??(axis==="zoom"?1:.5)} disabled={busy||!editable}
+                onChange={event=>{
+                  const value=Number(event.target.value);
+                  change({speakers:job.speakers?.map(speaker=>fragmentIds.has(speaker.id)?
+                    {...speaker,crop:{x:.5,y:.5,zoom:1,...group.crop,[axis]:value}}:speaker)});
+                }}/></label>)}
+          </details>
+        </div>
       </div>}
-      {bundle.length>1 && <p className="muted">Grouped by your confirmed person mapping. Original fragments and
-        timing are kept; change, separate or undo any fragment below. This person's tile remains while any
-        fragment still has their confirmed photo.</p>}
-      {bundle.map(card)}
-    </section>;
+    </details>;
   };
   return <>
     {!hidePlayer&&<section className="panel primary-preview" aria-label="Video preview">
@@ -168,11 +188,9 @@ export default function PreviewFirst({job,status,busy,editable,outdated,refreshP
       </>}
       {!managed && current && <button disabled={busy || !!active} onClick={renderFinal}>Render full video for review</button>}
     </section>}
-    {!!groups.length && <section className="panel minimal-voices"><h2>Match voices to photos</h2>
-      <p className="muted">One click per saved person after listening. Unmapped voices have no photo, initials or empty graphic.
-        Every confirmed episode photo appears automatically, one tile per person. Remove or separate a photo to omit it;
-        there is no second main-speaker setting. Substantial unresolved voices need a match or an explicit
-        “Not a main speaker” choice before a full video can advance.</p>
+    {!!groups.length && <section className="panel minimal-voices"><h2>Voices and photos</h2>
+      <p className="muted">{job.speaker_readiness?.ready?"Confirmed people appear in the video automatically.":
+        "Listen and match the voices that need attention, or mark them not a main speaker."}</p>
       <div className="speaker-grid">{main.map(personCard)}</div>
       {!!others.length && <details><summary>Other voices ({others.length})</summary><div className="speaker-grid">{others.map(personCard)}</div></details>}
       <VoiceMemory key={job.id} job={job} busy={busy} action={action} flush={flush} receive={receive} referencesOnly/>

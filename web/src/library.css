@@ -65,6 +65,19 @@
 .episode-workspace .primary-preview {margin-top:0}
 .episode-workspace .minimal-voices {margin-top:20px}
 .episode-workspace .speaker-grid {grid-template-columns:minmax(0,1fr)}
+.matched-person {border:1px solid var(--cp-border);border-radius:10px;padding:0;min-width:0}
+.matched-person>summary {display:flex;align-items:center;gap:12px;padding:10px 12px;cursor:pointer;list-style:none}
+.matched-person>summary::-webkit-details-marker {display:none}
+.matched-person .person-avatar {width:36px;height:36px;object-fit:cover;border-radius:50%;flex:none}
+.matched-person-name {flex:1;min-width:0;overflow-wrap:anywhere;font-weight:600}
+.matched-person-edit {font-size:12px;color:var(--cp-accent);flex:none}
+.matched-person-details {padding:0 12px 12px;border-top:1px solid var(--cp-border)}
+.matched-person-details>p {font-size:12px;margin:12px 0}
+.matched-person .voice-fragment {border-radius:0;border:0;border-bottom:1px solid var(--cp-border);padding:12px 0;background:transparent}
+.matched-person .voice-fragment h4 {margin:0;font-size:13px}
+.matched-person .voice-fragment button,.matched-person .voice-fragment select {font-size:12px}
+.matched-person .voice-fragment>p {font-size:11px;margin:4px 0}
+.matched-person .person-tools {margin-top:12px}
 .episode-workspace .panel {padding:22px}
 .episode-workspace audio {width:100%;margin-top:16px}
 .episode-workspace .full-review video {display:block;width:100%;border-radius:10px;margin:16px 0}
