@@ -228,7 +228,7 @@ def test_known_guest_unknown_noisy_and_ambiguous_voices_remain_unresolved(tmp_pa
     assert not assigned["speakers"][1]["person_id"]
     assert not speaker_readiness(assigned)["ready"]
     if second == [0.,1.,0.]:
-        assert voices.describe(store, assigned)["suggestions"][0]["person_id"] == guest["id"]
+        assert voices.describe(store, assigned)["suggestions"] == []
 
 
 def test_absent_host_never_assigned_and_removal_revokes_authorization(tmp_path, monkeypatch):

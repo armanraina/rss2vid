@@ -72,10 +72,14 @@ def _run_task(root: Path, task_id: str):
         elif task["kind"] == "diarize":
             diarize(store, job, progress)
         elif task["kind"] in ("voice-reference","voice-match"):
-            from .voice_matching import analyze
+            from .voice_matching import analyze, run_host_task
             if inputs["revision"] != job["revision"]:
                 raise ValueError("Episode changed; request the local voice analysis again")
-            analyze(store,job,progress,speaker_id=inputs.get("speaker_id") or None,consent=inputs.get("consent",False))
+            if inputs.get("host_setup") or inputs.get("host_reuse"):
+                run_host_task(store, job, inputs, progress)
+            else:
+                analyze(store,job,progress,speaker_id=inputs.get("speaker_id") or None,
+                        consent=inputs.get("consent",False))
         elif task["kind"] == "camera-align":
             from .camera import measure
             measure(store, job, inputs, progress)
