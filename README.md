@@ -71,6 +71,8 @@ The saved catalog has a bounded 60-second wait; Retry joins the existing request
 instead of starting duplicate work, and transient errors retain the last loaded list.
 An unavailable catalog is not displayed as an empty podcast.
 Project polling uses lightweight library summaries and never starts a render.
+Large legacy project and episode-detail reads serialize persisted JSON in their
+worker thread rather than recursively blocking the server's event loop.
 Saved videos are marked for version checking when opened, not optimistically called
 current or approved. Episode review/export and transfer preflight still check the
 exact current render and approval independently.

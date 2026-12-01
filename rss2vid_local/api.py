@@ -224,7 +224,8 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
 
     @app.get("/api/jobs")
     def jobs(summary: bool = False):
-        return store.project_summaries() if summary else store.list()
+        # Encode persisted JSON in this worker thread, not on the ASGI event loop.
+        return JSONResponse(store.project_summaries() if summary else store.list())
 
     @app.post("/api/jobs")
     def select(payload: Selection):
@@ -268,7 +269,7 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
             preview_key = digest(snapshot(job,"episode",True))
         except ValueError:
             preview_key = None
-        return {**{key:value for key,value in job.items() if not editor or key!="history"},
+        return JSONResponse({**{key:value for key,value in job.items() if not editor or key!="history"},
                 "preview_key":preview_key, "numbering":settings(store,job["episode"]["feed"]),
                 "speaker_summaries": summaries(job),
                 "speaker_readiness":speaker_readiness(job),
@@ -276,7 +277,7 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
                  "voice_undo": [g["id"] for g in job.get("speakers", []) if previous_assignment(job, g["id"])],
                  "voice_matching": describe(store,job),
                 "show_profile": get_show_profile(store, job["episode"]["feed"]),
-                "tasks": store.tasks(job_id), "artifacts": store.artifacts(job_id)}
+                "tasks": store.tasks(job_id), "artifacts": store.artifacts(job_id)})
 
     @app.post("/api/jobs/{job_id}/preview")
     def refresh_preview(job_id: str, payload: Revision):

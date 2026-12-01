@@ -132,6 +132,33 @@ def test_editor_read_omits_unused_history_without_deleting_it(client):
     assert client.get(f"/api/jobs/{job['id']}").json()["history"] == job["history"]
 
 
+@pytest.mark.parametrize("detail", [False, True])
+def test_job_reads_do_not_encode_large_drafts_on_the_event_loop(client, monkeypatch, detail):
+    import asyncio
+    import fastapi.routing
+    store = client.app.state.store
+    job = store.create({"feed":"f","url":"u","title":"Serialization fixture"})
+    job["history"] = [{"cues":[{"text":"Synthetic speech","start_us":i} for i in range(1000)]}]
+    store.save_pipeline(job)
+    original = fastapi.routing.jsonable_encoder
+    blocking = []
+    def observe(value, *args, **kwargs):
+        if isinstance(value, dict) and value.get("id") == job["id"] or isinstance(value, list):
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                pass
+            else:
+                blocking.append(True)
+        return original(value, *args, **kwargs)
+    monkeypatch.setattr(fastapi.routing, "jsonable_encoder", observe)
+    response = client.get(f"/api/jobs/{job['id']}" if detail else "/api/jobs")
+    assert response.status_code == 200
+    result = response.json() if detail else response.json()[0]
+    assert result["history"] == job["history"]
+    assert blocking == [], "Draft serialization must not block unrelated library requests"
+
+
 def test_artifact_listing_reuses_only_request_local_range_checks(client, monkeypatch):
     from rss2vid_local import pipeline
     store = client.app.state.store
