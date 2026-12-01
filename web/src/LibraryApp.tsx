@@ -1,8 +1,8 @@
 import {lazy,Suspense,useEffect,useRef,useState} from "react";
 import {api,post,ShowProfile,Status,time} from "./types";
 import {Channel,errorText,Library,LibraryEpisode,LibraryStatus,nextAction,Production,statusLabel} from "./libraryTypes";
-import EpisodeWorkspace from "./EpisodeWorkspace";
 
+const EpisodeWorkspace=lazy(()=>import("./EpisodeWorkspace"));
 const ProductionSettings=lazy(()=>import("./ProductionSettings"));
 const ShowPeople=lazy(()=>import("./ShowPeople"));
 const ReelInbox=lazy(()=>import("./ReelInbox"));
@@ -86,8 +86,9 @@ export default function LibraryApp(){
       <div className="toolbar"><span className="privacy"><span className="dot"/>Local creation. You control publishing.</span>
         {!episode&&<button className="quiet" aria-pressed={tab==="defaults"} onClick={()=>setTab(tab==="defaults"?"episodes":"defaults")}>App defaults</button>}</div></header>
     <main className="library-main">
-      {episode?<EpisodeWorkspace key={episode.id} id={episode.id} initialOutput={episode.output} clipId={episode.clip}
-        status={status} onBack={()=>{setEpisode(null);history.replaceState(null,"",location.pathname+location.search);void refresh().catch(error=>setLoadError(errorText(error)));}}/>:
+      {episode?<Suspense fallback={<p role="status">Opening episode workspace...</p>}><EpisodeWorkspace key={episode.id} id={episode.id} initialOutput={episode.output} clipId={episode.clip}
+        status={status} onBack={()=>{setEpisode(null);history.replaceState(null,"",location.pathname+location.search);void refresh().catch(error=>setLoadError(errorText(error)));}}/>
+      </Suspense>:
       <>
         <section className="podcast-hero" aria-label="Saved podcast">
           <div className="podcast-avatar" aria-hidden="true">{show?.has_artwork?
@@ -106,8 +107,8 @@ export default function LibraryApp(){
             })}>Refresh RSS</button>}</div>
         </section>
         {(addFeed||library&&!library.shows.length)&&<form className="panel feed-form" onSubmit={event=>{
-          event.preventDefault();void action(async()=>{const value=await post<Library>("/library/feeds",{url});
-            setLibrary(value);setFeed(value.shows.find(show=>show.feed===url)?.feed||value.episodes[0]?.feed||url);
+          event.preventDefault();void action(async()=>{const value=await post<Library&{selected_feed:string}>("/library/feeds",{url});
+            setLibrary(value);setFeed(value.selected_feed);
             setAddFeed(false);setTab("episodes");});}}>
           <label>Podcast RSS URL<input required type="url" placeholder="https://example.org/podcast/feed" value={url}
             onChange={event=>setUrl(event.target.value)}/></label>
@@ -116,7 +117,7 @@ export default function LibraryApp(){
         </form>}
         {error&&<p role="alert" className="error">{error}</p>}
         {notice&&<p role="status" className="success">{notice}</p>}
-        {loadError&&<div className="error" role="alert">{loadError} Saved episodes remain available below.
+        {loadError&&<div className="error" role="alert">{loadError} {library?"Your saved catalog below is unchanged.":"Retry loading your saved catalog; Add podcast is still available."}
           <button className="quiet" onClick={()=>void refresh().catch(error=>setLoadError(errorText(error)))}>Retry library</button></div>}
         <nav className="library-tabs" aria-label="Podcast sections">
           {[["episodes","Episodes"],["reels","Reels to review"],["people","People"],["settings","Settings"]].map(([value,label])=>

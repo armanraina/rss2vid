@@ -1,10 +1,11 @@
-import {useEffect,useState} from "react";
+import {lazy,Suspense,useEffect,useState} from "react";
 import {api,Job,post} from "./types";
 import {Channel,errorText,Production,ProductionValue} from "./libraryTypes";
 import NumberingSettings from "./NumberingSettings";
 import YouTubePanel from "./YouTubePanel";
 import CoverColors from "./CoverColors";
 
+const BatchPanel=lazy(()=>import("./BatchPanel"));
 const fields:{key:string;label:string;options?:[string,string][];type?:string}[]=[
   {key:"preset",label:"Video look",options:[["studio_ring","Studio Ring"],["margin_notes","Margin Notes"],["classic","Classic waveform"]]},
   {key:"background",label:"Background",type:"color"},{key:"accent",label:"Accent",type:"color"},
@@ -22,8 +23,9 @@ export default function ProductionSettings({feed,scope="show",job,beforeSave,onC
 }) {
   const [settings,setSettings]=useState<Production>(),[error,setError]=useState(""),[busy,setBusy]=useState(false);
   const [account,setAccount]=useState<{channel:Channel|null;message:string}>(),[accountChecked,setAccountChecked]=useState(false);
+  const [policy,setPolicy]=useState(false);
   const query=`scope=${scope}&feed=${encodeURIComponent(feed)}${job?`&job_id=${job.id}`:""}`;
-  async function load(){setSettings(await api<Production>(`/library/settings?${query}`));}
+  async function load(){setSettings(await api<Production>(`/library/settings?${query}`));setError("");}
   useEffect(()=>{let active=true;setSettings(undefined);setError("");
     api<Production>(`/library/settings?${query}`).then(value=>{if(active)setSettings(value);})
       .catch(error=>{if(active)setError(errorText(error));});return()=>{active=false;};
@@ -32,10 +34,11 @@ export default function ProductionSettings({feed,scope="show",job,beforeSave,onC
     if(!settings)return;
     setBusy(true);setError("");
     try {
-      await beforeSave?.();
-      const current=await api<Production>(`/library/settings?${query}`);
+      const saved=await beforeSave?.();
+      const revision=scope==="episode"&&saved&&typeof saved==="object"&&"revision" in saved&&typeof saved.revision==="number"?
+        saved.revision:settings.revision;
       setSettings(await post<Production>("/library/settings",
-        {scope,feed,job_id:job?.id,revision:current.revision,values}));
+        {scope,feed,job_id:job?.id,revision,values}));
       if(scope==="episode" && values.icon_mode==="auto" && job) {
         const fresh=await api<Job>(`/jobs/${job.id}?editor=true`);
         await post(`/jobs/${job.id}/feed-icon`,{revision:fresh.revision});
@@ -49,11 +52,12 @@ export default function ProductionSettings({feed,scope="show",job,beforeSave,onC
     <p className="muted">{scope==="episode"?"Only this episode changes. Previously saved choices stay explicit until you reset them.":
       scope==="show"?"Exceptions for this podcast. Episodes with explicit saved choices keep them.":
       "Starting values for every podcast. Podcast exceptions and saved episode choices take priority."}</p>
-    {error&&<p role="alert" className="error">{error}</p>}
+    {error&&<div role="alert" className="error">{error}<button className="quiet" disabled={busy}
+      onClick={()=>void load().catch(error=>setError(errorText(error)))}>Reload saved settings</button></div>}
     {!settings ? <button className="quiet" onClick={()=>void load().catch(error=>setError(errorText(error)))}>Retry settings</button>:
       <fieldset disabled={busy} className="settings-fields">
         {fields.map(field=><div className="setting-row" key={field.key}>
-          <label>{field.label}{field.options?<select value={String(settings.values[field.key])}
+          <label>{field.label}{field.options?<select aria-label={field.label} value={String(settings.values[field.key])}
             onChange={event=>void save({[field.key]:event.target.value})}>
             {field.key==="icon_mode"&&settings.values[field.key]==="custom"&&<option value="custom">Saved custom icon</option>}
             {field.options.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select>:
@@ -94,6 +98,10 @@ export default function ProductionSettings({feed,scope="show",job,beforeSave,onC
       }}>Remove podcast destination (keep local work)</button>}
       <p className="muted">Channel selection never authorizes a transfer. Every manual upload names its destination.
         Instagram delivery is not connected; Reels export locally.</p>
+      <details onToggle={event=>setPolicy(event.currentTarget.open)}><summary>Private-publishing policy and recovery</summary>
+        {policy&&<Suspense fallback={<p role="status">Loading policy...</p>}><BatchPanel feed={feed}
+          policyOnly expectedChannel={settings?.destination?.channel_id||""}/></Suspense>}
+      </details>
     </section>}
   </section>;
 }

@@ -8,7 +8,7 @@ type Item = {id:string; origin:string; feed:string; title:string; status:string;
 type State = {feeds:Rule[]; items:Item[]};
 const errorText = (error:unknown) => error instanceof Error ? error.message : String(error);
 
-function Enrollment({feed,refresh}:{feed:string;refresh:()=>void}) {
+function Enrollment({feed,refresh,expectedChannel}:{feed:string;refresh:()=>void;expectedChannel?:string}) {
   const [channel,setChannel] = useState<Channel|null>(null);
   const [rights,setRights] = useState(false), [privateOnly,setPrivateOnly] = useState(false);
   const [audience,setAudience] = useState(""), [language,setLanguage] = useState("en");
@@ -17,8 +17,10 @@ function Enrollment({feed,refresh}:{feed:string;refresh:()=>void}) {
     setBusy(true);setMessage("");setRights(false);setPrivateOnly(false);setChannel(null);
     try {
       const {channel} = await api<{channel:Channel|null}>("/youtube/status");
-      setChannel(channel);
-      if (!channel) setMessage("In RSS2Vid Studio, open Publishing settings / YouTube account / Connect YouTube first.");
+      if(channel&&expectedChannel!==undefined&&channel.id!==expectedChannel) {
+        setMessage("The connected channel does not match this podcast's saved destination. Correct the account or destination above first.");
+      } else setChannel(channel);
+      if (!channel) setMessage("Open podcast Settings / YouTube account / Connect YouTube first.");
     } catch (e) {setMessage(errorText(e));} finally {setBusy(false);}
   }
   async function enroll() {
@@ -35,7 +37,8 @@ function Enrollment({feed,refresh}:{feed:string;refresh:()=>void}) {
     <p>{feed}</p>
     <p>Save a rights-confirmed show profile first. Enabling records the current feed without uploading its history.
       Only later episodes with a verified publication date are eligible.</p>
-    <button type="button" onClick={connect}>Check connected channel</button>
+    {expectedChannel===""&&<p>Choose a verified podcast destination above before authorizing a policy.</p>}
+    <button type="button" disabled={expectedChannel===""} onClick={connect}>Check policy channel</button>
     {channel && <>
       <p>Channel: <strong>{channel.title}</strong> ({channel.id})</p>
       <label>Spoken language (ISO code)<input value={language} maxLength={3}
@@ -54,7 +57,9 @@ function Enrollment({feed,refresh}:{feed:string;refresh:()=>void}) {
   </fieldset>;
 }
 
-export default function BatchPanel({feed}:{feed:string}) {
+export default function BatchPanel({feed,policyOnly=false,expectedChannel}:{
+  feed:string;policyOnly?:boolean;expectedChannel?:string;
+}) {
   const [state,setState] = useState<State|null>(null), [loadError,setLoadError] = useState("");
   const [actionError,setActionError] = useState(""), [busy,setBusy] = useState(false);
   const [revision,setRevision] = useState(0);
@@ -78,12 +83,12 @@ export default function BatchPanel({feed}:{feed:string}) {
     catch(e){setActionError(errorText(e));} finally {setBusy(false);}
   }
   return <section className="panel" aria-label="Batch processing and daily feeds">
-    <h2>Batch processing and daily feeds</h2>
+    <h2>{policyOnly?"Optional private-publishing policy":"Batch processing and daily feeds"}</h2>
     <p>Manual batches render locally for review; they never upload. Scheduled episodes upload privately only.
       Install or remove the daily task in Setup Studio. The computer must be on and signed in.</p>
     {(actionError || loadError) && <p role="alert">{actionError || loadError}</p>}
     {state && <>
-      {state.feeds.filter(r=>r.enabled).map(rule=><div key={rule.feed}>
+      {state.feeds.filter(r=>r.enabled&&(!policyOnly||r.feed===feed)).map(rule=><div key={rule.feed}>
         <strong>{rule.feed}</strong> &mdash; private uploads to {rule.channel}. Last scan: {rule.last_scan ?
           new Date(rule.last_scan*1000).toLocaleString() : "not yet run"}.
         {rule.scan_error && <p role="alert">{rule.scan_error}</p>}
@@ -91,14 +96,14 @@ export default function BatchPanel({feed}:{feed:string}) {
           Disable feed and stop pending uploads</button>
       </div>)}
       {feed && !state.feeds.some(r=>r.enabled && r.feed===feed) &&
-        <Enrollment key={feed} feed={feed} refresh={refresh}/>}
-      <h3>Episode queue</h3>
+        <Enrollment key={feed} feed={feed} refresh={refresh} expectedChannel={expectedChannel}/>}
+      {!policyOnly&&<><h3>Episode queue</h3>
       {state.items.length===0 ? <p>No episodes queued.</p> : <ul>{state.items.map(i=><li key={i.id}>
         <strong>{i.title}</strong> &mdash; {i.origin==="manual" ? "Local batch" : "Daily feed"}: {i.status}.
         {i.message && ` ${i.message}`} {i.transfer_id && ` Private transfer: ${i.transfer_status} (local receipt ${i.transfer_id}).`}
         {i.status==="failed" && <button type="button" disabled={busy} onClick={()=>action(`/batch/${i.id}/retry`,{})}>
           Retry after resolving error</button>}
-      </li>)}</ul>}
+      </li>)}</ul>}</>}
     </>}
   </section>;
 }

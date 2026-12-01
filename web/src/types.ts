@@ -29,11 +29,13 @@ export interface Clip {
 }
 export interface Brand { show: string; accent: string; logo: string }
 export interface Person {id:string;name:string;portrait:string;rights_confirmed:boolean;recurring_host?:boolean}
-export interface ShowProfile {feed:string;revision:number;rights_confirmed:boolean;brand:Brand|null;visual:Visual|null;people:Person[];voice_matching_enabled?:boolean}
+export interface ShowProfile {feed:string;revision:number;rights_confirmed:boolean;brand:Brand|null;visual:Visual|null;people:Person[];voice_matching_enabled?:boolean;auto_reuse_hosts_enabled?:boolean}
 export interface VoiceMatching {
   enabled:boolean; model:string;cached_groups:number;
   references:{id:string;person_id:string;title:string;speaker_label:string;seconds:number;usable:boolean}[];
   suggestions:{person_id:string;speaker_id:string;name:string;similarity:number;margin:number;recurring_host:boolean}[];
+  auto_reuse_hosts_enabled?:boolean;
+  mapped_groups?:{speaker_id:string;person_id:string;reason:string;similarity:number}[];
 }
 export interface Episode {
   feed: string; guid: string; title: string; show: string; description: string;
@@ -65,6 +67,9 @@ export interface Job {
   voice_undo?:string[];
   voice_matching?:VoiceMatching;
   preview_key?:string|null;
+  speaker_readiness?:{ready:boolean;unresolved:{speaker_id:string;label:string;total_us:number;reason:string}[];
+    reasons:string[];substantial_us:number;threshold_reason:string};
+  library_item?:{id:string;status:string;message:string;origin:string}|null;
   numbering?:Numbering;
   workflow?:{phase:string;auto_preview:boolean;preview_error?:string;preview_key?:string;preview_pending?:boolean};
   audio_mode?:"inherit"|AudioMode;

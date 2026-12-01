@@ -10,6 +10,7 @@ from .library import catalog_episode, library, remember_feed
 from .models import Contract, file_hash
 from .production import read_settings, save_destination, save_settings
 from .profiles import add_person, get_show_profile, profile_dir, remove_person
+from .audio import show_key
 
 
 class FeedRequest(Contract):
@@ -48,6 +49,12 @@ class FullExport(Contract):
     artifact_id: str = Field(pattern=r"^[a-f0-9]{32}$")
 
 
+class UnclusteredReview(Contract):
+    revision: int = Field(ge=0)
+    person_id: str = Field(default="",pattern=r"^(|[a-f0-9]{32})$")
+    not_main: bool = False
+
+
 def library_router(store):
     router = APIRouter(prefix="/api/library")
 
@@ -60,7 +67,7 @@ def library_router(store):
         validate_url(payload.url)
         value = load_feed(payload.url,store.root)
         remember_feed(store,payload.url,value)
-        return library(store,payload.url)
+        return {**library(store,payload.url),"selected_feed":show_key(payload.url)}
 
     @router.post("/prepare")
     def prepare(payload: PrepareSelection):
@@ -82,7 +89,7 @@ def library_router(store):
             from .batch import checked_episode
             checked_episode(episodes[0],episodes[0]["feed"])
             confirm_rights(store,payload.feed)
-            job = store.create(episodes[0],language=payload.language)
+            job = store.create(episodes[0],language=payload.language,inherit_defaults=True)
             task = store.enqueue(job["id"],"workflow",{"model_consent":True})
             return {"items":[{"job_id":job["id"],"task_id":task}]}
         return Batch(store).queue_manual(episodes,payload.rights_confirmed,payload.language)
@@ -114,6 +121,37 @@ def library_router(store):
             raise ValueError("Choose this episode's exact reviewed full video")
         directory = store.export(job_id,artifact_id=artifact["id"])
         return {"directory":str(directory),"download_url":f"/api/artifacts/{artifact['id']}/video.mp4"}
+
+    @router.post("/jobs/{job_id}/unclustered")
+    def review_unclustered(job_id: str,payload: UnclusteredReview):
+        from .models import Speaker, SpeakerTurn, identifier
+        from .readiness import unclustered_spans
+        from .profiles import assign_person
+        from .reels import describe
+        from .store import Conflict
+        job = store.get(job_id)
+        if job["revision"]!=payload.revision:
+            raise Conflict("Episode changed; reload before reviewing unclustered speech")
+        if bool(payload.person_id)==payload.not_main:
+            raise ValueError("Choose one confirmed person or an explicit not-main decision")
+        if payload.person_id and not any(person["id"]==payload.person_id and person["rights_confirmed"]
+                for person in get_show_profile(store,job["episode"]["feed"])["people"]):
+            raise ValueError("Choose a rights-confirmed person saved to this podcast")
+        spans = unclustered_spans(job)
+        if not spans:
+            raise ValueError("No unclustered speech remains to review")
+        groups = job.get("speakers",[])
+        group = Speaker(id=identifier(),label=f"Speaker {max((int(g['label'].split()[-1]) for g in groups),default=0)+1}",
+                        not_main=payload.not_main).model_dump()
+        known = {g["id"] for g in groups}
+        turns = [turn for turn in job.get("speaker_turns",[]) if turn.get("speaker_id") in known]
+        turns.extend(SpeakerTurn(start_us=start,end_us=end,speaker_id=group["id"],confirmed=True).model_dump()
+                     for start,end in spans)
+        turns.sort(key=lambda turn:(turn["start_us"],turn["end_us"],turn["id"]))
+        saved = store.edit(job_id,payload.revision,{"speakers":[*groups,group],"speaker_turns":turns})
+        if payload.person_id:
+            assign_person(store,job_id,saved["revision"],group["id"],payload.person_id)
+        return describe(store,job_id)
 
     @router.get("/people")
     def people(feed: str):

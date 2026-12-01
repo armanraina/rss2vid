@@ -22,22 +22,28 @@
    Double-click Start again to resume. No GitHub account, Copilot, Git, Node, external
    Python, or development server is used.
 
-Load an RSS feed, select an episode and choose **Start preview**. On first use, confirm
+Use **Add podcast** to save an RSS feed. One library row represents each episode,
+including previously prepared projects. Select one or several and choose
+**Prepare selected locally**. On first use, confirm
 recording/artwork rights and allow any missing public speech/voice models to download.
 Later episodes reuse that feed's rights and installed models. Download, transcription,
 voice grouping and a real speech-first sample run without additional stage clicks.
 Map detected voices to saved podcast people as soon as they appear; you need not wait
-for the first sample to finish. Unmapped voices have no graphic. **Edit script** is
-closed initially and presents speaker paragraphs, not timing rows. **Fine tune look,
-audio, clips and review** contains optional settings and recovery tools.
+for the first sample to finish. Unmapped voices have no placeholder graphic.
+Open an episode on its current actual preview. **Edit script** is closed initially
+and presents speaker paragraphs, not timing rows. **Episode adjustments** contains
+optional look/audio controls; **Rendered version history** keeps old files accessible.
 
-New episodes inherit saved podcast icon, accent and look. **Podcast look** chooses
-whether edits become future defaults or stay episode-only. Portraits are kept in a
-podcast library, but you explicitly map each episode's anonymous voice groups to
-people; the app never guesses a face from a group number. An existing confirmed
+**App defaults → podcast Settings → Episode adjustments** gives every production
+field a visible source and reset. New library episodes inherit; existing explicit
+choices stay pinned until reset. Podcast settings include RSS icon, look/accent,
+audio, numbering offset and the verified YouTube destination. Portraits live in
+podcast **People**. Map anonymous voices to people; the app never guesses a face
+from a group number. An existing confirmed
 photo can be saved for future use with the matching **Save ... for this podcast**
 button. Consecutive edits coalesce short preview renders; they do not approve or
-upload anything. Opening an old project does not start processing.
+upload anything. Opening an old prepared episode can refresh a short preview,
+but never retranscribes, scans the People library or renders a full episode.
 
 With artwork permission saved, channel-level RSS artwork becomes the default icon
 automatically and is cached across episodes, without changing your accent. Custom
@@ -56,29 +62,35 @@ Both photo layouts keep wrapped titles separate from portraits and name/rim area
 permission before saving a confirmed fragment's local voice fingerprint. References
 show their source and can be removed; disabling clears comparison caches, and
 deleting a saved person removes their references. Newly detected episodes can use
-these show-local examples, but every suggestion requires your confirmation. Existing
-recordings are not analyzed in the background. Recurring-host preferences only order
-choices; no names, photos or upload approvals are inferred automatically. The existing
+these show-local examples. Suggestions normally require your confirmation.
+In **People**, automatic reuse of designated recurring hosts has a **separate opt-in**.
+It requires strong current same-show acoustic evidence from explicitly saved references,
+shows the reason and correction/undo, and abstains on uncertain guests, absent hosts
+or noisy speech. Names, attendance frequency and anonymous IDs are never evidence.
+Disable reuse or remove a reference to stop it. Enabling does not scan old recordings,
+create upload approval or turn on a publishing policy. Unresolved substantial speech
+holds only that episode; listen and match a person/photo or mark **Not a main speaker**.
+The existing
 installed TitaNet model needs six seconds in two clean windows; changed microphones,
 remote calls, noise and new/absent guests can cause abstention. A small public two-voice
 check is not a real-show accuracy guarantee. No external service/account is involved.
 These controls require a refreshed ZIP; already-extracted copies do not self-update.
 
-Choose **Render full video for review**, watch and approve the current final, then
+Choose **Prepare full video for review**, watch and approve the exact current final, then
 export locally or separately confirm an upload. Feed lookup
 and episode downloads need internet; once provisioned, transcription, speaker detection,
 caption/clip editing, rendering, review and approved export of downloaded audio run locally.
-In **Render audio**, The Arman and Akhil Show (Spreaker show 5817649) initially
+In podcast **Settings / Original audio**, The Arman and Akhil Show (Spreaker show 5817649) initially
 inherits **Light noise reduction and leveling**; other feeds start with Original.
-Use **Episode audio / Original audio** for a reversible per-episode override, or
-change **Show audio default** for this feed. Updates preserve your later choices.
+Use **Episode adjustments / Original audio** for a reversible per-episode override,
+or change the podcast setting. Updates preserve your later choices.
 Cleanup uses local FFmpeg, not Copilot or a downloaded AI model. Original playback,
 transcription and speaker detection are unchanged; only deliberate new renders use
 the effective setting. Old files are not rewritten and changed final versions need
 review and approval. An active automatic sample refreshes after edits, but other
 episodes and existing full videos are not automatically rerendered. A ZIP built before these controls were added needs replacing
 with an updated build; an existing extracted application does not update itself.
-The optional copy/paste Copilot prompt is not needed for any of these steps. The app binds
+No Copilot or other AI account is needed for these steps. The app binds
 only to loopback and checks Host/Origin; use it on a trusted PC. If port 8766 is occupied,
 stop your own launcher or run `".\Start Studio.cmd" --port 8776` from cmd.exe.
 
@@ -89,6 +101,18 @@ keep the same data folder to reuse models and projects. Do not copy one installa
 another, run two instances on the same data, or move just the model files. Removing the
 extracted application does not remove this data. Interrupted jobs may need an explicit retry.
 Budget at least 8 GB RAM and 10 GB free working disk; long recordings require more.
+
+### Independent Reels
+
+The episode has distinct **Full episode / YouTube / 16:9** and
+**Reels / Instagram / 9:16 export** outputs. Preparation offers up to three diverse,
+non-overlapping 30–60-second sentence/speech candidates where available. These are
+local heuristics, not semantic highlight rankings. Opening the panel does not regenerate
+them; manual, trimmed and skipped clips survive. Use **Keep / Trim / Skip** or
+**Pick from script**, play the actual vertical preview, then render and review the exact
+vertical file. Approval and Instagram-ready MP4 export are independent of full-video
+review and upload. **Reels to review** spans saved episodes.
+There is **no Instagram connection or posting**.
 
 ### Optional YouTube connection
 
@@ -106,9 +130,11 @@ API v3** in your own Windows session, not Copilot. No Google client is bundled.
    creator alone. For External/Testing, add the channel owner's Google account as a test user;
    YouTube grants expire after seven days in Testing. A distributor providing its own client
    handles Google's OAuth consent/verification requirements; its users do not need Cloud projects.
-2. **Channel owner:** In **RSS2Vid Studio**, open **Publishing settings / YouTube account / Connect YouTube**, accept the data notice,
+2. **Channel owner:** Open podcast **Settings / YouTube account / Connect YouTube**, accept the data notice,
    choose the intended Google account/Brand channel in the system browser and confirm the
-   displayed channel name and ID on the Windows desktop. Upload permission is for the video;
+   displayed channel name and ID on the Windows desktop. Then use **Check connected channel**
+   and explicitly select that verified destination for this podcast. No/wrong channel
+   blocks transfer, never local preparation or export. Upload permission is for the video;
    read-only permission identifies the destination. Connect does not send media. For episodes
    [longer than 15 minutes](https://support.google.com/youtube/answer/71673), enable longer
    uploads on that channel. This channel check is distinct from OAuth app verification.
@@ -186,7 +212,7 @@ synthetic speech). Omit `--full` to check launch/stop/relaunch without model dow
 
 ## Batch and daily processing
 
-Select multiple episodes and confirm rights in the feed picker to queue full episodes.
+Select multiple episodes and confirm rights in the saved podcast library to queue full episodes.
 Preparation stays local. A substantial unidentified voice holds only its episode:
 match the voice to a confirmed photo or mark it **Not a main speaker**, then release
 that episode. Other selected episodes continue. Releasing a hold does not approve
@@ -204,7 +230,8 @@ unattended work never consents to model downloads for you.
 Daily uploads require **both** feed enrollment and a clock to invoke the scanner:
 
 1. Connect the intended YouTube channel, save a rights-confirmed show profile, load
-   the feed, then use **Enroll this feed for private uploads**. Check the channel ID,
+   the feed, select its verified destination, then open **Settings / Private-publishing
+   policy and recovery / Enroll this feed for private uploads**. Check the channel ID,
    audience, language, recording/artwork rights and private-upload consent. Confirm
    the native approval dialog. Existing feed history is recorded, not processed.
 2. To run daily without Studio, open **Setup Studio.cmd**, choose **6** and enter a
@@ -233,7 +260,7 @@ It can only discover episodes still listed by the feed when it next runs. Plain 
 does not normally make up missed runs. A running Studio worker and the headless
 scanner share a queue and a process lock; they do not encode or upload concurrently.
 
-Inspect **Episode queue** and each enrollment's last scan/error. The queue retains only
+Inspect the library's per-episode status and each enrollment's last scan/error. The queue retains only
 the local transfer receipt and status, not Google's video ID or resumable upload URL.
 **Uploaded** means YouTube accepted the private upload, not that video processing is finished. A failed scan
 does not advance discovery. An interrupted or failed item needs explicit **Retry

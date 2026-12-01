@@ -1,4 +1,4 @@
-import {useState} from "react";
+import {useEffect,useState} from "react";
 import {api, hasConfirmedPhoto, Job, post, SpeakerSummary, Status, time} from "./types";
 import ScriptEditor from "./ScriptEditor";
 import VoiceMemory from "./VoiceMemory";
@@ -12,8 +12,11 @@ type Props={job:Job;status?:Status;busy:boolean;editable:boolean;outdated:boolea
 export default function PreviewFirst({job,status,busy,editable,outdated,refreshPreview,action,flush,receive,change,play,renderFinal,resume,managed=false,hidePlayer=false}:Props) {
   const [name,setName]=useState(""),[rights,setRights]=useState(false),[recordingRights,setRecordingRights]=useState(false);
   const [models,setModels]=useState(false);
+  const [voiceConsent,setVoiceConsent]=useState<Record<string,boolean>>({});
+  const [playbackError,setPlaybackError]=useState("");
   const current=outdated?undefined:job.artifacts?.find(item=>!item.stale && item.snapshot.output_id==="episode" &&
     (!item.sample || item.key===job.preview_key));
+  useEffect(()=>setPlaybackError(""),[current?.id]);
   const active=job.tasks?.find(task=>["queued","running"].includes(task.status));
   const waiting=outdated || !!active || !!job.workflow?.preview_pending;
   const lastRender=job.tasks?.find(task=>task.kind==="render");
@@ -30,6 +33,7 @@ export default function PreviewFirst({job,status,busy,editable,outdated,refreshP
     if(same)same.push(resolved);else bundles.push([resolved]);
   }
   const main=bundles.filter(bundle=>hasConfirmedPhoto(bundle[0]) ||
+    bundle.some(group=>job.speaker_readiness?.unresolved.some(item=>item.speaker_id===group.id)) ||
     !bundle[0].not_main && bundle.reduce((sum,g)=>sum+g.total_us,0)>60e6);
   const others=bundles.filter(bundle=>!main.includes(bundle));
   async function assign(group:SpeakerSummary,person_id:string) {
@@ -44,6 +48,8 @@ export default function PreviewFirst({job,status,busy,editable,outdated,refreshP
       <div className="section-heading"><h4>{group.label}</h4>
         <button className="quiet" disabled={!summary.samples.length} onClick={()=>play(summary)}>Listen to {group.label}</button></div>
       <p className="muted">{time(summary.total_us)} speaking. Match this voice yourself; group numbers never identify a person across episodes.</p>
+      {job.voice_matching?.mapped_groups?.filter(item=>item.speaker_id===group.id).map(item=><p className="voice-reuse-reason"
+        key={item.speaker_id}>Reused your confirmed host evidence: {item.reason} Change, separate or undo below.</p>)}
       {group.portrait_confirmed && group.name && !people.some(person=>person.id===group.person_id) &&
         <button className="quiet" disabled={busy || !editable} onClick={()=>void action(async()=>{
           const saved=await flush();if(!saved)return;
@@ -78,6 +84,23 @@ export default function PreviewFirst({job,status,busy,editable,outdated,refreshP
         onClick={()=>change({speakers:job.speakers?.map(speaker=>speaker.id===group.id?
           {...speaker,portrait:"",portrait_confirmed:false,person_id:"",not_main:true}:speaker)})}>
         {hasConfirmedPhoto(group)?"Remove photo / not a main speaker":group.not_main?"Not a main speaker":"Mark not a main speaker"}</button>
+      {group.person_id&&hasConfirmedPhoto(group)&&job.voice_matching?.enabled&&<details>
+        <summary>Remember this voice locally</summary>
+        <label className="check"><input type="checkbox" checked={!!voiceConsent[group.id]} disabled={busy||!editable}
+          onChange={event=>setVoiceConsent({...voiceConsent,[group.id]:event.target.checked})}/>I permit a local voice fingerprint from this confirmed fragment.</label>
+        <button className="quiet" disabled={busy||!editable||!voiceConsent[group.id]} onClick={()=>void action(async()=>{
+          const saved=await flush();if(!saved)return;
+          receive(await post<Job>(`/jobs/${saved.id}/voices/analyze`,
+            {revision:saved.revision,speaker_id:group.id,consent:true}));setVoiceConsent({...voiceConsent,[group.id]:false});
+        })}>Remember {group.name}'s confirmed voice locally</button>
+      </details>}
+      {hasConfirmedPhoto(group)&&<details><summary>Portrait crop</summary>
+        {(["x","y","zoom"] as const).map(axis=><label key={axis}>{axis==="x"?"Horizontal position":axis==="y"?"Vertical position":"Zoom"}
+          <input type="range" min={axis==="zoom"?1:0} max={axis==="zoom"?3:1} step=".01"
+            value={group.crop?.[axis]??(axis==="zoom"?1:.5)} disabled={busy||!editable}
+            onChange={event=>change({speakers:job.speakers?.map(speaker=>speaker.id===group.id?
+              {...speaker,crop:{x:.5,y:.5,zoom:1,...speaker.crop,[axis]:Number(event.target.value)}}:speaker)})}/></label>)}
+      </details>}
       <details><summary>Add a person and photo</summary>
         <p className="muted">Saved to this podcast for next time. Choosing a photo confirms the name-to-voice mapping.</p>
         <label>Person name<input aria-label={`Person name for ${group.label}`} value={name} maxLength={80}
@@ -118,9 +141,11 @@ export default function PreviewFirst({job,status,busy,editable,outdated,refreshP
       <div className="section-heading"><h2>Your video preview</h2>
         <span className="badge">{current?.sample?"Speech-first sample":current?"Full episode":"Preparing locally"}</span></div>
       {previewError && <p className="error" role="alert">{previewError}</p>}
+      {playbackError&&<p className="error" role="alert">{playbackError}</p>}
       {job.icon_notice && <p className="muted">{job.icon_notice}</p>}
       {current ? <div className="video-frame"><video key={current.id} controls preload="metadata"
-        poster={`/api/artifacts/${current.id}/preview.png`} src={`/api/artifacts/${current.id}/video.mp4`}/></div> :
+        poster={`/api/artifacts/${current.id}/preview.png`} src={`/api/artifacts/${current.id}/video.mp4`}
+        onError={()=>setPlaybackError("This encoded file could not be played. Check the launcher and preserved version history; an unplayable file is not a successful preview.")}/></div> :
         <div className="preview-placeholder"><p>{outdated?"Saving your latest edits before refreshing the preview.":
           waiting?"Preparing your latest speech-first preview.":previewError?"The latest preview could not be rendered.":
           "A current preview is not ready yet."}</p>
@@ -150,16 +175,7 @@ export default function PreviewFirst({job,status,busy,editable,outdated,refreshP
         “Not a main speaker” choice before a full video can advance.</p>
       <div className="speaker-grid">{main.map(personCard)}</div>
       {!!others.length && <details><summary>Other voices ({others.length})</summary><div className="speaker-grid">{others.map(personCard)}</div></details>}
-      <VoiceMemory key={job.id} job={job} busy={busy} action={action} flush={flush} receive={receive}/>
-      {!!people.length && <details><summary>Manage saved podcast people</summary>
-        <p className="muted">Removing a library entry does not remove its photos from existing episodes.</p>
-        {people.map(person=><div className="toolbar" key={person.id}><span>{person.name}</span>
-          <button className="quiet" disabled={busy} onClick={()=>void action(async()=>{
-            const saved=await flush();if(!saved)return;
-            receive(await api<Job>(`/jobs/${saved.id}/people/${person.id}`,{method:"DELETE",
-              body:JSON.stringify({revision:saved.show_profile!.revision})}));
-          })}>Remove saved {person.name}</button></div>)}
-      </details>}
+      <VoiceMemory key={job.id} job={job} busy={busy} action={action} flush={flush} receive={receive} referencesOnly/>
     </section>}
     {!!job.cues.length && <ScriptEditor key={job.id} job={job} disabled={busy || !editable} change={change}/>}
   </>;

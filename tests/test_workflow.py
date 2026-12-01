@@ -63,7 +63,11 @@ def test_preparation_runs_missing_stages_and_exposes_voices_before_real_sample(t
         calls.append("render")
         assert store.get(job["id"])["workflow"]["phase"] == "preview"
         from rss2vid_local.profiles import get_show_profile
-        assert get_show_profile(store, job["episode"]["feed"])["visual"]["preset"] == "studio_ring"
+        profile = get_show_profile(store, job["episode"]["feed"])
+        if job.get("settings_version") == 1:
+            assert profile["visual"] is None
+        else:
+            assert profile["visual"]["preset"] == "studio_ring"
         assert store.get(job["id"])["speakers"]
         assert snap["sample"] and snap["start_us"] == 3_000_000
         store.edit(job["id"], job["revision"], {"title": "Newest title during encoding"})
@@ -84,6 +88,9 @@ def test_preparation_runs_missing_stages_and_exposes_voices_before_real_sample(t
 def test_prepared_episode_reuses_original_transcript_and_identity_for_final(tmp_path, monkeypatch):
     store = Store(tmp_path)
     job = prepared(store)
+    job["speakers"][0]["not_main"] = True
+    job["cues"][0]["speaker_id"] = job["speakers"][0]["id"]
+    store.save_pipeline(job)
     before = store.get(job["id"])
     captures = []
     monkeypatch.setattr(workflow, "render", lambda store, job, snap, progress: captures.append(snap) or {"key": "final"})
@@ -99,6 +106,55 @@ def test_prepared_episode_reuses_original_transcript_and_identity_for_final(tmp_
     source.write_bytes(b"corrupted")
     with pytest.raises(ValueError, match="Source"):
         workflow.prepare_episode(store, job["id"], lambda *args: None, final=True)
+
+
+def test_final_holds_unresolved_voices_and_requests_one_current_ten_second_preview(tmp_path, monkeypatch):
+    from rss2vid_local.readiness import SpeakerHold, speaker_readiness
+    store = Store(tmp_path)
+    job = prepared(store)
+    renders = []
+    monkeypatch.setattr(workflow, "render", lambda *args: renders.append(args))
+    for _ in range(2):
+        with pytest.raises(SpeakerHold) as caught:
+            workflow.prepare_episode(store, job["id"], lambda *args: None, final=True)
+        assert caught.value.readiness == speaker_readiness(store.get(job["id"]))
+    held = store.get(job["id"])
+    assert held["workflow"]["phase"] == "held" and held["workflow"]["hold_reason"]
+    assert held["workflow"]["speaker_readiness"] == caught.value.readiness
+    assert not renders
+    workflow.reconcile_previews(store, now=time.time()+2)
+    tasks = store.tasks(job["id"])
+    assert len(tasks) == 1 and tasks[0]["kind"] == "render"
+    with store.connection() as db:
+        snap = json.loads(db.execute("SELECT input FROM tasks WHERE id=?", (tasks[0]["id"],)).fetchone()["input"])["snapshot"]
+    assert snap["sample"] and snap["end_us"] - snap["start_us"] == 10_000_000
+    workflow.complete_preview(store, job["id"], snap)
+    assert store.get(job["id"])["workflow"]["phase"] == "held"
+
+
+def test_final_checks_readiness_after_current_preparation_reuse_and_preview_still_allowed(tmp_path, monkeypatch):
+    from rss2vid_local import voice_matching
+    store = Store(tmp_path)
+    job = prepared(store)
+    calls = []
+
+    def reuse(store, job, progress):
+        calls.append("reuse")
+        job["speakers"][0]["not_main"] = True
+        job["cues"][0]["speaker_id"] = job["speakers"][0]["id"]
+        store.save_pipeline(job)
+        return store.get(job["id"])
+
+    monkeypatch.setattr(voice_matching, "reuse_hosts", reuse)
+    monkeypatch.setattr(workflow, "render", lambda store, job, snap, progress:
+                        calls.append("sample" if snap["sample"] else "final") or {})
+    workflow.prepare_episode(store, job["id"], lambda *args: None, final=True)
+    assert calls == ["reuse", "final"]
+    job = prepared(Store(tmp_path / "other"))
+    other_store = Store(tmp_path / "other")
+    monkeypatch.setattr(voice_matching, "reuse_hosts", lambda store, job, progress: job)
+    workflow.prepare_episode(other_store, job["id"], lambda *args: None)
+    assert calls[-1] == "sample"
 
 
 def test_preview_edits_coalesce_persistently_without_cancelling_manual_render(tmp_path):

@@ -3,15 +3,8 @@ import json
 import time
 
 from .audio import show_key
-from .catalog import _aliases, _find, _numbered, resolve
+from .catalog import episode_identity, resolve
 from .models import digest
-
-
-def episode_identity(db, episode):
-    row = _find(db,show_key(episode["feed"]),episode)
-    aliases = list(_aliases(episode))
-    return row["identity"] if row else digest(aliases[0]) if aliases else digest(
-        [episode["feed"],episode.get("title",""),episode.get("date","")])
 
 
 def remember_feed(store, url, result):
@@ -75,12 +68,18 @@ def library(store, feed=None, *, projection=None):
                 task = active[row["job_id"]]
                 row.update(status="uploading" if task["kind"]=="youtube-upload" else "preparing",
                            message=task["message"],progress=task["progress"])
+        if projection is None and db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='batch_items'").fetchone():
+            from .batch_library import project
+            projection = {"items":[item for key in feeds if not requested or key==requested
+                                   for item in project(store,db,key).values()]}
         if projection:
             for item in projection.get("items",[]):
                 key = (show_key(item["feed"]),item["identity"])
                 if key in rows:
                     rows[key].update({name:item[name] for name in
-                        ("status","message","artifact_id","item_id","transfer_id") if name in item})
+                        ("job_id","status","message","artifact_id","item_id","transfer_id",
+                         "retryable","releasable") if name in item})
         for row in rows.values():
             episode = row.pop("episode")
             row.update(title=episode["title"],date=episode.get("publication_date"),

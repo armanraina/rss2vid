@@ -90,7 +90,7 @@ def test_real_adapters_keep_manual_batch_and_scheduled_private_consent_separate(
         assert queue.scan()[0]["queued"] == 1
         drain()
         held, = queue.state()["items"]
-        assert held["status"] == "held" and calls == []
+        assert held["status"] == "held" and calls == [], held["message"]
         job = store.get(held["job_id"])
         store.edit(job["id"],job["revision"],{"speakers":[{**job["speakers"][0], "not_main":True}]})
         queue.release(held["id"])

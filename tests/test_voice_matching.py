@@ -136,3 +136,210 @@ def test_removing_person_during_capture_cannot_recreate_reference(tmp_path,monke
     with pytest.raises(Conflict,match="permissions"):
         voices.remember_reference(store,old,old["speakers"][0]["id"],evidence([1.,0.,0.]),consent=True)
     assert voices.describe(store,old)["references"] == []
+
+
+def host_fixture(store, *, include_guest=False):
+    from rss2vid_local.profiles import get_show_profile
+    host = add_person(store, FEED, "A recurring host", picture(), True)
+    guest = add_person(store, FEED, "Known guest", picture(), True) if include_guest else None
+    voices.set_settings(store, FEED, get_show_profile(store, FEED)["revision"], True, [host["id"]])
+    old = mapped(store, "old", host)
+    voices.remember_reference(store, old, old["speakers"][0]["id"], evidence([1.,0.,0.]), consent=True)
+    if guest:
+        old_guest = mapped(store, "old-guest", guest)
+        voices.remember_reference(store, old_guest, old_guest["speakers"][0]["id"],
+                                  evidence([0.,1.,0.]), consent=True)
+    new = job(store, "current")
+    new.update(duration_us=120_000_000, speakers=[
+        Speaker(id="c"*32, label="Speaker 1").model_dump(),
+        Speaker(id="d"*32, label="Speaker 2").model_dump()],
+        speaker_turns=[{"id":"e"*32, "speaker_id":"c"*32, "start_us":0, "end_us":60_000_000, "confirmed":False},
+                       {"id":"f"*32, "speaker_id":"d"*32, "start_us":60_000_000, "end_us":120_000_000,
+                        "confirmed":False}])
+    store.save_pipeline(new)
+    return host, guest, new
+
+
+def allow_reuse(store, host):
+    from rss2vid_local.profiles import get_show_profile
+    return voices.set_host_settings(store, FEED, get_show_profile(store, FEED)["revision"], True,
+                                    recurring_hosts=[host["id"]])
+
+
+def synthetic_analysis(monkeypatch, vectors, calls):
+    def analyze(store, current, progress, **kwargs):
+        calls.append(kwargs)
+        for identity in kwargs.get("group_ids", vectors):
+            if identity in vectors:
+                voices.cache_evidence(store, current, identity, evidence(vectors[identity]))
+    monkeypatch.setattr(voices, "analyze", analyze)
+
+
+def test_legacy_opt_in_never_enables_reuse_and_disabled_settings_never_scan(tmp_path, monkeypatch):
+    from rss2vid_local.profiles import get_show_profile
+    store = Store(tmp_path)
+    host, _, current = host_fixture(store)
+    calls = []
+    synthetic_analysis(monkeypatch, {"c"*32:[1.,0.,0.]}, calls)
+    assert not voices.describe(store, current)["auto_reuse_hosts_enabled"]
+    voices.reuse_hosts(store, current, lambda *args: None)
+    assert calls == []
+    allow_reuse(store, host)
+    voices.set_settings(store, FEED, get_show_profile(store, FEED)["revision"], False, [host["id"]])
+    voices.reuse_hosts(store, store.get(current["id"]), lambda *args: None)
+    assert calls == []
+    assert not get_show_profile(store, FEED)["auto_reuse_hosts_enabled"]
+    assert voices.describe(store, current)["references"]
+
+
+def test_hosts_only_multiple_fragments_reuse_with_provenance_and_undo_sticks(tmp_path, monkeypatch):
+    from rss2vid_local.profiles import replace_assignment
+    from rss2vid_local.readiness import speaker_readiness
+    store = Store(tmp_path)
+    host, _, current = host_fixture(store)
+    allow_reuse(store, host)
+    calls = []
+    synthetic_analysis(monkeypatch, {"c"*32:[1.,.02,0.], "d"*32:[.99,.01,0.]}, calls)
+    assigned = voices.reuse_hosts(store, current, lambda *args: None)
+    assert {g["person_id"] for g in assigned["speakers"]} == {host["id"]}
+    assert speaker_readiness(assigned)["ready"]
+    assert len(assigned["visual"]["featured"]) == 1
+    state = voices.describe(store, assigned)
+    assert len(state["mapped_groups"]) == 2
+    assert all(g["reason"] and g["reference_ids"] and g["method"] == "authorized_local_recurring_host"
+               for g in state["mapped_groups"])
+    undone = replace_assignment(store, current["id"], assigned["revision"], "c"*32, undo=True)
+    assert not undone["speakers"][0]["person_id"]
+    reopened = voices.reuse_hosts(store, undone, lambda *args: None)
+    assert len(calls) == 1 and not reopened["speakers"][0]["person_id"]
+    assert len(voices.describe(store, reopened)["mapped_groups"]) == 1
+
+
+@pytest.mark.parametrize("second", [[0.,1.,0.], [0.,0.,1.], [.71,.70,0.], [.84,.40,.36]])
+def test_known_guest_unknown_noisy_and_ambiguous_voices_remain_unresolved(tmp_path, monkeypatch, second):
+    from rss2vid_local.readiness import speaker_readiness
+    store = Store(tmp_path)
+    host, guest, current = host_fixture(store, include_guest=True)
+    allow_reuse(store, host)
+    calls = []
+    synthetic_analysis(monkeypatch, {"c"*32:[1.,.01,0.], "d"*32:second}, calls)
+    assigned = voices.reuse_hosts(store, current, lambda *args: None)
+    assert assigned["speakers"][0]["person_id"] == host["id"]
+    assert not assigned["speakers"][1]["person_id"]
+    assert not speaker_readiness(assigned)["ready"]
+    if second == [0.,1.,0.]:
+        assert voices.describe(store, assigned)["suggestions"][0]["person_id"] == guest["id"]
+
+
+def test_absent_host_never_assigned_and_removal_revokes_authorization(tmp_path, monkeypatch):
+    store = Store(tmp_path)
+    host, guest, current = host_fixture(store, include_guest=True)
+    allow_reuse(store, host)
+    calls = []
+    synthetic_analysis(monkeypatch, {"c"*32:[0.,1.,0.], "d"*32:[0.,0.,1.]}, calls)
+    result = voices.reuse_hosts(store, current, lambda *args: None)
+    assert not any(g["person_id"] for g in result["speakers"])
+    reference = next(r for r in voices.describe(store, result)["references"] if r["person_id"] == host["id"])
+    voices.forget_reference(store, FEED, reference["id"])
+    other = job(store, "after-reference-removal")
+    other["speakers"] = [Speaker(id="a"*32, label="Speaker 1").model_dump()]
+    store.save_pipeline(other)
+    voices.reuse_hosts(store, other, lambda *args: None)
+    assert len(calls) == 1
+
+
+def test_one_of_two_hosts_absent_is_not_filled_by_frequency_or_group_number(tmp_path, monkeypatch):
+    from rss2vid_local.profiles import get_show_profile
+    store = Store(tmp_path)
+    host, _, current = host_fixture(store)
+    absent = add_person(store, FEED, "Another recurring host", picture(), True)
+    previous = mapped(store, "previous-other-host", absent)
+    voices.remember_reference(store, previous, previous["speakers"][0]["id"],
+                              evidence([0.,1.,0.]), consent=True)
+    voices.set_host_settings(store, FEED, get_show_profile(store, FEED)["revision"], True,
+                             recurring_hosts=[host["id"], absent["id"]])
+    calls = []
+    synthetic_analysis(monkeypatch, {"c"*32:[1.,0.,0.], "d"*32:[0.,0.,1.]}, calls)
+    assigned = voices.reuse_hosts(store, current, lambda *args: None)
+    assert assigned["speakers"][0]["person_id"] == host["id"]
+    assert not assigned["speakers"][1]["person_id"]
+    assert absent["id"] not in {g["person_id"] for g in assigned["speakers"]}
+
+
+def test_explicit_correction_is_not_overwritten_on_next_preparation(tmp_path, monkeypatch):
+    store = Store(tmp_path)
+    host, guest, current = host_fixture(store, include_guest=True)
+    allow_reuse(store, host)
+    calls = []
+    synthetic_analysis(monkeypatch, {"c"*32:[1.,0.,0.]}, calls)
+    assigned = voices.reuse_hosts(store, current, lambda *args: None)
+    corrected = assign_person(store, assigned["id"], assigned["revision"], "c"*32, guest["id"])
+    voices.reuse_hosts(store, corrected, lambda *args: None)
+    assert store.get(current["id"])["speakers"][0]["person_id"] == guest["id"]
+    assert not voices.describe(store, store.get(current["id"]))["mapped_groups"]
+    assert len(calls) == 1
+
+
+def test_reference_revocation_during_comparison_prevents_automatic_confirmation(tmp_path, monkeypatch):
+    from rss2vid_local.store import Conflict
+    store = Store(tmp_path)
+    host, _, current = host_fixture(store)
+    allow_reuse(store, host)
+    from rss2vid_local import profiles
+    copy_asset = profiles._copy_asset
+    reference = voices.describe(store, current)["references"][0]["id"]
+    calls = []
+    synthetic_analysis(monkeypatch, {"c"*32:[1.,0.,0.]}, calls)
+
+    def revoke_during_copy(*args):
+        copy_asset(*args)
+        voices.forget_reference(store, FEED, reference)
+
+    monkeypatch.setattr(profiles, "_copy_asset", revoke_during_copy)
+    with pytest.raises(Conflict, match="references changed"):
+        voices.reuse_hosts(store, current, lambda *args: None)
+    assert not any(g["person_id"] for g in store.get(current["id"])["speakers"])
+
+
+def test_settings_route_is_revision_checked_per_show_and_get_never_analyzes(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from rss2vid_local.host_routes import hosts_router
+    from rss2vid_local.profiles import get_show_profile
+    from rss2vid_local.store import Conflict
+    store = Store(tmp_path)
+    host, _, current = host_fixture(store)
+    app = FastAPI()
+    app.include_router(hosts_router(store))
+    monkeypatch.setattr(voices, "analyze", lambda *args, **kwargs: pytest.fail("GET must never analyze"))
+    before = copy.deepcopy(store.get(current["id"]))
+    with TestClient(app) as client:
+        response = client.get("/api/shows/hosts", params={"feed":FEED})
+        assert response.status_code == 200 and not response.json()["auto_reuse_hosts_enabled"]
+        profile = response.json()
+        response = client.post("/api/shows/hosts", json={"feed":FEED, "revision":profile["revision"],
+                                                       "auto_reuse_hosts_enabled":True})
+        assert response.status_code == 200
+        assert response.json()["people"] == profile["people"]
+        assert response.json()["rights_confirmed"] == profile["rights_confirmed"]
+        assert response.json()["auto_reuse_hosts_enabled"]
+        assert not get_show_profile(store, "https://example.org/other").get("auto_reuse_hosts_enabled", False)
+        assert voices.describe(store, current)["references"]
+        assert store.get(current["id"]) == before
+    with pytest.raises(Conflict):
+        voices.set_host_settings(store, FEED, profile["revision"], False)
+    updated = voices.set_host_settings(store, FEED, get_show_profile(store, FEED)["revision"], False)
+    assert not updated["auto_reuse_hosts_enabled"]
+    assert voices.describe(store, current)["references"]
+
+
+def test_explicit_suggestion_analysis_and_ordinary_reads_never_assign(tmp_path, monkeypatch):
+    store = Store(tmp_path)
+    host, _, current = host_fixture(store)
+    allow_reuse(store, host)
+    calls = []
+    synthetic_analysis(monkeypatch, {"c"*32:[1.,0.,0.]}, calls)
+    voices.analyze(store, current, lambda *args: None)
+    assert voices.describe(store, current)["suggestions"]
+    assert not any(g["person_id"] for g in store.get(current["id"])["speakers"])
+    assert "host_reuse" not in store.get(current["id"])

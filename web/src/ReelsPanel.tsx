@@ -161,6 +161,7 @@ export default function ReelsPanel({job,busy,flush,receive,action}:ReelsPanelPro
                   aria-label={`${video.sample?"Sample":"Final"} vertical video: ${clip.title}`}
                   src={`/api/artifacts/${video.id}/video.mp4`}
                   poster={`/api/artifacts/${video.id}/preview.png`}
+                  onError={()=>setError("This exact vertical file could not be played. Check the launcher or render a current version before approving it.")}
                   onEnded={()=>setWatched(current=>current.includes(video.id)?current:[...current,video.id])}>
                   <track kind="captions" src={`/api/artifacts/${video.id}/captions.vtt`}
                     srcLang={job.language} label="Transcript captions" default/>

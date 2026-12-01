@@ -3,7 +3,7 @@ A local podcast video review application, with the original batch GUI preserved 
 
 ## New local review app
 
-Open **RSS2Vid Studio**, enter an RSS feed, select an episode and **Start preview**. The app downloads,
+Open **RSS2Vid Studio**, add a podcast, select one or several episodes in its saved library and **Prepare selected locally**. The app downloads,
 transcribes and groups voices locally, then renders a speech-first preview using
 saved podcast settings. Match detected voices to saved photos while it encodes.
 Script editing and technical controls are optional. Local review and export
@@ -34,7 +34,7 @@ Set-Location ..
 ```
 
 First-time preparation needs public speech/voice models (approximately 533 MB total).
-Consent to their download once in the feed picker, or install them with the commands
+Consent to their download once when preparing an episode, or install them with the commands
 below. This downloads weights, **not** hosted inference; no recording is sent:
 
 ```powershell
@@ -51,14 +51,14 @@ Mutations require the exact local Origin or browser-provided `Sec-Fetch-Site:
 same-origin`; requests from other websites are rejected, including media reads
 identified as cross-site. Ordinary browser navigation and local reads without
 an Origin header work normally.
-The feed controls open without waiting for local setup checks or the project list.
-Those load independently; failures show **Retry setup checks** or **Retry project list**
+The library opens without waiting for local setup checks.
+Those load independently; failures show explicit retry controls
 instead of blocking the application. Unresponsive local reads time out after 15 seconds.
 Project polling uses library summaries, waits for each refresh to finish, and never starts a render.
 Closing the launcher stops its worker and owned child processes; restart it to
 retry an interrupted stage. Only one launcher can use a data directory.
 
-**Batch and daily processing:** multiselect episodes in the feed picker to queue local
+**Batch and daily processing:** multiselect episodes in the same podcast library to queue local
 full-episode videos for review. Preparation never uploads. To send a reviewed
 backlog, confirm the exact eligible full videos and private channel separately.
 A substantial unresolved voice holds only its episode. Daily private delivery
@@ -80,8 +80,9 @@ The bundled Noto Sans and Noto Serif fonts include their OFL notices. FFmpeg its
 
 ### Review workflow
 
-1. Load a public HTTPS RSS feed, select an episode and **Start preview**. This is the
-   single confirmation of the episode choice, not a series of per-stage buttons.
+1. **Add podcast** with a public HTTPS RSS feed. The saved library has one row per episode,
+   including existing projects, with clear preparation, attention, review and transfer states.
+   Select one or several episodes and **Prepare selected locally**.
    The first use asks for recording/artwork rights and any missing-model download
    consent; later episodes of that feed reuse saved rights and installed models.
 2. Listen to a detected voice and click the matching saved person. New people/photos
@@ -89,25 +90,31 @@ The bundled Noto Sans and Noto Serif fonts include their OFL notices. FFmpeg its
    never identify the same person in later episodes. Mapping is available before
    the first sample finishes. Consecutive edits replace obsolete automatic samples;
    manual full renders, approvals, exports and uploads are not cancelled by this mechanism.
-3. Watch the **actual encoded** short preview. **Edit script** opens speaker-attributed
+3. Open an episode on its **actual encoded** current preview. **Edit script** opens speaker-attributed
    paragraphs only when wanted; text edits retain IDs, attribution and timing.
-   **Fine tune look, audio, clips and review** contains the original advanced tools,
-   precise timing controls, heuristic clip suggestions and vertical rendering.
-4. Choose **Render full video for review**, watch the result and approve/reject that
+   **Episode adjustments** contains optional settings; **Rendered version history** preserves old files.
+4. Choose **Prepare full video for review**, watch the exact landscape result and approve/reject that
    version. Export copies approved files locally; optional YouTube upload has a
    separate confirmation. Samples cannot be approved. No Instagram uploader exists.
 
-The warm single-episode path is four actions after entering the URL: load feed,
-select episode, Start preview, map one saved person. Each additional person is one
-mapping click; no download/transcribe/detect/sample action is needed. A first-time
-batch needs the models installed first (use Setup or one consented preview).
+**Settings inheritance:** **App defaults → podcast Settings → Episode adjustments**.
+Every production field shows its source and has a scoped reset. New library episodes inherit
+defaults; explicit existing choices remain pinned until reset. Podcast settings include
+audio, RSS icon, look/accent, numbering offset and verified YouTube destination.
+Opening an existing prepared episode can refresh its short preview, never a full render.
 
-**Podcast profiles:** New episodes inherit the saved show name, icon, accent and
-look. In fine tuning, **Podcast look / Remember this look and icon** saves future
-defaults; **Only change this episode** keeps an override. Existing episodes are not
-silently rewritten. Confirmed photos from old projects have an explicit **Save
-[name]'s confirmed photo for this podcast** action. Removing a library person keeps
-older episode photos intact. Opening/upgrading a project never starts preparation.
+**Reels:** The separate **Reels / Instagram / 9:16 export** output offers up to three
+non-overlapping 30–60-second local candidates during preparation where speech permits.
+They are distributed sentence-based suggestions, **not semantic highlight rankings**.
+Opening does not regenerate them or replace manual, edited or skipped clips.
+Use **Keep / Trim / Skip** or **Pick from script**, play the actual vertical preview,
+then render, review and export that exact Reel independently. **Reels to review** spans
+saved episodes. A full-video approval/export never approves or includes its Reels.
+There is **no Instagram connection or posting**.
+
+**People:** Reusable portraits and recurring-host preferences belong to the podcast.
+Every confirmed episode person with a photo gets one tile, without placeholders or a
+separate featured-person step. Removing a saved person does not rewrite old recordings.
 
 With saved artwork-use permission, a podcast without a chosen icon automatically
 uses its channel-level RSS artwork (iTunes first, then standard RSS image), cached
@@ -130,9 +137,15 @@ a chosen, user-mapped fragment as a reference. Voice fingerprints stay in the lo
 Studio database, scoped to this show; references show their source and can be removed.
 Disabling clears comparison caches; removing a library person removes their references.
 New detections can compare against these examples; existing recordings are compared
-only on request. Suggestions need explicit confirmation and never populate unattended
-graphics or create upload approval. Recurring-host preferences order choices, not
-identity evidence. Conservative TitaNet similarity checks require six seconds in two
+only on request. Suggestions normally need explicit confirmation. In podcast **People**,
+separate opt-ins permit voice comparison and **automatic reuse of designated recurring hosts**.
+Only strong current same-show acoustic evidence from explicitly saved references can
+confirm those hosts; names, frequency and anonymous group IDs are never attendance evidence.
+Reuse shows its reason and a correction/undo action. Disable reuse or remove a reference
+at any time; enabling it does not scan older recordings or create upload approval.
+Uncertain guests, noisy or absent hosts cause abstention; unresolved substantial speech
+holds only its episode, with Listen, match-person/photo or **Not a main speaker** resolution.
+Conservative TitaNet similarity checks require six seconds in two
 clean windows and may abstain on guests, overlap or changed recording conditions.
 In a two-public-voice check, clean held-out speech matched; telephone, added noise
 and room effects abstained. This is not a calibrated identity probability or a
@@ -144,22 +157,20 @@ display cues. Vertical safe-area guides are conservative layout margins, not a
 guarantee about platform overlays. Original voices and timing are preserved; optional
 render cleanup, AAC encoding and resampling mean output is not bit-identical.
 
-Optional manual Copilot assistance prepares a timestamped excerpt/prompt for you
-to copy into your existing chat. Doing that sends text to Copilot and may consume
-your allowance. Paste JSON back as unverified suggestions. There is no embedded
-Copilot SDK, undocumented endpoint, audio API, paid provider or automatic cloud call.
+There is no embedded Copilot SDK, undocumented endpoint, audio API, paid provider
+or automatic cloud call. Local clip suggestions require no AI account.
 
 ### Show audio defaults and episode overrides
 
-**Render audio** shows the persisted show default, the episode choice and its
+**Settings / Original audio** shows the persisted show default, the episode choice and its
 effective value. The Arman and Akhil Show's Spreaker feed (show **5817649**) initially
 uses **Light noise reduction and leveling**, as selected after the recent-episode
 auditions. Other feeds initially use **Original audio**. The initial setting ships
 with Studio, including fresh standalone data; updates do not reset later choices.
 
-Leave **Episode audio / Use show default** to inherit for landscape videos, Reels
-and samples. Choose **Original audio** there to override only this episode, or
-change **Show audio default** to revert the feed. Explicit episode choices survive
+Use **Episode adjustments / Original audio** for a per-episode override, or reset
+that field to the podcast default. Change podcast **Settings / Original audio**
+to change the show. The effective choice applies to landscape videos, Reels and samples. Explicit episode choices survive
 show-default changes. These settings save locally; no account or model is needed.
 Changing effective audio makes affected versions stale and requires a new final
 render and approval. The currently active automatic short preview refreshes after
@@ -193,8 +204,7 @@ This downloads approximately 47 MB of verified pyannote segmentation ONNX and
 NVIDIA TitaNet-S embedding weights, with MIT/Apache-2.0 licenses. No additional
 account is needed; no audio or transcript leaves the computer.
 
-The automatic preview flow detects voices when missing. For manual recovery, open
-**Fine tune look, audio, clips and review / Studio / Detect speakers locally**.
+The automatic preparation flow detects voices when missing.
 Existing recordings are never retranscribed or redetected just by opening or upgrading the app.
 Progress and failures appear with the other local tasks. Anonymous cards are ranked
 by speaking time and offer up to three short original-audio samples. Listen and enter
@@ -207,16 +217,15 @@ up to 32 excerpts in memory and leaves the source/job untouched.
 
 Every episode voice with a named, confirmed photo appears in the normal list and
 the video automatically. There is no separate main-speaker checkbox or three-person
-limit. Unmatched voices with **strictly more than 60 seconds** of corrected turn
-time also appear in the normal list; shorter voices stay under **Other voices**.
-The duration threshold only organizes unmatched cards, never graphics. Choose
+limit. Readiness-relevant unmatched voices appear alongside the correction actions; shorter
+voices can stay under **Other voices**. The duration threshold only organizes unmatched cards, never graphics. Choose
 **Separate / no photo** or remove the local portrait to omit it; saved library
 people without an episode mapping never appear.
 
-Merge duplicate groups, or add an anonymous group and reassign selected turns when
-different voices were combined. Brief, overlapping and Unknown turns have a
-collapsed correction filter; caption-level overrides remain there, not in normal
-transcript editing. These actions
+In **Episode adjustments / Precise timing and voice correction**, merge duplicate
+groups, or add an anonymous group and reassign selected turns when
+different voices were combined. Optional caption timing controls stay there,
+not in normal transcript editing. These actions
 preserve source audio, caption text and timings. Identity changes invalidate only
 affected rendered versions and their approvals. Legacy manual labels survive.
 Ad voices stay distinct; the app does not guess names or combine all ads into one
@@ -239,8 +248,8 @@ are not reset or rerun. Use **Merge a duplicate voice** for existing detections.
 
 ### Speaker portraits and selectable looks
 
-Open **Fine tune look, audio, clips and review**, then the **studio** tab and
-**Choose the whole look**. Choose **Studio Ring** (fixed circles, turn-lit rims and a speech-peaked
+Open podcast **Settings** or **Episode adjustments / Video look**.
+Choose **Studio Ring** (fixed circles, turn-lit rims and a speech-peaked
 waveform) or **Margin Notes** (square portrait rail, larger left-aligned serif
 captions and spaced waveform bars). Vertical output is recomposed, not cropped.
 Existing jobs keep **Classic waveform** until you explicitly choose another look;
@@ -414,25 +423,27 @@ actual CPU transcription, corrected speaker/caption data, 1920x1080 landscape an
 script verifies actual cancellation, interruption and stage retry. The fixture
 videos are not evidence of a real episode's editorial or transcription quality.
 
-Current Studio browser and portrait acceptance use isolated synthetic speech and
-geometric portraits, never user recordings:
+Current library-first browser acceptance uses isolated synthetic speech and geometric
+portraits, never user recordings. Build into a separate directory so a running source
+app's UI/backend pairing is not changed:
 
 ```powershell
-.\.venv\Scripts\python -m scripts.verify_studio
-.\.venv\Scripts\python -m rss2vid_local --data .rss2vid\studio-check\ui serve --port 8766
+npm --prefix web run build -- --outDir ..\.rss2vid\library-ui --emptyOutDir
+.\.venv\Scripts\python -m scripts.verify_library_fixture --root .rss2vid\library-check --static .rss2vid\library-ui --port 8777 --serve
 ```
 
 In another terminal:
 
 ```powershell
-$env:REVIEW_URL = 'http://127.0.0.1:8766'
-$env:STUDIO_DATA = Join-Path (Get-Location).Path '.rss2vid\studio-check\ui'
-Set-Location web
-node studio-smoke.mjs
+node scripts\verify_library.mjs http://127.0.0.1:8777 .rss2vid\library-evidence
 ```
 
-This verifies speaker visibility, in-flight autosave, conflicts/draft recovery, speech-first/custom samples,
-and unchanged final approvals/export. Encoded checks cover both presets and formats,
+Stop the fixture server with Ctrl+C afterward. The browser verifier refuses a server
+without its synthetic-fixture marker. It checks stable rows, one/many preparation,
+actual landscape/vertical playback, independent exact-file exports, wrong-channel blocks,
+host permissions without scans, held-voice correction, concurrent settings conflicts,
+scoped publishing policy, optional timing controls, mobile/keyboard access and pending startup.
+The older isolated portrait checks cover both presets and formats,
 one/two/three-person layouts, a third active portrait and long vertical titles.
 `scripts.verify_visuals` retains the detailed nine-state portrait/waveform checks;
 `scripts.verify_speakers` retains consent-based model-fixture verification.
@@ -449,8 +460,9 @@ same synthetic-only `STUDIO_DATA`/`REVIEW_URL` setup for bounded playback, loadi
 stop/switch, errors, focus and unchanged source navigation. Hour-long CBR/VBR
 fixture checks additionally confirmed accurate late seeking; these are resource/
 transport checks, not diarization accuracy guarantees.
-The earlier `smoke.mjs`, `speakers-smoke.mjs` and `visuals-smoke.mjs` target the
-superseded multi-tab/manual-save UI; use `studio-smoke.mjs` for the current UI.
+The earlier `studio-smoke.mjs`, `smoke.mjs`, `speakers-smoke.mjs`, `visuals-smoke.mjs`
+and `verify_preview_first.mjs` target superseded UI shells; use
+`scripts\verify_library.mjs` for the current UI.
 Final video quality still depends on human-corrected transcription/turn attribution
 and supplied photos; the fixtures do not establish real-podcast diarization accuracy.
 

@@ -42,7 +42,7 @@ def _clip(job, clip_id):
 def _save(db, job):
     job["revision"] += 1
     db.execute("UPDATE jobs SET data=? WHERE id=?",
-               (json.dumps({key: value for key, value in job.items() if key != "audio_settings"}),
+               (json.dumps({key: value for key, value in job.items() if key not in ("audio_settings","settings_info")}),
                 job["id"]))
 
 
@@ -232,6 +232,7 @@ def describe(store, job_id):
     from .profiles import get_show_profile, previous_assignment
     from .speakers import summaries
     from .voice_matching import describe as voice_status
+    from .readiness import speaker_readiness
     job = store.get(job_id)
     try:
         preview_key = digest(snapshot(job, "episode", True))
@@ -240,6 +241,8 @@ def describe(store, job_id):
     return {**{key: value for key, value in job.items() if key != "history"},
             "preview_key": preview_key, "numbering": settings(store, job["episode"]["feed"]),
             "speaker_summaries": summaries(job),
+            "speaker_readiness":speaker_readiness(job),
+            "library_item":store.library_item(job_id),
             "voice_undo": [group["id"] for group in job.get("speakers", [])
                            if previous_assignment(job, group["id"])],
             "voice_matching": voice_status(store, job),

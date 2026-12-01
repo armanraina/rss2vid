@@ -1,5 +1,5 @@
 import {useEffect,useState} from "react";
-import {api,ShowProfile} from "./types";
+import {api,post,ShowProfile} from "./types";
 import {errorText} from "./libraryTypes";
 
 export default function ShowPeople({feed}:{feed:string}) {
@@ -9,6 +9,17 @@ export default function ShowPeople({feed}:{feed:string}) {
   useEffect(()=>{void load().catch(error=>setError(errorText(error)));},[feed]);
   async function act(work:()=>Promise<void>){setBusy(true);setError("");
     try{await work();}catch(error){setError(errorText(error));}finally{setBusy(false);}}
+  async function hostSettings(changes:Partial<ShowProfile>){
+    if(!profile)return;
+    const previous=profile,updated={...profile,...changes};
+    setProfile(updated);
+    try {
+      setProfile(await post<ShowProfile>("/shows/hosts",{feed,revision:profile.revision,
+        voice_matching_enabled:!!updated.voice_matching_enabled,
+        auto_reuse_hosts_enabled:!!updated.auto_reuse_hosts_enabled,
+        recurring_hosts:updated.people.filter(person=>person.recurring_host).map(person=>person.id)}));
+    } catch(error){setProfile(previous);throw error;}
+  }
   return <section className="panel"><h2>People</h2>
     <p className="muted">Reusable, permissioned photos for this podcast. Saving someone here never claims they attended an episode.
       Match a voice in an episode after listening. Every confirmed episode person with a photo gets one tile.</p>
@@ -16,12 +27,30 @@ export default function ShowPeople({feed}:{feed:string}) {
     <div className="people-library">{profile?.people.map(person=><article key={person.id}>
       <img alt={person.name} src={`/api/library/people/${person.id}/portrait?feed=${encodeURIComponent(feed)}`}/>
       <h3>{person.name}</h3>{person.recurring_host&&<span className="badge">Recurring host</span>}
+      <label className="check"><input type="checkbox" checked={!!person.recurring_host} disabled={busy}
+        onChange={event=>void act(()=>hostSettings({people:profile.people.map(item=>item.id===person.id?
+          {...item,recurring_host:event.target.checked}:item)}))}/>Recurring host</label>
       <button className="quiet" disabled={busy} onClick={()=>void act(async()=>{
         setProfile(await api(`/library/people/${person.id}`,{method:"DELETE",
           body:JSON.stringify({feed,revision:profile.revision})}));
       })}>Remove saved {person.name}</button>
     </article>)}</div>
     {profile&&!profile.people.length&&<p>No saved people yet. Add a person, then match their real voice in an episode.</p>}
+    {profile&&<section className="host-setup"><h3>One-time local recurring-host setup</h3>
+      <p className="muted">Choose hosts above, match their real voices in one prepared episode, then use
+        “Remember this voice locally” there with your permission. Photos and names alone never prove attendance.</p>
+      <label className="check"><input type="checkbox" checked={!!profile.voice_matching_enabled} disabled={busy}
+        onChange={event=>void act(()=>hostSettings({voice_matching_enabled:event.target.checked,
+          ...(!event.target.checked?{auto_reuse_hosts_enabled:false}:{})}))}/>
+        Enable local voice comparisons for this podcast</label>
+      <label className="check"><input type="checkbox" checked={!!profile.auto_reuse_hosts_enabled}
+        disabled={busy||!profile.voice_matching_enabled}
+        onChange={event=>void act(()=>hostSettings({auto_reuse_hosts_enabled:event.target.checked}))}/>
+        I permit strong confirmed host voice evidence to reuse these host photos during future requested preparation.</label>
+      <p className="muted">Off by default. This enables no scan, schedule or upload. Guests, absent hosts and uncertain/noisy
+        matches are never filled in by expectation. A substantial unresolved voice holds only its episode.
+        Disable this permission or remove a saved voice reference at any time; existing exports stay unchanged.</p>
+    </section>}
     <details><summary>Add a person</summary><fieldset disabled={busy}>
       <label>Name<input value={name} maxLength={80} onChange={event=>setName(event.target.value)}/></label>
       <label className="check"><input type="checkbox" checked={rights} onChange={event=>setRights(event.target.checked)}/>

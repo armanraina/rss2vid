@@ -11,6 +11,45 @@ from rss2vid_local.store import Store
 FEED = "https://example.org/library.xml"
 
 
+def test_settings_reject_stale_writes_and_non_boolean_waveforms(tmp_path):
+    from rss2vid_local.production import read_settings, save_settings
+    from rss2vid_local.store import Conflict
+    store = Store(tmp_path)
+    save_settings(store,"show",FEED,0,{"waveform":False})
+    with pytest.raises(Conflict):
+        save_settings(store,"show",FEED,0,{"accent":"#123456"})
+    with pytest.raises(ValueError,match="waveform"):
+        save_settings(store,"show",FEED,1,{"waveform":"false"})
+    assert read_settings(store,"show",FEED)["values"]["waveform"] is False
+
+
+def test_switch_to_automatic_icon_does_not_relabel_a_custom_logo(tmp_path):
+    from rss2vid_local.production import resolve_job
+    store = Store(tmp_path)
+    job = store.create(episode(1),inherit_defaults=True)
+    job["icon_mode"] = "custom"
+    job["brand"]["logo"] = "old-custom.png"
+    with store.connection() as db:
+        resolved = resolve_job(db,job)
+    assert resolved["icon_mode"] == "auto"
+    assert resolved["brand"]["logo"] == ""
+
+
+def test_episode_visual_edit_does_not_freeze_inherited_show_defaults(tmp_path):
+    from rss2vid_local.production import save_settings
+    store = Store(tmp_path)
+    job = store.create(episode(1),inherit_defaults=True)
+    with TestClient(create_app(tmp_path,start_worker=False),base_url="http://127.0.0.1:8765") as client:
+        visual = {**job["visual"],"caption_size":"large"}
+        response = client.patch(f"/api/jobs/{job['id']}",headers={"Origin":"http://127.0.0.1:8765"},
+                                json={"revision":job["revision"],"visual":visual})
+        assert response.status_code == 200,response.text
+    save_settings(store,"app","",0,{"accent":"#ffcc55"})
+    current = store.get(job["id"])
+    assert current["visual"]["caption_size"] == "large"
+    assert current["visual"]["accent"] == "#ffcc55"
+
+
 def episode(number):
     return {"feed":FEED,"guid":f"episode-{number}","title":f"Episode {number}","show":"Fixture podcast",
             "date":f"Mon, {number:02d} Nov 2026 10:00:00 GMT","description":"x"*5000,
@@ -75,13 +114,28 @@ def test_new_episode_inherits_show_then_app_and_explicit_zero_offset_is_unchange
     store = Store(tmp_path)
     save_settings(store,"app","",0,{"preset":"margin_notes"})
     save_settings(store,"show",FEED,0,{"caption_size":"large"})
-    job = store.create(episode(1))
+    job = store.create(episode(1),inherit_defaults=True)
     assert job["visual"]["preset"] == "margin_notes"
     assert job["visual"]["caption_size"] == "large"
     save_settings(store,"show",FEED,1,{"caption_size":None})
     assert store.get(job["id"])["visual"]["caption_size"] == "standard"
     set_offset(store,FEED,0,0)
     assert settings(Store(tmp_path),FEED)["offset"] == 0
+
+
+def test_nonclassic_show_accent_is_not_replaced_by_legacy_brand_color(tmp_path):
+    from rss2vid_local.models import Visual
+    from rss2vid_local.profiles import remember_branding
+    from rss2vid_local.production import save_settings
+    store = Store(tmp_path)
+    job = store.create(episode(1))
+    job["visual"] = Visual(preset="studio_ring").model_dump()
+    job["brand"]["accent"] = "#b11f4b"
+    remember_branding(store,job)
+    next_job = store.create(episode(2),inherit_defaults=True)
+    assert next_job["visual"]["accent"]=="#83e6c2"
+    save_settings(store,"app","",0,{"background":"#f4edd8","accent":"#b14022"})
+    assert store.get(next_job["id"])["visual"]["background"]=="#101d27"
 
 
 def test_library_routes_remain_local_and_handle_feed_error(tmp_path, monkeypatch):
@@ -151,3 +205,31 @@ def test_full_export_does_not_export_or_approve_reels(tmp_path):
         assert [artifact["id"] for artifact in receipt["artifacts"]]==[artifacts[0]["id"]]
         assert client.post(f"/api/library/jobs/{job['id']}/export",
                            json={"artifact_id":artifacts[1]["id"]}).status_code==400
+
+
+def test_unclustered_speech_requires_explicit_review_and_does_not_exclude_future_speech(tmp_path,monkeypatch):
+    from rss2vid_local.models import Cue
+    app = create_app(tmp_path,start_worker=False)
+    store = app.state.store
+    job = store.create(episode(1))
+    job.update(source="fixture.wav",source_hash="fixture",duration_us=60_000_000,
+               cues=[Cue(start_us=0,end_us=12_000_000,text="Unclustered speech.").model_dump()])
+    store.save_pipeline(job)
+    monkeypatch.setattr("rss2vid_local.catalog.refresh_missing",lambda *args:None)
+    with TestClient(app,base_url="http://127.0.0.1:8765",
+                    headers={"Origin":"http://127.0.0.1:8765"}) as client:
+        url = f"/api/library/jobs/{job['id']}/unclustered"
+        detail = f"/api/jobs/{job['id']}?editor=true"
+        assert not client.get(detail).json()["speaker_readiness"]["ready"]
+        response = client.post(f"/api/jobs/{job['id']}/render",
+            json={"revision":job["revision"],"output_id":"episode","sample":False})
+        assert response.status_code==400 and "Speaker review" in response.json()["detail"]
+        assert client.post(url,json={"revision":0}).status_code==400
+        response = client.post(url,json={"revision":0,"not_main":True})
+        assert response.status_code==200, response.text
+        assert response.json()["speaker_readiness"]["ready"]
+        changed = store.get(job["id"])
+        changed["cues"].append(Cue(start_us=20_000_000,end_us=32_000_000,text="New uncovered voice.").model_dump())
+        store.save_pipeline(changed)
+        assert not client.get(detail).json()["speaker_readiness"]["ready"]
+        assert client.post(url,json={"revision":0,"not_main":True}).status_code==409

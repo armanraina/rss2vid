@@ -131,6 +131,8 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
     app.include_router(library_router(store))
     from .reels_routes import reels_router
     app.include_router(reels_router(store))
+    from .host_routes import hosts_router
+    app.include_router(hosts_router(store))
 
     @app.middleware("http")
     async def boundary(request: Request, call_next):
@@ -245,6 +247,7 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
         from .catalog import settings
         from .profiles import get_show_profile, previous_assignment
         from .voice_matching import describe
+        from .readiness import speaker_readiness
         job = store.get(job_id)
         try:
             preview_key = digest(snapshot(job,"episode",True))
@@ -253,6 +256,8 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
         return {**{key:value for key,value in job.items() if not editor or key!="history"},
                 "preview_key":preview_key, "numbering":settings(store,job["episode"]["feed"]),
                 "speaker_summaries": summaries(job),
+                "speaker_readiness":speaker_readiness(job),
+                "library_item":store.library_item(job_id),
                  "voice_undo": [g["id"] for g in job.get("speakers", []) if previous_assignment(job, g["id"])],
                  "voice_matching": describe(store,job),
                 "show_profile": get_show_profile(store, job["episode"]["feed"]),
@@ -325,7 +330,7 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
             if not (store.job_dir(job_id) / "assets" / payload.brand.logo).is_file():
                 raise ValueError("Brand logo is not a managed asset")
         updated = store.edit(job_id, payload.revision, changes)
-        if updated.get("show_branding") == "show" and any(
+        if updated.get("settings_version") != 1 and updated.get("show_branding") == "show" and any(
                 before.get(field) != updated.get(field) for field in ("brand", "visual", "show_branding", "icon_mode")):
             from .profiles import remember_branding
             remember_branding(store, updated)
@@ -466,6 +471,11 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
         if (payload.audio_revision is not None
                 and payload.audio_revision != job["audio_settings"]["show_revision"]):
             raise Conflict("The show's audio default changed. Reload before rendering.")
+        if not payload.sample:
+            from .readiness import SpeakerHold, speaker_readiness
+            readiness = speaker_readiness(job)
+            if not readiness["ready"]:
+                raise SpeakerHold(readiness)
         if job["revision"] != payload.revision:
             raise Conflict("Save/reload edits before rendering")
         if not payload.sample and (payload.sample_start_us is not None or payload.sample_duration_us != 10_000_000):

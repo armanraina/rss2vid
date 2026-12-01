@@ -26,7 +26,7 @@ def layers(db, feed):
     show_revision,show = _record(db,"show",show_key(feed))
     profile = _read(db,feed)
     legacy = {key:value for key,value in (profile.get("visual") or {}).items() if key in VISUAL_FIELDS}
-    if profile.get("brand"):
+    if profile.get("brand") and (not profile.get("visual") or profile["visual"]["preset"]=="classic"):
         legacy["accent"] = profile["brand"]["accent"]
     if "icon_mode" in profile:
         legacy["icon_mode"] = profile["icon_mode"]
@@ -57,10 +57,11 @@ def resolve_job(db, job):
     state["sources"].update(dict.fromkeys(overrides,"episode" if job.get("settings_version")==1 else "saved_episode"))
     if job.get("settings_version")==1:
         values = state["values"]
+        previous_icon = job.get("icon_mode","custom" if job["brand"]["logo"] else "auto")
         visual = {**job.get("visual",{}),**{key:values[key] for key in VISUAL_FIELDS}}
         job = {**job,"visual":Visual(**visual).model_dump(),
                "brand":{**job["brand"],"accent":values["accent"]},"icon_mode":values["icon_mode"]}
-        if values["icon_mode"]=="none":
+        if values["icon_mode"]=="none" or values["icon_mode"]=="auto" and previous_icon=="custom":
             job["brand"] = {**job["brand"],"logo":""}
         job["audio_mode"] = overrides.get("audio_mode","inherit")
     return {**job,"settings_info":state}
@@ -69,6 +70,8 @@ def resolve_job(db, job):
 def capture_changes(db, job, changes):
     if job.get("settings_version")!=1 or "settings_overrides" in changes:
         return changes
+    if "brand" in changes and changes["brand"]["accent"]!=job["brand"]["accent"] and "visual" not in changes:
+        changes = {**changes,"visual":{**resolve_job(db,job)["visual"],"accent":changes["brand"]["accent"]}}
     before = episode_values(resolve_job(db,job))
     after = episode_values({**resolve_job(db,job),**changes})
     overrides = dict(job.get("settings_overrides",{}))
@@ -83,6 +86,8 @@ def capture_changes(db, job, changes):
 def read_settings(store, scope, feed="", job_id=None):
     if scope not in ("app","show","episode"):
         raise ValueError("Choose app, show or episode settings")
+    if scope!="app" and not feed.strip():
+        raise ValueError("Choose a saved podcast")
     with store.connection() as db:
         state = layers(db,feed)
         if scope=="app":
@@ -108,15 +113,17 @@ def read_settings(store, scope, feed="", job_id=None):
 def save_settings(store, scope, feed, revision, values, job_id=None):
     if scope not in ("app","show","episode") or not values or set(values)-set(DEFAULTS):
         raise ValueError("Choose supported production settings")
+    if scope!="app" and not feed.strip():
+        raise ValueError("Choose a saved podcast")
     for key,value in values.items():
         if value is None:
             continue
+        if key=="waveform" and type(value) is not bool:
+            raise ValueError("Choose whether the waveform is enabled")
         if key=="audio_mode" and value not in ("original","light"):
             raise ValueError("Choose original or light audio")
         if key=="icon_mode" and value not in ("auto","none"):
             raise ValueError("Choose the RSS icon or no icon")
-        if key in VISUAL_FIELDS:
-            Visual(**{**{k:v for k,v in DEFAULTS.items() if k in VISUAL_FIELDS},key:value})
     if scope=="episode":
         job = store.get(job_id)
         if show_key(job["episode"]["feed"])!=show_key(feed):
@@ -137,6 +144,8 @@ def save_settings(store, scope, feed, revision, values, job_id=None):
         store.edit(job_id,revision,{"settings_version":1,"settings_overrides":overrides,
             "visual":visual,"brand":brand,"icon_mode":effective["icon_mode"],
             "audio_mode":overrides.get("audio_mode","inherit"),"show_branding":"episode"})
+        from .workflow import request_preview
+        request_preview(store,job_id)
     else:
         key = "" if scope=="app" else show_key(feed)
         with store.connection() as db:
@@ -155,6 +164,8 @@ def save_settings(store, scope, feed, revision, values, job_id=None):
             db.execute("INSERT INTO production_settings VALUES(?,?,?,?) ON CONFLICT(scope,key) "
                        "DO UPDATE SET revision=excluded.revision,data=excluded.data",
                        (scope,key,current+1,json.dumps(data)))
+            effective = layers(db,feed)["values"]
+            Visual(**{key:effective[key] for key in VISUAL_FIELDS})
     return read_settings(store,scope,feed,job_id)
 
 

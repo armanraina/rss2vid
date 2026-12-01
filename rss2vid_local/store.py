@@ -117,7 +117,8 @@ class Store:
         path.mkdir(parents=True, exist_ok=True)
         return path
 
-    def create(self, episode: dict, *, job_id: str | None = None, language: str = "en") -> dict:
+    def create(self, episode: dict, *, job_id: str | None = None, language: str = "en",
+               inherit_defaults: bool = False) -> dict:
         identity = digest([episode["feed"], episode.get("guid") or episode["url"]])
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -134,7 +135,8 @@ class Store:
                    "created": time.time(), "history": [], "speakers": [], "speaker_turns": []}
             from .profiles import apply_show_profile
             job = apply_show_profile(self, job)
-            job.update(settings_version=1,settings_overrides={})
+            if inherit_defaults:
+                job.update(settings_version=1,settings_overrides={})
             db.execute("INSERT INTO jobs VALUES(?,?,?)",
                        (job["id"], identity, json.dumps(job)))
         self.job_dir(job["id"])
@@ -159,6 +161,14 @@ class Store:
                 "json_extract(data,'$.stage') AS stage, "
                 "json_extract(data,'$.duration_us') AS duration_us FROM jobs ORDER BY rowid DESC")]
 
+    def library_item(self, job_id):
+        with self.connection() as db:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='batch_items'").fetchone():
+                return None
+            row = db.execute("SELECT id,status,message,origin FROM batch_items WHERE job_id=? "
+                             "ORDER BY created DESC,rowid DESC LIMIT 1",(job_id,)).fetchone()
+            return dict(row) if row else None
+
     def save_pipeline(self, job: dict):
         if job.get("settings_version")==1 and job.get("settings_info"):
             from .production import episode_values
@@ -166,6 +176,8 @@ class Store:
             for key,value in episode_values(job).items():
                 if job["settings_info"]["values"].get(key)!=value:
                     overrides[key] = value
+            if job.get("audio_mode","inherit")!="inherit":
+                overrides["audio_mode"] = job["audio_mode"]
             job = {**job,"settings_overrides":overrides}
         stored = {key: value for key, value in job.items() if key not in ("audio_settings","settings_info")}
         with self.connection() as db:
@@ -191,7 +203,7 @@ class Store:
             workflow = db.execute("SELECT status FROM tasks WHERE job_id=? AND kind='workflow' "
                                   "AND status IN ('queued','running')", (job_id,)).fetchone()
             if workflow and (workflow["status"] == "queued" or
-                             job.get("workflow", {}).get("phase") not in ("preview", "ready")):
+                             job.get("workflow", {}).get("phase") not in ("preview", "ready", "held")):
                 raise Conflict("Wait for source/transcription/speaker preparation before editing")
             if "audio_mode" in changes and changes["audio_mode"] not in ("inherit", "original", "light"):
                 raise ValueError("Choose inherited, original or light episode audio")

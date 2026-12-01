@@ -135,7 +135,7 @@ class Batch:
                 raise ValueError("Choose only one enclosure per episode")
         from .profiles import confirm_rights
         confirm_rights(self.store, episodes[0]["feed"])
-        jobs = [self.store.create(ep, language=language) for ep in episodes]
+        jobs = [self.store.create(ep, language=language, inherit_defaults=True) for ep in episodes]
         if any(job["episode"]["url"] != ep["url"] for job, ep in zip(jobs, episodes)):
             raise Conflict("An existing Studio job has a different enclosure for this episode")
         with self.store.connection() as db:
@@ -282,7 +282,8 @@ class Batch:
                 self._live(item)
             job_id = item["job_id"]
             if not job_id:
-                job = self.store.create(json.loads(item["episode"]), job_id=item["id"], language=item["language"])
+                job = self.store.create(json.loads(item["episode"]), job_id=item["id"], language=item["language"],
+                                        inherit_defaults=True)
                 if job["id"] != item["id"]:
                     raise ValueError("Earlier Studio job exists; no scheduled upload allowed")
                 job_id = job["id"]

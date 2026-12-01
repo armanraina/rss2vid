@@ -216,8 +216,7 @@ def test_saved_show_destination_enforced_at_confirmation_and_before_dispatch(lib
     saved = {"channel_id":"other","revision":1}
     with store.connection() as db:
         db.execute("CREATE TABLE IF NOT EXISTS show_destinations(feed TEXT PRIMARY KEY)")
-    monkeypatch.setitem(sys.modules,"rss2vid_local.production",
-                        SimpleNamespace(show_destination=lambda st,feed:saved if feed==FEED else None))
+    monkeypatch.setattr("rss2vid_local.production.show_destination",lambda st,feed:saved if feed==FEED else None)
     ids = [j["id"]]
     with pytest.raises(Conflict,match="saved destination"):
         youtube.daily_authorization(accounts,FEED,"fixture-channel",False)
