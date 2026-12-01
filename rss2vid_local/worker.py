@@ -75,7 +75,7 @@ def _run_task(root: Path, task_id: str):
             diarize(store, job, progress)
         elif task["kind"] in ("voice-reference","voice-match"):
             from .voice_matching import analyze, run_host_task
-            if inputs["revision"] != job["revision"]:
+            if inputs["revision"] != job["revision"] and not inputs.get("automatic_host_capture"):
                 raise ValueError("Episode changed; request the local voice analysis again")
             if inputs.get("host_setup") or inputs.get("host_reuse"):
                 run_host_task(store, job, inputs, progress)
@@ -135,6 +135,8 @@ def _work_loop(root: Path, parent_pid: int | None, drain: bool = False):
             return
         if not drain:
             from .workflow import reconcile_previews
+            from .voice_matching import reconcile_host_captures
+            reconcile_host_captures(store)
             reconcile_previews(store)
         task = store.claim(batch_only=drain)
         if not task:

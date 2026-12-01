@@ -24,7 +24,8 @@ async function fixture(t,{existing=false,damaged=false}={}){
     source:state.mode==="local"?"managed.audio":"",source_hash:state.mode==="local"?hash:"",source_issue:state.issue,
     local_audio:state.mode==="local"?{name:localTrack.name}:null,duration_us:status().current.duration_us,
     episode:{title:row.title,feed,url:"https://podcast.invalid/feed.mp3",enclosures:[]},cues:[],clips:[],brand:{},tasks:[],
-    audio_settings:{show_key:feed},workflow:{phase:"paused",auto_preview:true},library_item:state.batch});
+    audio_settings:{show_key:feed},workflow:{phase:"paused",auto_preview:true},library_item:state.batch,
+    ...(state.voiceHeld?{speaker_readiness:{ready:false,unresolved:[],reasons:[],unclustered_passages:[]}}:{})});
   await page.route("**/*",async route=>{
     const url=new URL(route.request().url()),path=url.pathname.slice(4),method=route.request().method();
     if(url.origin==="http://studio.invalid"&&(url.pathname==="/"||/^\/assets\/[\w.-]+$/.test(url.pathname))){
@@ -54,6 +55,7 @@ async function fixture(t,{existing=false,damaged=false}={}){
       state.imported=true;state.mode=path.endsWith("apply")?"local":"feed";state.revision++;state.issue=null;
       return json(status());
     }
+    if(path===`${base}/cancel`){state.batch=null;state.voiceHeld=false;return json({});}
     unexpected.push(`${method} ${url.pathname}`);
     return route.fulfill({status:404,json:{detail:"Unexpected fixture request"}});
   });
@@ -145,5 +147,13 @@ test("existing job opens directly; repair preserves matching bytes and stale con
   state.batch={id,status:"queued",origin:"manual"};
   await expect(button("Choose local audio…")).toBeDisabled();
   await expect(button("Restore feed audio…")).toBeDisabled();
+  state.batch={id,status:"held",origin:"daily"};state.voiceHeld=true;
+  await expect(page.locator(".voice-review-prompt")).toBeVisible();
+  await expect(page.getByRole("complementary",{name:"Next episode action",exact:true})).toHaveCount(0);
+  assert.equal(mutations.filter(call=>call.path===`${base}/cancel`).length,0);
+  await expect(button("Choose local audio…")).toBeDisabled();
+  await button("Stop this item's policy and keep it local").click();
+  await expect(button("Choose local audio…")).toBeEnabled();
+  assert.equal(mutations.filter(call=>call.path===`${base}/cancel`).length,1);
   assert.deepEqual(unexpected,[]);
 });

@@ -30,6 +30,7 @@ def _read(db, feed: str):
     value = json.loads(row["data"]) if row else {
         "rights_confirmed": False, "brand": None, "visual": None, "people": []}
     value.setdefault("voice_matching_enabled",False)
+    value.setdefault("host_fingerprint_consent",False)
     for person in value["people"]:
         person.setdefault("recurring_host",key == SHOW_FEED and
                           person["name"].split()[0].casefold() in ("arman","akhil"))
@@ -214,8 +215,15 @@ def assign_person(store, job_id: str, revision: int, speaker_id: str, person_id:
     visual = _retarget_selection(job,groups,speaker_id)
     from .visuals import featured_people
     visual["featured"] = featured_people({**job, "speakers": groups, "visual": visual}, [speaker_id])
-    return store.edit(job_id, revision, {"speakers": groups, "visual": visual},
-                      confirmed_portraits={speaker_id})
+    import copy
+    from .voice_matching import fingerprint, request_host_capture
+    reuse = copy.deepcopy(job.get("host_reuse", {}))
+    reuse.setdefault("human_confirmations", {})[speaker_id] = {
+        "person_id":person_id, "fingerprint":fingerprint(job, speaker_id)}
+    saved = store.edit(job_id, revision, {"speakers": groups, "visual": visual, "host_reuse":reuse},
+                       confirmed_portraits={speaker_id})
+    request_host_capture(store, saved, speaker_id, person_id)
+    return store.get(job_id)
 
 
 def previous_assignment(job, speaker_id):

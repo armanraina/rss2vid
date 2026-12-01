@@ -227,6 +227,13 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",open
     </div>}
     {adjust&&output==="episode"&&<div className="panel">
       <p className="muted">Inherited podcast settings unless explicitly overridden.</p>
+      {held&&job.library_item?.origin==="daily"&&["held","failed"].includes(job.library_item.status)&&<div className="policy-recovery">
+        <p className="warning">This episode has a previously authorized private-publishing policy.
+          To change its audio, first stop this item's policy and keep it local.</p>
+        <button className="quiet" disabled={busy} onClick={()=>void action(async()=>{
+          await post(`/jobs/${id}/cancel`);await refresh();
+        })}>Stop this item's policy and keep it local</button>
+      </div>}
       <AudioSource job={job} disabled={busy||settingsSaving||editor.saving||editor.failed} dirty={editor.dirty}
         focusOnOpen={openAudio} action={action} flush={editor.flush} refresh={refresh} onChanged={async(revision,message)=>{
           setSourceRevision(revision);setNotice(message);setDownload("");audio.current?.pause();

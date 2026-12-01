@@ -82,6 +82,8 @@ holds only that episode; listen and match a person/photo or mark **Not a main sp
 People distinguishes current examples from missing or stale ones. For existing confirmed
 host assignments, choose the offered examples and **Save host voice examples for this
 podcast** once. Capture can reject unsuitable audio; it never learns from an inferred match.
+The same People permission also allows a missing reference to be learned during a later
+human-confirmed host assignment. Turn off automatic saving there to stop future capture.
 For an older already-prepared episode, expand **Check hosts in an older prepared episode**
 and deliberately compare that episode using the same saved permission. Merely opening
 an episode or People does not start comparisons or scan historical audio.

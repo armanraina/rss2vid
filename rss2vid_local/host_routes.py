@@ -24,11 +24,21 @@ class HostSetup(Contract):
     feed: str = Field(min_length=1, max_length=4000)
     revision: int = Field(ge=0)
     consent: bool = False
-    samples: list[HostSample] = Field(min_length=1, max_length=10)
+    persist_consent: bool = False
+    samples: list[HostSample] = Field(default_factory=list, max_length=10)
 
 
 class HostComparison(Contract):
     revision: int = Field(ge=0)
+
+
+class HostReferenceDeletion(Contract):
+    feed: str = Field(min_length=1, max_length=4000)
+    revision: int = Field(ge=0)
+
+
+class FingerprintConsent(HostReferenceDeletion):
+    enabled: bool
 
 
 def hosts_router(store):
@@ -58,7 +68,20 @@ def hosts_router(store):
         """Capture only selected consented examples once; show permissions already persist across episodes."""
         from .voice_matching import queue_host_setup
         return queue_host_setup(store, payload.feed, payload.revision,
-                                [sample.model_dump() for sample in payload.samples], consent=payload.consent)
+                                [sample.model_dump() for sample in payload.samples], consent=payload.consent,
+                                persist_consent=payload.persist_consent)
+
+    @router.delete("/api/shows/hosts/references/{reference_id}")
+    def delete_reference(reference_id: str, payload: HostReferenceDeletion):
+        from .voice_matching import forget_reference, host_setup
+        forget_reference(store, payload.feed, reference_id, revision=payload.revision)
+        return host_setup(store, payload.feed)
+
+    @router.post("/api/shows/hosts/fingerprint-consent")
+    def fingerprint_consent(payload: FingerprintConsent):
+        """Explicitly allow/revoke future human-assignment capture without changing the other opt-ins."""
+        from .voice_matching import set_capture_consent
+        return set_capture_consent(store, payload.feed, payload.revision, payload.enabled)
 
     @router.post("/api/jobs/{job_id}/hosts/compare")
     def compare(job_id: str, payload: HostComparison):

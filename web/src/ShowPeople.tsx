@@ -3,7 +3,7 @@ import {api,Job,post,ShowProfile} from "./types";
 import {errorText,LibraryEpisode} from "./libraryTypes";
 
 type HostSample={person_id:string;job_id:string;speaker_id:string;revision:number;title:string};
-type HostSetup={feed:string;revision:number;enabled:boolean;auto_reuse_hosts_enabled:boolean;setup_complete:boolean;
+type HostSetup={feed:string;revision:number;enabled:boolean;auto_reuse_hosts_enabled:boolean;setup_complete:boolean;host_fingerprint_consent:boolean;
   consent_required:boolean;hosts:{person_id:string;name:string;status:string;reason:string;usable_reference_count:number;
     candidates:HostSample[];references?:{id:string;title:string;seconds:number;usable:boolean;reason:string}[]}[]};
 
@@ -96,12 +96,16 @@ export default function ShowPeople({feed,rows}:{feed:string;rows:LibraryEpisode[
       <p className="muted">Off by default. This authorizes no blanket historical scan, schedule or upload. Guests, absent hosts and uncertain/noisy
         matches are never filled in by expectation. A substantial unresolved voice holds only its episode.
         Disable this permission or remove a saved voice reference at any time; existing exports stay unchanged.</p>
+      {setup&&<label className="check"><input type="checkbox" checked={!!setup.host_fingerprint_consent}
+        disabled={busy||!setup.enabled} onChange={event=>void act(async()=>{
+          await post("/shows/hosts/fingerprint-consent",{feed,revision:setup.revision,enabled:event.target.checked});
+        })}/>Automatically save clean, human-confirmed host examples for this podcast</label>}
       {!!pending.length&&setup?.enabled&&setup.auto_reuse_hosts_enabled&&<>
         <p>Save one short local voice fingerprint per host from the confirmed examples above.
           This permission stays with this podcast; inferred matches never become training examples.
           Only these selected samples are read. Unusable audio remains an explicit setup exception.</p>
         <button disabled={busy} onClick={()=>void act(async()=>{
-          await post("/shows/hosts/setup",{feed,revision:setup.revision,consent:true,
+          await post("/shows/hosts/setup",{feed,revision:setup.revision,consent:true,persist_consent:true,
             samples:selectedSamples.map(({person_id,job_id,speaker_id,revision})=>({person_id,job_id,speaker_id,revision}))});
           setNotice("Selected host examples queued locally. No render, scan of historical audio or upload was started.");
         })}>Save host voice examples for this podcast</button>

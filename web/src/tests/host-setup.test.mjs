@@ -14,13 +14,13 @@ async function fixture(t,{missing=false}={}){
   const state={ready:false,failed:false,removed:false,compared:false};
   const profile=()=>({feed,revision:7,people,voice_matching_enabled:true,auto_reuse_hosts_enabled:true});
   const setup=()=>({feed,revision:7,enabled:true,auto_reuse_hosts_enabled:true,consent_required:!state.ready,
-    setup_complete:state.ready&&!state.removed,hosts:people.slice(0,2).map((person,i)=>({
+    setup_complete:state.ready&&!state.removed,host_fingerprint_consent:state.ready,hosts:people.slice(0,2).map((person,i)=>({
       person_id:person.id,name:person.name,status:missing?"missing_clean_evidence":
         state.ready&&!state.removed?"ready":"setup_required",
       reason:missing?"One clean, confirmed voice example is needed.":i===0?"Saved source changed.":"No saved voice example.",
       usable_reference_count:state.ready&&!state.removed?1:0,
       candidates:missing||state.removed?[]:[{person_id:person.id,job_id:jobId,
-        speaker_id:String(i+5).repeat(32),revision:3,title:"Confirmed synthetic conversation"}],
+        speaker_id:String(i+5).repeat(32),revision:3,title:"Confirmed synthetic conversation with a deliberately long episode title for a narrow screen"}],
       references:i===0&&!state.removed?[{id:"f".repeat(32),title:"Earlier synthetic conversation",seconds:8,
         usable:state.ready,reason:"source_changed"}]:[]}))});
   const job=()=>({id:jobId,revision:3,voice_matching:{comparison:{
@@ -42,6 +42,7 @@ async function fixture(t,{missing=false}={}){
     if(path==="/shows/hosts/setup"&&method==="POST"){
       if(state.failed)return route.fulfill({status:409,json:{detail:"Confirmed sample changed. Choose a current example."}});
       assert.equal(body.consent,true);assert.equal(body.revision,7);assert.equal(body.samples.length,2);
+      assert.equal(body.persist_consent,true);
       for(const sample of body.samples)assert.deepEqual(Object.keys(sample).sort(),["job_id","person_id","revision","speaker_id"]);
       state.ready=true;return json({task_ids:[],status:"complete"});
     }
@@ -67,11 +68,16 @@ test("one show-level setup survives reload; existing comparisons and reference r
   await expect(permission).toBeChecked();
   await expect(page.getByLabel("Confirmed example for Host One",{exact:true})).toBeVisible();
   await expect(page.getByLabel("Confirmed example for Host Two",{exact:true})).toBeVisible();
+  await page.setViewportSize({width:390,height:844});
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+  await permission.focus();await page.keyboard.press("Tab");
+  await expect(page.getByRole("checkbox",{name:/I permit strong confirmed host voice evidence/})).toBeFocused();
   assert.equal(mutations.filter(call=>call.path==="/shows/hosts/setup").length,0);
   await page.getByRole("button",{name:"Save host voice examples for this podcast",exact:true}).click();
   await expect(page.getByText("Host voice setup complete.",{exact:false})).toBeVisible();
   for(let i=0;i<2;i++){
     await open();await expect(permission).toBeChecked();
+    await expect(page.getByRole("checkbox",{name:"Automatically save clean, human-confirmed host examples for this podcast",exact:true})).toBeChecked();
     await expect(page.getByRole("button",{name:"Save host voice examples for this podcast",exact:true})).toHaveCount(0);
   }
   assert.equal(mutations.filter(call=>call.path==="/shows/hosts/setup").length,1);
