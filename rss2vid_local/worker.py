@@ -111,6 +111,9 @@ def _run_task(root: Path, task_id: str):
         traceback.print_exc()
         store.finish(task_id, "failed", str(error))
         raise
+    if task["kind"] == "voice-reference":
+        from .host_followup import reconcile
+        reconcile(store, feed=job["episode"]["feed"])
 
 
 def _work_loop(root: Path, parent_pid: int | None, drain: bool = False):
@@ -137,6 +140,7 @@ def _work_loop(root: Path, parent_pid: int | None, drain: bool = False):
             if all((manifest.parent / n).is_file() and file_hash(manifest.parent / n) == h
                    for n, h in hashes.items()):
                 store.add_artifact(job_id, data["snapshot"], manifest.parent, hashes)
+    last_host_followup = 0
     while True:
         if parent_pid is not None and not psutil.pid_exists(parent_pid):
             return
@@ -144,6 +148,11 @@ def _work_loop(root: Path, parent_pid: int | None, drain: bool = False):
             from .workflow import reconcile_previews
             from .voice_matching import reconcile_host_captures
             reconcile_host_captures(store)
+            from .host_followup import INTERVAL_SECONDS, reconcile
+            now = time.monotonic()
+            if now-last_host_followup >= INTERVAL_SECONDS:
+                reconcile(store)
+                last_host_followup = now
             reconcile_previews(store)
         task = store.claim(batch_only=drain)
         if not task:

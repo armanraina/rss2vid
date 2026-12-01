@@ -282,7 +282,7 @@ def _reference_reason(data, source, speaker_id, person_id, people):
         return "sample_not_confirmed"
     if _inferred_sample(source, speaker_id):
         return "inferred_sample"
-    if data.get("consent") is False:
+    if data.get("consent") is not True:
         return "consent_missing"
     if data.get("model") != MODEL:
         return "model_changed"
@@ -377,11 +377,14 @@ def describe(store, job):
         task = db.execute("SELECT id,status FROM tasks WHERE job_id=? AND kind='voice-match' "
                           "AND json_extract(input,'$.host_reuse')=1 AND status IN ('queued','running') "
                           "ORDER BY created DESC LIMIT 1", (job["id"],)).fetchone()
+        from .host_followup import status
+        followup = status(store, db, job, profile, usable, pending, task)
     return {"enabled":bool(profile.get("voice_matching_enabled")),
             "auto_reuse_hosts_enabled":bool(profile.get("auto_reuse_hosts_enabled", False)),
             "mapped_groups":mapped, "references":references,
             "suggestions":suggestions, "cached_groups":len(queries),
             "comparison":{"eligible_groups":len(pending), "references_ready":hosts_available,
+                          "automatic_followup":followup,
                           "group_limit":MAX_COMPARISON_GROUPS,
                           "task_id":task["id"] if task else None,
                           "status":("disabled" if not (profile.get("voice_matching_enabled") and
@@ -701,6 +704,10 @@ def run_host_task(store, job, inputs, progress, *, task_id=None):
     from .store import Conflict
     from .host_initialization import enabled, initialize
     profile = get_show_profile(store, job["episode"]["feed"])
+    if inputs.get("automatic_followup"):
+        from .host_followup import eligible
+        if not enabled(profile) or not eligible(job):
+            raise Conflict("Episode or host recognition permission changed; retry matching deliberately")
     if inputs.get("automatic_reference_setup") or inputs.get("host_setup") and enabled(profile):
         if (profile["revision"] != inputs["profile_revision"] or not enabled(profile) or
                 inputs.get("automatic_host_capture") and
@@ -746,9 +753,7 @@ def reuse_hosts(store, job, progress):
     Provenance lives outside Speaker's strict editable schema and is exposed by
     describe(). Existing assignment/undo history remains the correction path.
     """
-    from .profiles import _copy_asset, _read, get_show_profile, profile_dir
-    from .speakers import resolve_speakers
-    from .visuals import featured_people
+    from .profiles import get_show_profile
     from .store import Conflict
     profile = get_show_profile(store, job["episode"]["feed"])
     if not (profile.get("voice_matching_enabled") and profile.get("auto_reuse_hosts_enabled", False)):
@@ -775,22 +780,29 @@ def reuse_hosts(store, job, progress):
             return store.get(job["id"])
         state.setdefault("assignments", {})
         db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(current), job["id"]))
-    # Explicit analyze remains suggestion-only, including on old episodes.
+    try:
+        return _complete_host_comparison(store, job, profile, plan, progress)
+    except Exception:
+        with store.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            latest = json.loads(db.execute("SELECT data FROM jobs WHERE id=?", (job["id"],)).fetchone()["data"])
+            attempted = latest.get("host_reuse", {}).get("attempted", {})
+            for identity, key, _ in plan:
+                if attempted.get(identity) == key:
+                    attempted.pop(identity)
+            db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(latest), job["id"]))
+        raise
+
+
+def _complete_host_comparison(store, job, profile, plan, progress):
+    from .profiles import _copy_asset, _read, profile_dir
+    from .speakers import resolve_speakers
+    from .visuals import featured_people
+    from .store import Conflict
+    pending = {identity for identity, _, _ in plan}
     missing = [identity for identity, _, fresh in plan if not fresh]
     if missing:
-        try:
-            analyze(store, store.get(job["id"]), progress, group_ids=missing)
-        except Exception:
-            # Operational failure is retryable explicitly; completed abstentions are not.
-            with store.connection() as db:
-                db.execute("BEGIN IMMEDIATE")
-                latest = json.loads(db.execute("SELECT data FROM jobs WHERE id=?", (job["id"],)).fetchone()["data"])
-                attempted = latest.get("host_reuse", {}).get("attempted", {})
-                for identity, key, _ in plan:
-                    if attempted.get(identity) == key:
-                        attempted.pop(identity)
-                db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(latest), job["id"]))
-            raise
+        analyze(store, store.get(job["id"]), progress, group_ids=missing)
     current = store.get(job["id"])
     if current["revision"] != job["revision"]:
         raise Conflict("Episode changed during recurring-host comparison; manual edits were preserved")

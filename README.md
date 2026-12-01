@@ -175,10 +175,16 @@ human assignments can learn missing references under the same saved permission;
 inferred matches, guests, names and photos never enroll a voice. Missing suitable
 speech shows **Waiting for confirmed speech**. Fingerprints remain in the local database.
 
-New preparation reuses current references. For an older held/prepared episode,
-**Match known hosts** (or **People / Advanced**) deliberately initializes missing
-references and compares just that episode, without retrying the library or mutating
-on open. Strong, unique same-show acoustic matches apply the confirmed host name
+New preparation reuses current references. After capture, the normal worker also
+catches up already-held/prepared unresolved episodes under the same saved consent,
+including on upgrade when current references already exist. Each reference generation
+is bounded to 32 prepared episodes from the latest 100, four queued per reconciliation,
+and at most 32 unresolved groups per episode/source generation. Busy episodes defer;
+unchanged successes, abstentions and failures are not repeatedly queued. No capture
+or matching starts on GET/open, and no blanket reprocess or render is requested.
+**Retry host matching** and **People / Advanced** remain deliberate recovery paths
+for failures, changed permissions or work outside these bounds.
+Strong, unique same-show acoustic matches apply the confirmed host name
 and photo without another Listen/confirm step. Weaker suggestions need confirmation.
 Reuse retains its explanation and correction/undo actions; names, frequency and
 anonymous group IDs are never attendance evidence. Forgetting an example pauses
