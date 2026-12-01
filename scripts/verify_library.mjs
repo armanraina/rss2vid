@@ -160,7 +160,7 @@ try{
     }
     await expect(button).toBeVisible();await button.click();
   }
-  await expect(page.getByRole("heading",{name:"Your preview is ready",exact:true})).toBeVisible({timeout:15000});
+  await expect(page.getByRole("heading",{name:"Ready to prepare full video",exact:true})).toBeVisible({timeout:15000});
   await page.getByRole("button",{name:"Back to episode library",exact:true}).click();
   await page.getByRole("combobox",{name:"Show episodes",exact:true}).selectOption("all");
 
