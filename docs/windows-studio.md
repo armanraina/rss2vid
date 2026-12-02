@@ -107,6 +107,14 @@ The Arman and Akhil Show always supplies both host spellings before other hints.
 Its word-level `Armand` → `Arman` repairs are labelled **Local host vocabulary**;
 human-edited or reverted cues and saved videos remain untouched. Library voice
 holds show only the current count; individual reasons stay inside the episode.
+Episode descriptions, RSS content/show notes and the podcast description also supply
+ranked proper-name phrases before generic topic words. The installed model's 64-token
+limit still applies; the full bounded metadata name list remains available to local
+correction checks and optional Copilot proofreading. Conservative, title-anchored
+name repairs (including split/fused names such as `Pirapoliev` → `Pierre Poilievre`)
+are labelled **Description vocabulary** and reversible. Ambiguous names, ordinary
+words, plurals and country/demonym changes are not guessed. Human-edited/reverted cues,
+cue clocks, voices and existing video/upload versions remain unchanged.
 
 Copilot proofreading is optional and off without this explicit setting. When enabled,
 only caption text and episode context go to GitHub through existing authentication

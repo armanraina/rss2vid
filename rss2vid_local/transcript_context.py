@@ -37,8 +37,9 @@ class _Text(HTMLParser):
 def metadata_text(job):
     episode = job.get("episode", {})
     reader = _Text()
-    reader.feed((job.get("title", "") + ". " + episode.get("title", "") + ". "
-                 + episode.get("description", ""))[:12000])
+    reader.feed(". ".join((job.get("title", ""), episode.get("title", ""),
+                          episode.get("description", ""),episode.get("show_notes", ""),
+                          episode.get("show_description", "")))[:24000])
     return re.sub(r"https?://\S+|\S+@\S+", " ", " ".join(reader.parts))
 
 
@@ -56,13 +57,14 @@ def vocabulary(job, profile):
         return ""
     from .audio import SHOW_FEED, show_key
     from .indigenous_vocabulary import ENTRIES, relevant
+    from .transcript_names import names as description_names
     context = text+" "+" ".join(cue["text"] for cue in job.get("cues", []))[:120000]
     matched, regional = relevant(context)
     if job.get("episode", {}).get("feed") and show_key(job["episode"]["feed"]) == show_key(SHOW_FEED):
         regional = [term for term,_ in ENTRIES]
     topics = [w for w in words if w.casefold() not in STOP]
     terms, seen = [], set()
-    for candidate in names+custom+matched+topics[:8]+regional+other_people+topics[8:]:
+    for candidate in names+custom+matched+list(description_names(job))+topics[:8]+regional+other_people+topics[8:]:
         value = clean_term(candidate)
         if not value or value.casefold() in seen:
             continue
@@ -180,7 +182,9 @@ def correct_local(job, segments, *, eligible, known=()):
                               known=known, source="Local transcription")
     value, held = correct(value, proposals(value), eligible=eligible, known=known, source="Local vocabulary")
     value, host_held = correct_hosts(value, eligible=eligible)
-    return value, rejected+held+host_held
+    from .transcript_names import proposals as name_proposals
+    value, name_held = correct(value,name_proposals(value,eligible),eligible=eligible,source="Description vocabulary")
+    return value, rejected+held+host_held+name_held
 
 
 def correct_hosts(job, *, eligible):
@@ -201,9 +205,12 @@ def correct(job, proposals, *, eligible, source, known=()):
         before, after = proposal.get("before", ""), proposal.get("after", "")
         confidence = proposal.get("confidence")
         threshold = .98 if source == "GitHub Copilot" else .9
+        from .transcript_names import safe_change
+        name_change = source == "Description vocabulary" and isinstance(before,str) and isinstance(after,str) \
+            and safe_change(value,before,after)
         valid = (cue and cue["id"] in eligible and isinstance(before, str) and isinstance(after, str)
                  and type(confidence) in (int, float) and threshold <= confidence <= 1
-                 and spelling_change(before, after, known, context=cue_context(value, cue["id"])))
+                 and (name_change or spelling_change(before, after, known, context=cue_context(value, cue["id"]))))
         matches = list(re.finditer(r"(?<!\w)" + re.escape(before) + r"(?!\w)", cue["text"])) if valid else []
         repeat_host = (source == "Local host vocabulary" and bool(show_hosts(value))
                        and before.casefold() == "armand" and after == "Arman")

@@ -127,6 +127,7 @@ def parse_feed(data: bytes, url: str) -> dict:
         raise ValueError("Feed exceeds 5,000 items")
     parsed = feedparser.parse(data)
     show = parsed.feed.get("title", "Podcast")
+    show_description = html.unescape(re.sub("<[^>]*>", " ", parsed.feed.get("description", "")))[:6000]
     channel = next((child for child in tree if child.tag.split("}")[-1] == "channel"), tree)
     podcast_image = channel.find("{http://www.itunes.com/dtds/podcast-1.0.dtd}image")
     standard_image = next((child for child in channel if child.tag == "image"), None)
@@ -145,6 +146,8 @@ def parse_feed(data: bytes, url: str) -> dict:
                       for e in item.get("enclosures", [])
                       if e.get("type", "").startswith("audio/")]
         description = html.unescape(re.sub("<[^>]*>", "", item.get("summary", "")))[:6000]
+        notes = " ".join(part.get("value", "") for part in item.get("content", []))[:12000]
+        notes = html.unescape(re.sub("<[^>]*>", " ", notes))[:6000]
         number = (podcast_episode_number(items[index].findtext(
             "{http://www.itunes.com/dtds/podcast-1.0.dtd}episode",""))
                   if len(items) == len(parsed.entries) else None)
@@ -164,6 +167,7 @@ def parse_feed(data: bytes, url: str) -> dict:
                          "episode_number":number,
                          "guid": item.get("id", ""), "title": item.get("title", "Untitled")[:200],
                          "date":date,"publication_date":publication_date,"description":description,
+                         "show_description":show_description,"show_notes":notes,
                          "published_at":published_at,"rss_duration_us":runtime_us,
                          "enclosures": enclosures,
                          "url": enclosures[0]["url"] if len(enclosures) == 1 else ""})

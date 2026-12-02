@@ -160,7 +160,8 @@ def resolve(db,episode):
     state = db.execute("SELECT * FROM feed_catalog WHERE feed=?",(feed,)).fetchone()
     if row:
         cached = json.loads(row["data"])
-        metadata = {key:cached[key] for key in ("date","published_at","episode_number") if key in cached}
+        metadata = {key:cached[key] for key in (
+            "date","published_at","episode_number","description","show_description","show_notes") if key in cached}
         metadata["publisher_episode_number"] = cached.get("episode_number")
         value = _numbered({**episode,**metadata},row["ordinal"],state["offset"])
     else:
