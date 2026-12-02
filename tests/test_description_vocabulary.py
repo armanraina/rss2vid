@@ -160,6 +160,14 @@ def test_distinctive_given_name_supports_short_split_surname_spellings(surname):
     changed,_=correct_local(job,[],eligible={job["cues"][0]["id"]})
     assert changed["cues"][0]["text"]=="We spoke with Russil Wvong."
 
+
+def test_high_agreement_given_name_can_repair_one_missing_final_letter():
+    from rss2vid_local.transcript_context import correct_local
+    job=episode("We heard from Arvin Kejriwal.")
+    job["episode"]={"description":"Arvind Kejriwal discusses the election."}
+    changed,_=correct_local(job,[],eligible={job["cues"][0]["id"]})
+    assert changed["cues"][0]["text"]=="We heard from Arvind Kejriwal."
+
 @pytest.mark.parametrize("text",["Vancouver has housing.", "Canada needs strong leadership.",
                                 "Michael Maw is speaking.", "We ate chorizo taquitos.",
                                 "University Hill is nearby."])

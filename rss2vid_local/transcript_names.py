@@ -173,7 +173,7 @@ def _score(before,after):
         return distance<=maximum and SequenceMatcher(None,left.casefold(),right.casefold(),autojunk=False).ratio()>=minimum
     spelling=SequenceMatcher(None,a,b,autojunk=False).ratio()
     if len(new)==1:
-        if min(len(a),len(b))<6 or not close(a,b,0 if len(old)>1 else 1,.72 if len(old)>1 else .6):
+        if min(len(a),len(b))<5 or not close(a,b,0 if len(old)>1 else 1,.72 if len(old)>1 else .6):
             return 0
         return spelling
     if (len(new)!=2 or new[0].casefold() in {word for pair in COUNTRY_FORMS for word in pair}
