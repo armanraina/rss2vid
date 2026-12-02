@@ -76,6 +76,10 @@ class Store:
                 CREATE TABLE IF NOT EXISTS episode_audio_imports(
                     job_id TEXT NOT NULL, source_hash TEXT NOT NULL, name TEXT NOT NULL,
                     duration_us INTEGER NOT NULL, PRIMARY KEY(job_id,source_hash));
+                CREATE TABLE IF NOT EXISTS transcript_refreshes(
+                    job_id TEXT NOT NULL,source_hash TEXT NOT NULL,policy TEXT NOT NULL,
+                    task_id TEXT NOT NULL,attempts INTEGER NOT NULL,
+                    PRIMARY KEY(job_id,source_hash,policy));
             """)
             db.execute("INSERT OR IGNORE INTO show_audio VALUES(?,0,'light')", (SHOW_FEED,))
 
@@ -237,6 +241,12 @@ class Store:
                                        "speakers": job.get("speakers", []),
                                        "speaker_turns": job.get("speaker_turns", [])})
             job.update(changes)
+            if "cues" in changes:
+                texts = {cue["id"]: cue["text"] for cue in job["cues"]}
+                for correction in job.get("transcript_corrections", []):
+                    if correction["status"] == "applied" and texts.get(correction["cue_id"]) != correction["after"]:
+                        correction["status"] = ("reverted" if texts.get(correction["cue_id"]) == correction["before"]
+                                                else "edited")
             for identity in previous_groups.keys() - {group["id"] for group in job.get("speakers", [])}:
                 db.execute("DELETE FROM voice_references WHERE job_id=? AND speaker_id=?", (job_id,identity))
                 db.execute("DELETE FROM voice_queries WHERE job_id=? AND speaker_id=?", (job_id,identity))

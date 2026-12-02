@@ -202,9 +202,11 @@ def download_model(root: Path):
     return path
 
 
-def transcribe(store, job: dict, progress):
+def recognize(store, job: dict, progress, *, raw_name=None, cpu_threads=4):
     from faster_whisper import WhisperModel
     from .media import command
+    from .profiles import get_show_profile
+    from .transcript_context import vocabulary
     manifest = store.root / "model.json"
     if not manifest.is_file():
         raise ValueError("Local model missing. Run model-download --consent first.")
@@ -219,9 +221,11 @@ def transcribe(store, job: dict, progress):
              "-ac", "1", "-c:a", "pcm_s16le", str(audio)], timeout=600, guard_path=audio.parent)
     progress(0.05, "Loading local small model on CPU")
     model = WhisperModel(str(path), device="cpu", compute_type="int8",
-                         cpu_threads=4, local_files_only=True)
+                         cpu_threads=cpu_threads, local_files_only=True)
+    hints = vocabulary(job, get_show_profile(store, job["episode"]["feed"]))
     segments, detected = model.transcribe(str(audio), language=job["language"],
                                          beam_size=5, word_timestamps=True, vad_filter=True,
+                                         hotwords=hints or None,
                                          vad_parameters={"min_silence_duration_ms": 2000})
     raw, cues = [], []
     previous = 0
@@ -236,15 +240,31 @@ def transcribe(store, job: dict, progress):
             cues.append(cue.model_dump())
             previous = end
         progress(min(0.99, end / job["duration_us"]), f"Transcribed {end / 1e6:.0f}s")
-    raw_file = store.job_dir(job["id"]) / f"raw-asr-{job['transcript_revision'] + 1}.json"
+    raw_file = store.job_dir(job["id"]) / (raw_name or f"raw-asr-{job['transcript_revision'] + 1}.json")
     raw_file.write_text(json.dumps({"model": info, "language": detected.language,
                                    "segments": raw}, default=lambda o: o._asdict()), encoding="utf-8")
+    from .transcript_context import POLICY
+    return {"segments": json.loads(raw_file.read_text(encoding="utf-8"))["segments"], "cues": cues,
+            "asr": {"model": info["revision"], "raw": raw_file.name, "vocabulary": hints,
+                    "context_policy": POLICY, "beam_size": 5, "compute_type": "int8", "vad_silence_ms": 2000}}
+
+
+def transcribe(store, job: dict, progress):
+    if job.get("cues"):
+        from .transcript_refresh import refresh
+        refresh(store, job, progress)
+        return
+    result = recognize(store, job, progress)
     job["history"].append({"transcript_revision": job["transcript_revision"], "cues": job["cues"],
                            "speakers": job.get("speakers", []), "speaker_turns": job.get("speaker_turns", [])})
     if job.get("visual"):
         job["visual"] = {**job["visual"], "featured": []}
-    job.update(cues=cues, stage="Editable", transcript_revision=job["transcript_revision"] + 1,
+    job.update(cues=result["cues"], stage="Editable", transcript_revision=job["transcript_revision"] + 1,
                speakers=[], speaker_turns=[], diarization={},
-               revision=job["revision"] + 1, asr={"model": info["revision"], "raw": raw_file.name,
-               "beam_size": 5, "compute_type": "int8", "vad_silence_ms": 2000})
+               revision=job["revision"] + 1, asr=result["asr"])
+    from .transcript_proofreading import proofread
+    value, status = proofread(store, job, result["asr"]["vocabulary"], {c["id"] for c in job["cues"]})
+    job.update(value)
+    job["transcript_refresh"] = {"policy": result["asr"]["context_policy"], "proofreading": status,
+                                 "status": "complete", "source_hash": job["source_hash"]}
     store.save_pipeline(job)

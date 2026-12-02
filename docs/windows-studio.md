@@ -35,6 +35,36 @@ Open an episode on its current actual preview. **Edit script** is closed initial
 and presents speaker paragraphs, not timing rows. **Episode adjustments** contains
 optional look/audio controls; **Rendered version history** keeps old files accessible.
 
+### Transcript spellings
+
+The local transcriber automatically receives a bounded word list from the podcast's
+confirmed people and each episode's title and description. No vocabulary setup is needed.
+**Edit script → Spelling changes** shows each accepted correction and lets you undo it.
+Manual text edits and undone corrections are protected from later automatic changes.
+
+Maintainers can opt an existing library into the preserving refresh by saving
+`transcription.json` in Studio's data directory:
+
+```json
+{"refresh_existing": true, "copilot_if_available": true}
+```
+
+The worker refreshes one episode at a time, between foreground/batch jobs, using
+two CPU threads. It resumes one interrupted attempt after restart; real failures
+stay held rather than retrying indefinitely. Only conservative word substitutions
+are merged into drafts: cue IDs/times, human speaker choices, exclusions and clips
+are retained. Approved/rendered files and upload records are never replaced or retried.
+
+Copilot proofreading is optional and off without this explicit setting. When enabled,
+only caption text and episode context go to GitHub through existing authentication
+already available to the launcher. Audio stays local. The isolated SDK has no agent
+tools, arbitrary instructions, skills, extensions or repository configuration; no
+other AI account/provider or extra spending is enabled. Mandatory enterprise policy
+still applies. Existing Copilot allowance limits are respected; unavailable access,
+invalid responses and limits leave local transcription intact with an explicit notice.
+First use may provision the SDK's matching runtime. Set both flags to `false` to stop
+new automatic work; an already running job can be cancelled normally.
+
 **App defaults → podcast Settings → Episode adjustments** gives every production
 field a visible source and reset. New library episodes inherit; existing explicit
 choices stay pinned until reset. Podcast settings include RSS icon, look/accent,

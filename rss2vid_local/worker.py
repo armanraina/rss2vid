@@ -77,6 +77,11 @@ def _run_task(root: Path, task_id: str):
             if not source.is_file() or file_hash(source) != job["source_hash"]:
                 raise ValueError("Source missing/corrupt; retry download explicitly")
             transcribe(store, job, progress)
+        elif task["kind"] == "transcript-refresh":
+            from .transcript_refresh import refresh
+            if os.name == "nt":
+                psutil.Process().nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
+            refresh(store, job, progress)
         elif task["kind"] == "diarize":
             diarize(store, job, progress)
         elif task["kind"] in ("voice-reference","voice-match"):
@@ -141,6 +146,8 @@ def _work_loop(root: Path, parent_pid: int | None, drain: bool = False):
                    for n, h in hashes.items()):
                 store.add_artifact(job_id, data["snapshot"], manifest.parent, hashes)
     last_host_followup = 0
+    last_transcript_refresh = 0
+    last_was_transcript_refresh = True
     while True:
         if parent_pid is not None and not psutil.pid_exists(parent_pid):
             return
@@ -156,10 +163,21 @@ def _work_loop(root: Path, parent_pid: int | None, drain: bool = False):
             reconcile_previews(store)
         task = store.claim(batch_only=drain)
         if not task:
+            now = time.monotonic()
+            from .transcript_refresh import reconcile as refresh_transcripts
+            if not drain and not last_was_transcript_refresh and now - last_transcript_refresh >= 30:
+                last_transcript_refresh = now
+                if refresh_transcripts(store):
+                    continue
             if batch.advance():
+                last_was_transcript_refresh = False
                 continue
             if drain:
                 return
+            if now - last_transcript_refresh >= 30:
+                last_transcript_refresh = now
+                if refresh_transcripts(store):
+                    continue
             time.sleep(.4)
             continue
         log = store.job_dir(task["job_id"]) / f"task-{task['id']}.log"
@@ -192,6 +210,9 @@ def _work_loop(root: Path, parent_pid: int | None, drain: bool = False):
                         store.finish(task["id"], "failed", "Task process exited unexpectedly; see local task log")
             finally:
                 stop_owned(process)
+            last_was_transcript_refresh = task["kind"] == "transcript-refresh"
+            if last_was_transcript_refresh:
+                last_transcript_refresh = time.monotonic()
 
 
 def _try_lock(lock):

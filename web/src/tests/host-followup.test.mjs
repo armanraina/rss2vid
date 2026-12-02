@@ -189,6 +189,20 @@ test("existing held episode auto-matches after capture, without Match or Listen,
   await expect(page.getByRole("heading",{name:"Likely guest",exact:true})).toBeVisible();
   await expect(page.getByRole("textbox",{name:"Person name for Speaker 4",exact:true})).toBeVisible();
   await expect(page.getByText("1 review item remaining. Several items can belong to the same person.",{exact:true})).toBeVisible();
+  const paragraph=reelJob.cues[0];
+  paragraph.text="These ridings decide the provincial election.";
+  reelJob.transcript_corrections=[{id:"f".repeat(32),cue_id:paragraph.id,status:"applied",
+    before:"These writings decide the provincial election.",after:paragraph.text,
+    edits:[{before:"writings",after:"ridings",source:"GitHub Copilot"}]}];
+  await page.reload();
+  await page.getByText("Edit script",{exact:true}).click();
+  await page.getByText("Spelling changes (1)",{exact:true}).click();
+  await expect(page.getByText("writings → ridings",{exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"Undo spelling change",exact:true}).click();
+  await expect(page.getByRole("textbox",{name:"Script paragraph 1",exact:true})).toHaveValue(
+    "These writings decide the provincial election.");
+  await expect.poll(()=>voiceEdits.at(-1)?.cues?.[0]?.text).toBe("These writings decide the provincial election.");
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
   assert.deepEqual(errors,[]);
   await writeFile(resolve(folder,"result.json"),JSON.stringify({capture_followup:capture.tasks[0].kind,
     hosts_matched:metadata.hosts.map(host=>host.name),reload_persisted:true,unknown_abstained:true,

@@ -12,6 +12,12 @@ only if you want to send reviewed videos or explicitly enroll a feed for private
 Only explicitly approved, current, checksum-verified files can be copied by the
 approved-export action. Changing video inputs makes older versions stale.
 
+Transcription automatically uses confirmed names and episode topics as spelling hints.
+An opted-in, bounded draft refresh preserves voice choices and caption timing; optional
+text-only proofreading uses existing GitHub Copilot access, never another AI provider.
+Every accepted correction is visible and undoable in **Edit script → Spelling changes**.
+[Transcript refresh and optional proofreading](docs/windows-studio.md#transcript-spellings).
+
 Have camera footage too? **Add camera recording** in the podcast library links a
 local MOV/MP4 without copying or uploading it. Confirm the suggested episode,
 then verify sync in **Camera edition**. This creates a second landscape output
