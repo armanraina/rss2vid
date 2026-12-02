@@ -1,5 +1,6 @@
 import json
 import re
+from dataclasses import asdict
 from pathlib import Path
 
 from .models import Clip, Cue, Contract, digest, file_hash, validate_edit
@@ -222,6 +223,8 @@ def recognize(store, job: dict, progress, *, raw_name=None, cpu_threads=4):
     from .media import command
     from .profiles import get_show_profile
     from .transcript_context import vocabulary
+    from .transcript_context import POLICY
+    from . import transcription_checkpoint as checkpoint
     manifest = store.root / "model.json"
     if not manifest.is_file():
         raise ValueError("Local model missing. Run model-download --consent first.")
@@ -230,35 +233,55 @@ def recognize(store, job: dict, progress, *, raw_name=None, cpu_threads=4):
     for name, expected in info["hashes"].items():
         if not (path / name).is_file() or file_hash(path / name) != expected:
             raise ValueError("Local model is corrupt; download it again explicitly")
-    audio = store.job_dir(job["id"]) / "asr.wav"
-    command(["ffmpeg", "-nostdin", "-v", "error", "-y", "-protocol_whitelist", "file,pipe",
-             "-i", str(store.job_dir(job["id"]) / job["source"]), "-vn", "-ar", "16000",
-             "-ac", "1", "-c:a", "pcm_s16le", str(audio)], timeout=600, guard_path=audio.parent)
-    progress(0.05, "Loading local small model on CPU")
-    model = WhisperModel(str(path), device="cpu", compute_type="int8",
-                         cpu_threads=cpu_threads, local_files_only=True)
     hints = vocabulary(job, get_show_profile(store, job["episode"]["feed"]))
-    segments, detected = model.transcribe(str(audio), language=job["language"],
-                                         beam_size=5, word_timestamps=True, vad_filter=True,
-                                         hotwords=hints or None,
-                                         vad_parameters={"min_silence_duration_ms": 2000})
-    raw, cues = [], []
-    previous = 0
-    for segment in segments:
-        raw.append(segment._asdict())
-        start = max(previous, round(segment.start * 1e6))
-        end = min(job["duration_us"], round(segment.end * 1e6))
-        text = segment.text.strip()
-        if text and end > start:
-            warning = "Listen: possible repetition" if re.search(r"(.{8,})\1", text) else ""
-            cue = Cue(start_us=start, end_us=end, text=text, warning=warning)
-            cues.append(cue.model_dump())
-            previous = end
-        progress(min(0.99, end / job["duration_us"]), f"Transcribed {end / 1e6:.0f}s")
+    key = digest({"version":1,"source":job["source_hash"],"duration":job["duration_us"],
+                  "language":job["language"],"model":info["revision"],"hashes":info["hashes"],
+                  "vocabulary":hints,"policy":POLICY})
+    saved_path = store.job_dir(job["id"])/"asr-checkpoint.json"
+    saved = checkpoint.load(saved_path,key,progress)
+    raw,cues = (saved["segments"],saved["cues"]) if saved else ([],[])
+    offset_us = saved["until_us"] if saved else 0
+    language = saved["language"] if saved else job["language"]
+    if (not saved or not saved["complete"]) and offset_us<job["duration_us"]:
+        audio = store.job_dir(job["id"]) / "asr.wav"
+        seek = ["-ss",str(offset_us/1e6)] if offset_us else []
+        command(["ffmpeg", "-nostdin", "-v", "error", "-y", "-protocol_whitelist", "file,pipe",
+                 *seek,"-i", str(store.job_dir(job["id"]) / job["source"]), "-vn", "-ar", "16000",
+                 "-ac", "1", "-c:a", "pcm_s16le", str(audio)], timeout=600, guard_path=audio.parent)
+        progress(max(.05,offset_us/job["duration_us"]),
+                 f"Resuming transcription at {offset_us/1e6:.0f}s" if offset_us else "Loading local small model on CPU")
+        model = WhisperModel(str(path), device="cpu", compute_type="int8",
+                             cpu_threads=cpu_threads, local_files_only=True)
+        segments, detected = model.transcribe(str(audio), language=job["language"],
+                                             beam_size=5, word_timestamps=True, vad_filter=True,
+                                             hotwords=hints or None,
+                                             vad_parameters={"min_silence_duration_ms": 2000})
+        language = detected.language
+        previous = cues[-1]["end_us"] if cues else 0
+        last_saved = offset_us
+        for segment in segments:
+            value = asdict(segment)
+            value.update(id=len(raw),start=value["start"]+offset_us/1e6,end=value["end"]+offset_us/1e6)
+            if "seek" in value:
+                value["seek"] += round(offset_us/10000)
+            for word in value.get("words") or []:
+                word.update(start=word["start"]+offset_us/1e6,end=word["end"]+offset_us/1e6)
+            raw.append(value)
+            start = max(previous, round(value["start"]*1e6))
+            end = min(job["duration_us"], round(value["end"]*1e6))
+            text = value["text"].strip()
+            if text and end > start:
+                warning = "Listen: possible repetition" if re.search(r"(.{8,})\1", text) else ""
+                cues.append(Cue(start_us=start,end_us=end,text=text,warning=warning).model_dump())
+                previous = end
+            if end-last_saved>=30_000_000:
+                last_saved = checkpoint.save(saved_path,key,language,raw,cues)
+            progress(min(.99,end/job["duration_us"]),f"Transcribed {end/1e6:.0f}s")
+    if not saved or not saved["complete"]:
+        checkpoint.save(saved_path,key,language,raw,cues,complete=True)
     raw_file = store.job_dir(job["id"]) / (raw_name or f"raw-asr-{job['transcript_revision'] + 1}.json")
-    raw_file.write_text(json.dumps({"model": info, "language": detected.language,
+    raw_file.write_text(json.dumps({"model": info, "language": language,
                                    "segments": raw}, default=lambda o: o._asdict()), encoding="utf-8")
-    from .transcript_context import POLICY
     return {"segments": json.loads(raw_file.read_text(encoding="utf-8"))["segments"], "cues": cues,
             "asr": {"model": info["revision"], "raw": raw_file.name, "vocabulary": hints,
                     "context_policy": POLICY, "beam_size": 5, "compute_type": "int8", "vad_silence_ms": 2000}}

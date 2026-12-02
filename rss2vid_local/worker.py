@@ -1,15 +1,18 @@
 import errno
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import time
 import traceback
 from pathlib import Path
+from contextlib import ExitStack
 
 import psutil
 
 from .store import Store
+from .task_lanes import LANES, RESUMABLE, lane, task_lock
 
 
 def stop_owned(process: subprocess.Popen):
@@ -38,7 +41,11 @@ def stop_owned(process: subprocess.Popen):
 def run_task(root: Path, task_id: str):
     # Survive an abruptly killed supervisor: a replacement worker must not recover/claim
     # while an orphan child is still using the source files or transferring bytes.
-    with (root / "worker-task.lock").open("a+b") as lock:
+    with sqlite3.connect(root / "review.sqlite3") as db:
+        task = db.execute("SELECT kind,input FROM tasks WHERE id=?",(task_id,)).fetchone()
+    if task is None:
+        raise ValueError("Unknown worker task")
+    with task_lock(root,lane(*task)).open("a+b") as lock:
         while not _try_lock(lock):
             time.sleep(.2)
         _run_task(root, task_id)
@@ -58,6 +65,8 @@ def _run_task(root: Path, task_id: str):
     progress = lambda value, message: store.progress(task_id, value, message)
     try:
         inputs = json.loads(task["input"])
+        if os.name=="nt" and lane(task["kind"],task["input"])=="background":
+            psutil.Process().nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
         automatic_setup = bool(inputs.get("automatic_reference_setup"))
         if task["kind"] == "voice-reference" and inputs.get("host_setup") and not automatic_setup:
             from .host_initialization import enabled
@@ -79,8 +88,6 @@ def _run_task(root: Path, task_id: str):
             transcribe(store, job, progress)
         elif task["kind"] == "transcript-refresh":
             from .transcript_refresh import refresh
-            if os.name == "nt":
-                psutil.Process().nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
             refresh(store, job, progress)
         elif task["kind"] == "diarize":
             diarize(store, job, progress)
@@ -125,19 +132,24 @@ def _work_loop(root: Path, parent_pid: int | None, drain: bool = False):
     from .batch import Batch
     store = Store(root)
     batch = Batch(store)
-    with (root / "worker-task.lock").open("a+b") as lock:
-        while not _try_lock(lock):
-            if parent_pid is not None and not psutil.pid_exists(parent_pid):
-                return
-            time.sleep(.2)
+    with ExitStack() as locks:
+        for name in LANES:
+            lock = locks.enter_context(task_lock(root,name).open("a+b"))
+            while not _try_lock(lock):
+                if parent_pid is not None and not psutil.pid_exists(parent_pid):
+                    return
+                time.sleep(.2)
         store.recover(batch_only=drain)
     with store.connection() as db:
         query = ("SELECT DISTINCT job_id FROM batch_items WHERE status IN ('working','queued') "
                  "AND job_id IS NOT NULL" if drain else "SELECT id FROM jobs")
         job_ids = [r[0] for r in db.execute(query)]
+        recorded = {(r[0],r[1]) for r in db.execute(
+            "SELECT job_id,json_extract(data,'$.directory') FROM artifacts")}
     for job_id in job_ids:
         for manifest in store.job_dir(job_id).glob("outputs/*/manifest.json"):
-            if manifest.parent.name.endswith(".partial"):
+            directory = str(manifest.parent.relative_to(store.job_dir(job_id)))
+            if manifest.parent.name.endswith(".partial") or (job_id,directory) in recorded:
                 continue
             data = json.loads(manifest.read_text(encoding="utf-8"))
             from .models import file_hash
@@ -148,71 +160,90 @@ def _work_loop(root: Path, parent_pid: int | None, drain: bool = False):
     last_host_followup = 0
     last_transcript_refresh = 0
     last_was_transcript_refresh = True
-    while True:
-        if parent_pid is not None and not psutil.pid_exists(parent_pid):
-            return
-        if not drain:
-            from .workflow import reconcile_previews
-            from .voice_matching import reconcile_host_captures
-            reconcile_host_captures(store)
-            from .host_followup import INTERVAL_SECONDS, reconcile
-            now = time.monotonic()
-            if now-last_host_followup >= INTERVAL_SECONDS:
-                reconcile(store)
-                last_host_followup = now
-            reconcile_previews(store)
-        task = store.claim(batch_only=drain)
-        if not task:
-            now = time.monotonic()
-            from .transcript_refresh import reconcile as refresh_transcripts
-            if not drain and not last_was_transcript_refresh and now - last_transcript_refresh >= 30:
-                last_transcript_refresh = now
-                if refresh_transcripts(store):
-                    continue
-            if batch.advance():
-                last_was_transcript_refresh = False
-                continue
-            if drain:
+    running = {}
+    try:
+        while True:
+            if parent_pid is not None and not psutil.pid_exists(parent_pid):
                 return
-            if now - last_transcript_refresh >= 30:
-                last_transcript_refresh = now
-                if refresh_transcripts(store):
+            for name,(task,process,output) in list(running.items()):
+                with store.connection() as db:
+                    row = db.execute("SELECT cancel,status FROM tasks WHERE id=?",(task["id"],)).fetchone()
+                    db.execute("UPDATE tasks SET heartbeat=? WHERE id=?",(time.time(),task["id"]))
+                # Uploaders persist the remote outcome themselves between chunks.
+                cancelled = row["cancel"] and task["kind"] not in ("batch_private","youtube-upload")
+                if cancelled:
+                    stop_owned(process)
+                    store.finish(task["id"],"cancelled","Cancelled; completed stages preserved")
+                if cancelled or process.poll() is not None:
+                    if not cancelled:
+                        with store.connection() as db:
+                            status = db.execute("SELECT status FROM tasks WHERE id=?",(task["id"],)).fetchone()
+                        if status["status"]=="running":
+                            store.finish(task["id"],"failed","Task process exited unexpectedly; see local task log")
+                    stop_owned(process)
+                    output.close()
+                    del running[name]
+                    if name=="background":
+                        last_was_transcript_refresh = task["kind"]=="transcript-refresh"
+                        if last_was_transcript_refresh:
+                            last_transcript_refresh = time.monotonic()
+            for name in (("background",) if drain else LANES):
+                if name in running:
                     continue
-            time.sleep(.4)
-            continue
-        log = store.job_dir(task["job_id"]) / f"task-{task['id']}.log"
-        with log.open("w", encoding="utf-8") as output:
-            process = subprocess.Popen([sys.executable, "-m", "rss2vid_local.worker",
-                                        str(root), task["id"]], stdin=subprocess.DEVNULL, stdout=output, stderr=output,
-                                       creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
-            cancelled = False
-            try:
-                while process.poll() is None:
-                    if parent_pid is not None and not psutil.pid_exists(parent_pid):
-                        stop_owned(process)
-                        store.finish(task["id"], "interrupted", "Launcher stopped; retry stage")
-                        return
-                    with store.connection() as db:
-                        row = db.execute("SELECT cancel FROM tasks WHERE id=?", (task["id"],)).fetchone()
-                        db.execute("UPDATE tasks SET heartbeat=? WHERE id=?", (time.time(), task["id"]))
-                    # The constrained uploader checks cancellation between chunks and records the
-                    # remote outcome. Do not kill it between an accepted final chunk and its receipt.
-                    if row["cancel"] and task["kind"] not in ("batch_private", "youtube-upload"):
-                        cancelled = True
-                        stop_owned(process)
-                        store.finish(task["id"], "cancelled", "Cancelled; completed stages preserved")
-                        break
-                    time.sleep(.3)
-                if process.returncode and not cancelled:
-                    with store.connection() as db:
-                        status = db.execute("SELECT status FROM tasks WHERE id=?", (task["id"],)).fetchone()
-                    if status["status"] == "running":
-                        store.finish(task["id"], "failed", "Task process exited unexpectedly; see local task log")
-            finally:
-                stop_owned(process)
-            last_was_transcript_refresh = task["kind"] == "transcript-refresh"
-            if last_was_transcript_refresh:
-                last_transcript_refresh = time.monotonic()
+                if name=="background" and not drain:
+                    from .workflow import reconcile_previews
+                    from .voice_matching import reconcile_host_captures
+                    from .host_followup import INTERVAL_SECONDS, reconcile
+                    reconcile_host_captures(store)
+                    now = time.monotonic()
+                    if now-last_host_followup >= INTERVAL_SECONDS:
+                        reconcile(store)
+                        last_host_followup = now
+                    reconcile_previews(store)
+                task = store.claim(batch_only=drain,lane=name)
+                if task:
+                    log = store.job_dir(task["job_id"]) / f"task-{task['id']}.log"
+                    output = log.open("a",encoding="utf-8")
+                    try:
+                        process = subprocess.Popen([sys.executable,"-m","rss2vid_local.worker",
+                            str(root),task["id"]],stdin=subprocess.DEVNULL,stdout=output,stderr=output,
+                            creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0)
+                    except OSError:
+                        output.close()
+                        store.finish(task["id"],"failed","Cannot start task process; inspect worker.log")
+                        raise
+                    running[name] = (task,process,output)
+                elif name=="background":
+                    now = time.monotonic()
+                    from .transcript_refresh import reconcile as refresh_transcripts
+                    if not drain and not last_was_transcript_refresh and now-last_transcript_refresh>=30:
+                        last_transcript_refresh = now
+                        if refresh_transcripts(store):
+                            continue
+                    if batch.advance():
+                        last_was_transcript_refresh = False
+                        continue
+                    if not drain and now-last_transcript_refresh>=30:
+                        last_transcript_refresh = now
+                        refresh_transcripts(store)
+            if drain and not running:
+                # advance() may just have queued the next durable batch stage.
+                with store.connection() as db:
+                    from .store import BATCH_TASKS
+                    queued = db.execute("SELECT 1 FROM tasks WHERE status='queued' AND "+BATCH_TASKS).fetchone()
+                if not queued:
+                    return
+            time.sleep(.3)
+    finally:
+        for task,process,output in running.values():
+            stop_owned(process)
+            output.close()
+            with store.connection() as db:
+                row = db.execute("SELECT status,cancel FROM tasks WHERE id=?",(task["id"],)).fetchone()
+            if row["status"]=="running":
+                resume = task["kind"] in RESUMABLE and not row["cancel"]
+                store.finish(task["id"],"queued" if resume else "interrupted",
+                             "Paused; saved stage will resume" if resume else "Launcher stopped; retry stage")
 
 
 def _try_lock(lock):

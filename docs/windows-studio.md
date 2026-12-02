@@ -49,9 +49,20 @@ Maintainers can opt an existing library into the preserving refresh by saving
 {"refresh_existing": true, "copilot_if_available": true}
 ```
 
-The worker refreshes one episode at a time, between foreground/batch jobs, using
-two CPU threads. It resumes one interrupted attempt after restart; real failures
-stay held rather than retrying indefinitely. Only conservative word substitutions
+The worker refreshes one episode at a time, between background/batch jobs, using
+two CPU threads. Camera alignment and short explicit voice requests have their own
+single interactive slot, so a long refresh cannot hold them up. Camera alignment can
+also run while that same episode refreshes; replacing its recording or rendering
+still waits. Queue positions count work in the same slot.
+
+Transcription checkpoints completed segments approximately every 30 seconds of recording,
+outside the editable job. After restart it continues the same task from the saved point,
+keeping original word timestamps. Checkpoints are bound to the exact source, model,
+language and likely words; changed context starts fresh. Completed preparation stages
+and renders are reused; an unfinished encoder restarts only its encoding stage.
+Failures stay held rather than retrying indefinitely. Manual uploads and interrupted
+batch delivery still need their existing explicit confirmation/retry.
+Only conservative word substitutions
 are merged into drafts: cue IDs/times, human speaker choices, exclusions and clips
 are retained. Approved/rendered files and upload records are never replaced or retried.
 
@@ -458,7 +469,8 @@ The task runs as the same signed-in Windows user, never wakes the PC, and reques
 catch-up run when available. It cannot run while shut down, asleep, or signed out.
 It can only discover episodes still listed by the feed when it next runs. Plain cron
 does not normally make up missed runs. A running Studio worker and the headless
-scanner share a queue and a process lock; they do not encode or upload concurrently.
+scanner share a queue and a process lock. Only one background task encodes or uploads
+at a time; the separate interactive slot is reserved for camera sync and short voice requests.
 
 Inspect the library's per-episode status and each enrollment's last scan/error. The queue retains only
 the local transfer receipt and status, not Google's video ID or resumable upload URL.

@@ -140,6 +140,8 @@ class Store:
         db.row_factory = sqlite3.Row
         from .episode_status import register
         register(db)
+        from .task_lanes import lane
+        db.create_function("task_lane",2,lane,deterministic=True)
         try:
             with db:
                 yield db
@@ -302,9 +304,9 @@ class Store:
             return self.enqueue_in(db, job_id, kind, inputs)
 
     def enqueue_in(self, db, job_id: str, kind: str, inputs: dict) -> str:
-        busy = db.execute("SELECT 1 FROM tasks WHERE job_id=? "
-                          "AND status IN ('queued','running')", (job_id,)).fetchone()
-        if busy:
+        busy = db.execute("SELECT kind FROM tasks WHERE job_id=? "
+                          "AND status IN ('queued','running')", (job_id,)).fetchall()
+        if any({kind,row["kind"]}!={"camera-align","transcript-refresh"} for row in busy):
             raise Conflict("This job already has queued or running work")
         source = db.execute("SELECT coalesce(json_extract(data,'$.source_epoch'),0) FROM jobs WHERE id=?", (job_id,)).fetchone()
         if source:
@@ -323,12 +325,22 @@ class Store:
                 "SELECT id,kind,status,progress,message,cancel FROM tasks WHERE job_id=? "
                 "ORDER BY created DESC LIMIT 30", (job_id,))]
 
-    def claim(self, *, batch_only: bool = False) -> dict | None:
+    def claim(self, *, batch_only: bool = False, lane: str | None = None) -> dict | None:
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             scope = " AND " + BATCH_TASKS if batch_only else ""
+            params = ()
+            if lane is not None:
+                from .task_lanes import LANES
+                if lane not in LANES:
+                    raise ValueError("Unknown worker lane")
+                if db.execute("SELECT 1 FROM tasks WHERE status='running' AND task_lane(kind,input)=?",
+                              (lane,)).fetchone():
+                    return None
+                scope += " AND task_lane(kind,input)=?"
+                params = (lane,)
             row = db.execute("SELECT * FROM tasks WHERE status='queued'" + scope +
-                             " ORDER BY created LIMIT 1").fetchone()
+                             " ORDER BY created,rowid LIMIT 1",params).fetchone()
             if not row:
                 return None
             db.execute("UPDATE tasks SET status='running',heartbeat=? WHERE id=?",
@@ -374,6 +386,10 @@ class Store:
                 db.execute("UPDATE tasks SET status='interrupted',message='Open YouTube to confirm and resume' "
                            "WHERE kind='youtube-upload' AND status='queued' AND "
                            "coalesce(json_extract(input,'$.reviewed_batch'),0)<>1")
+            from .task_lanes import RESUMABLE
+            db.execute("UPDATE tasks SET status='queued',message='Resuming saved stage after restart' "
+                       "WHERE status='running' AND cancel=0 AND kind IN (" +
+                       ",".join("?" for _ in RESUMABLE) + ")" + scope,RESUMABLE)
             db.execute("UPDATE tasks SET status='interrupted',message='Worker stopped; retry stage' "
                        "WHERE status='running'" + scope)
 

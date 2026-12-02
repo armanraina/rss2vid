@@ -116,8 +116,10 @@ export default function CameraEdition({job,rows,busy,outdated,destination,action
   const selectedTask=task?.recordingId===recording?.id?task:null;
   const pending=!!selectedTask&&!tracked&&busy;
   const disabled=busy||outdated||!!active||pending;
+  const alignDisabled=busy||outdated||pending||!!job.tasks?.some(t=>
+    ["queued","running"].includes(t.status)&&t.kind!=="transcript-refresh");
   function queue(label:string,request:()=>Promise<{task_id:string}>){
-    if(!recording||disabled)return;
+    if(!recording||(label==="Camera sync"?alignDisabled:disabled))return;
     void action(async()=>{
       const result=await request();setTask({id:result.task_id,label,recordingId:recording.id});
       await refresh();reload(v=>v+1);
@@ -154,7 +156,7 @@ export default function CameraEdition({job,rows,busy,outdated,destination,action
     {recording&&status.state==="ready"&&(!status.source_ready?<div className="panel"><h3>Prepare the {job.local_audio?"local audio":"RSS"} source first</h3>
       <p>The episode’s {job.local_audio?"selected":"original"} audio must be available locally before it can be matched to the recording.</p>
       <button className="quiet" onClick={onPrepare}>Open full episode preparation</button></div>:
-      <><CameraSync key={recording.id} jobId={job.id} local={!!job.local_audio} recording={recording} duration={job.duration_us} disabled={disabled}
+      <><CameraSync key={recording.id} jobId={job.id} local={!!job.local_audio} recording={recording} duration={job.duration_us} disabled={alignDisabled}
           align={hint=>queue("Camera sync",()=>post(`${path}/align`,{recording_id:recording.id,...(hint!==undefined?{hint_us:hint}:{})}))}/>
         {status.alignment?<CameraReview key={JSON.stringify([recording.id,status.alignment])}
           job={job} alignment={status.alignment} busy={disabled} outdated={outdated} destination={destination} action={action}

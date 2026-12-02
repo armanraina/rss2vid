@@ -128,5 +128,10 @@ test("full and camera reviews each have one explicit private action and preserve
   await expect.poll(()=>decisions.length).toBe(1);
   assert.equal(submitted.length,2);
   await expect(page.getByRole("button",{name:"Export full camera edition locally",exact:true})).toBeVisible();
+  job.tasks=[{id:"7".repeat(32),kind:"transcript-refresh",status:"running",progress:.4,message:"Refreshing transcript"}];
+  await page.reload();
+  await expect(page.getByRole("button",{name:"Auto-sync camera",exact:true})).toBeEnabled();
+  await expect(page.getByRole("button",{name:"Remove camera recording",exact:true})).toBeDisabled();
+  await expect(page.getByRole("button",{name:"Render full camera edition",exact:true})).toBeDisabled();
   assert.deepEqual(errors,[]);
 });

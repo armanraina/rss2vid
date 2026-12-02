@@ -31,17 +31,18 @@ def record(db, task, progress, *, claimed=False):
 
 def context(db):
     jobs = {row["job_id"]:json.loads(row["data"]) for row in db.execute("SELECT job_id,data FROM episode_status")}
-    tasks = db.execute("SELECT id,job_id,kind,status,progress,message,created FROM tasks "
+    tasks = db.execute("SELECT id,job_id,kind,status,progress,message,created,task_lane(kind,input) AS lane FROM tasks "
                        "WHERE status IN ('queued','running') ORDER BY created,rowid").fetchall()
     timings = {row["task_id"]:dict(row) for row in db.execute(
         "SELECT p.* FROM task_progress p JOIN tasks t ON t.id=p.task_id WHERE t.status IN ('queued','running')")}
     active, positions = {}, {}
-    position = 0
+    position = {}
     for row in tasks:
         task = dict(row)
         if task["status"] == "queued":
-            position += 1
-            positions[task["id"]] = position
+            name = task["lane"]
+            position[name] = position.get(name,0)+1
+            positions[task["id"]] = position[name]
         if task["job_id"] not in active or task["status"] == "running":
             active[task["job_id"]] = task
     return jobs, active, timings, positions

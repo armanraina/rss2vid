@@ -153,6 +153,8 @@ def test_upgrade_normal_worker_reconciles_already_current_references_without_get
         pass
     def claim(self, **kwargs):
         task = original(self, **kwargs)
+        if not task:
+            return None
         assert task and task["kind"]=="voice-match"
         claimed.append(task)
         raise StopLoop
