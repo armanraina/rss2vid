@@ -237,7 +237,8 @@ def recognize(store, job: dict, progress, *, raw_name=None, cpu_threads=4):
     for name, expected in info["hashes"].items():
         if not (path / name).is_file() or file_hash(path / name) != expected:
             raise ValueError("Local model is corrupt; download it again explicitly")
-    hints = vocabulary(job, get_show_profile(store, job["episode"]["feed"]))
+    profile = get_show_profile(store, job["episode"]["feed"])
+    hints = vocabulary(job, profile)
     key = digest({"version":1,"source":job["source_hash"],"duration":job["duration_us"],
                   "language":job["language"],"model":info["revision"],"hashes":info["hashes"],
                   "vocabulary":hints,"policy":POLICY})
@@ -288,6 +289,7 @@ def recognize(store, job: dict, progress, *, raw_name=None, cpu_threads=4):
                                    "segments": raw}, default=lambda o: o._asdict()), encoding="utf-8")
     return {"segments": json.loads(raw_file.read_text(encoding="utf-8"))["segments"], "cues": cues,
             "asr": {"model": info["revision"], "raw": raw_file.name, "vocabulary": hints,
+                    "vocabulary_revision": profile.get("transcription_words_revision", 0),
                     "context_policy": POLICY, "beam_size": 5, "compute_type": "int8", "vad_silence_ms": 2000}}
 
 
@@ -305,8 +307,14 @@ def transcribe(store, job: dict, progress):
                speakers=[], speaker_turns=[], diarization={},
                revision=job["revision"] + 1, asr=result["asr"])
     from .transcript_proofreading import proofread
-    value, status = proofread(store, job, result["asr"]["vocabulary"], {c["id"] for c in job["cues"]})
+    from .transcript_context import correct_local
+    eligible = {c["id"] for c in job["cues"]}
+    hints = result["asr"]["vocabulary"]
+    value, rejected = correct_local(job, result["segments"], eligible=eligible,
+                                    known=set(hints.replace(",", " ").split()))
+    value, status = proofread(store, value, hints, eligible)
     job.update(value)
     job["transcript_refresh"] = {"policy": result["asr"]["context_policy"], "proofreading": status,
+                                 "vocabulary_revision": result["asr"].get("vocabulary_revision", 0),
                                  "status": "complete", "source_hash": job["source_hash"]}
     store.save_pipeline(job)

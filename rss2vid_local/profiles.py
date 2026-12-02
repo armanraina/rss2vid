@@ -33,6 +33,8 @@ def _read(db, feed: str):
         "rights_confirmed": False, "brand": None, "visual": None, "people": []}
     value.setdefault("voice_matching_enabled",False)
     value.setdefault("host_fingerprint_consent",False)
+    value.setdefault("transcription_words",[])
+    value.setdefault("transcription_words_revision",0)
     for person in value["people"]:
         person.setdefault("recurring_host",False)
     return {**value, "feed": key, "revision": row["revision"] if row else 0}
@@ -48,6 +50,26 @@ def _write(db, profile):
 def get_show_profile(store, feed: str) -> dict:
     with store.connection() as db:
         return _read(db, feed)
+
+
+def set_transcription_words(store, feed, revision, terms):
+    import unicodedata
+    from .transcript_context import clean_term
+    if any(not term.strip() or any(unicodedata.category(char)[0] not in "LMN"
+           and char not in " '’ʼʻ-:" for char in term) for term in terms):
+        raise ValueError("Use words or names only, one term per line; URLs and control characters are not vocabulary.")
+    normalized = list(dict.fromkeys(clean_term(term) for term in terms))
+    with store.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        value = _read(db, feed)
+        if value["revision"] != revision:
+            from .store import Conflict
+            raise Conflict("Podcast settings changed. Reload the word list before saving.")
+        if value["transcription_words"] != normalized:
+            value.update(transcription_words=normalized,
+                         transcription_words_revision=value["transcription_words_revision"]+1)
+            _write(db,value)
+        return _read(db,feed)
 
 
 def confirm_rights(store, feed: str):

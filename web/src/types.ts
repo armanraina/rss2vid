@@ -30,7 +30,7 @@ export interface Clip {
 }
 export interface Brand { show: string; accent: string; logo: string }
 export interface Person {id:string;name:string;portrait:string;rights_confirmed:boolean;recurring_host?:boolean}
-export interface ShowProfile {feed:string;revision:number;rights_confirmed:boolean;brand:Brand|null;visual:Visual|null;people:Person[];voice_matching_enabled?:boolean;auto_reuse_hosts_enabled?:boolean}
+export interface ShowProfile {feed:string;revision:number;rights_confirmed:boolean;brand:Brand|null;visual:Visual|null;people:Person[];voice_matching_enabled?:boolean;auto_reuse_hosts_enabled?:boolean;transcription_words?:string[];transcription_words_revision?:number}
 export interface VoiceMatching {
   enabled:boolean; model:string;cached_groups:number;
   comparison?:{eligible_groups:number;references_ready:boolean;group_limit:number;task_id:string|null;

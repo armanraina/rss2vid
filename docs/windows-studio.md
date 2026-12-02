@@ -57,6 +57,18 @@ visible with a retry action. Completed cleanup keeps an audit receipt.
 
 The local transcriber automatically receives a bounded word list from the podcast's
 confirmed people and each episode's title and description. No vocabulary setup is needed.
+BC/Canadian context also supplies a curated Indigenous vocabulary, including
+hən̓q̓əmin̓əm̓, Halkomelem, Hul’q’umi’num’, Halq’eméylem and Sḵwx̱wú7mesh sníchim.
+Spellings and individual source URLs are maintained in
+`rss2vid_local/indigenous_vocabulary.py`, using the Musqueam, Squamish,
+Tsleil-Waututh and Stó:lō Nations, the First Peoples' Cultural Council, and Wikipedia.
+The Tsleil-Waututh Nation's own currently published spelling is **səlilwətaɬ**.
+Native orthography is preserved rather than translated; bundled Noto Sans and
+Noto Serif cover the vocabulary's letters and combining marks.
+**Podcast settings → Transcription words** is a collapsed optional list for additional
+terms (up to 64, 80 characters each). Saving it changes future transcription context,
+not any saved video. When preserving refresh is enabled, changed words make eligible
+drafts due for a bounded refresh even if an earlier spelling refresh finished.
 **Edit script → Spelling changes** shows each accepted correction and lets you undo it.
 Manual text edits and undone corrections are protected from later automatic changes.
 
@@ -83,6 +95,10 @@ batch delivery still need their existing explicit confirmation/retry.
 Only conservative word substitutions
 are merged into drafts: cue IDs/times, human speaker choices, exclusions and clips
 are retained. Approved/rendered files and upload records are never replaced or retried.
+A narrowly allowed phrase correction repairs observed mishearings such as
+“Hong Kong Minim” only beside an explicit Musqueam/Halkomelem language or speaking
+reference. It never rewrites an unrelated mention of Hong Kong, a valid dialect name,
+or a human-edited cue. These changes are labelled **Local vocabulary** and reversible.
 
 Copilot proofreading is optional and off without this explicit setting. When enabled,
 only caption text and episode context go to GitHub through existing authentication

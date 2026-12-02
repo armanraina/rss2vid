@@ -8,7 +8,7 @@ from html.parser import HTMLParser
 from .models import identifier
 
 
-POLICY = "context-spelling-v1"
+POLICY = "context-spelling-v2"
 STOP = frozenset("""a an and are as at be been but by for from had has have he her him his
     how i if in into is it its me more my not of on or our she so than that the their
     them there these they this to up us was we were what when where which who why
@@ -46,10 +46,20 @@ def vocabulary(job, profile):
     names = [p["name"] for p in profile.get("people", []) if p.get("rights_confirmed")]
     names += [p["name"] for p in job.get("speakers", []) if p.get("confirmed") and p.get("name")]
     text = metadata_text(job)
-    words = re.findall(r"(?<!\w)[^\W\d_][\w'-]{1,39}(?!\w)", unicodedata.normalize("NFKC", text))
+    words = WORD.findall(unicodedata.normalize("NFC", text))
+    custom = profile.get("transcription_words", [])
+    if not (names or words or custom):
+        return ""
+    from .audio import SHOW_FEED, show_key
+    from .indigenous_vocabulary import ENTRIES, relevant
+    context = text+" "+" ".join(cue["text"] for cue in job.get("cues", []))[:120000]
+    matched, regional = relevant(context)
+    if job.get("episode", {}).get("feed") and show_key(job["episode"]["feed"]) == show_key(SHOW_FEED):
+        regional = [term for term,_ in ENTRIES]
+    topics = [w for w in words if w.casefold() not in STOP]
     terms, seen = [], set()
-    for candidate in names + [w for w in words if w.casefold() not in STOP]:
-        value = " ".join(re.sub(r"[^\w '-]", " ", candidate).split())[:80]
+    for candidate in names+custom+matched+topics[:8]+regional+topics[8:]:
+        value = clean_term(candidate)
         if not value or value.casefold() in seen:
             continue
         if len(", ".join(terms + [value]).encode("utf-8")) > 512:
@@ -61,7 +71,23 @@ def vocabulary(job, profile):
     return ", ".join(terms)
 
 
-WORD = re.compile(r"[^\W\d_]+(?:['-][^\W\d_]+)*")
+MARKS = r"\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f"
+WORD = re.compile(r"[^\W\d_][\w"+MARKS+r"]*(?:['’ʼʻ:\-][\w"+MARKS+r"]+)*")
+
+
+def clean_term(text):
+    text = unicodedata.normalize("NFC", text)
+    return " ".join("".join(char if unicodedata.category(char)[0] in "LMN"
+                            or char in " '’ʼʻ-:" else " " for char in text).split())[:80]
+
+
+def cue_context(job, cue_id):
+    cues = job["cues"]
+    index = next(i for i,cue in enumerate(cues) if cue["id"] == cue_id)
+    cue = cues[index]
+    return " ".join(other["text"] for other in cues[max(0,index-1):index+2]
+                    if other["start_us"] <= cue["end_us"]+2_000_000
+                    and other["end_us"] >= cue["start_us"]-2_000_000)
 
 
 def _sound(value):
@@ -79,7 +105,10 @@ def _sound(value):
     return value[:1] + "".join(code), vowels
 
 
-def spelling_change(before, after, known=()):
+def spelling_change(before, after, known=(), *, context=""):
+    from .indigenous_vocabulary import LANGUAGE, language_change
+    if LANGUAGE in after or LANGUAGE in before:
+        return language_change(before, after, context)
     if not WORD.fullmatch(before) or not WORD.fullmatch(after):
         return False
     if before.casefold() in STOP or after.casefold() in STOP or min(len(before), len(after)) < 3:
@@ -117,6 +146,14 @@ def local_candidates(job, segments):
     return result
 
 
+def correct_local(job, segments, *, eligible, known=()):
+    from .indigenous_vocabulary import proposals
+    value, rejected = correct(job, local_candidates(job, segments), eligible=eligible,
+                              known=known, source="Local transcription")
+    value, held = correct(value, proposals(value), eligible=eligible, known=known, source="Local vocabulary")
+    return value, rejected+held
+
+
 def correct(job, proposals, *, eligible, source, known=()):
     value, rejected = deepcopy(job), []
     cues = {cue["id"]: cue for cue in value["cues"]}
@@ -128,7 +165,7 @@ def correct(job, proposals, *, eligible, source, known=()):
         threshold = .98 if source == "GitHub Copilot" else .9
         valid = (cue and cue["id"] in eligible and isinstance(before, str) and isinstance(after, str)
                  and type(confidence) in (int, float) and threshold <= confidence <= 1
-                 and spelling_change(before, after, known))
+                 and spelling_change(before, after, known, context=cue_context(value, cue["id"])))
         matches = list(re.finditer(r"(?<!\w)" + re.escape(before) + r"(?!\w)", cue["text"])) if valid else []
         if len(matches) != 1:
             rejected.append({"cue_id": proposal.get("cue_id"), "reason": "Not a safe, unique spelling correction"})

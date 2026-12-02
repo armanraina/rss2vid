@@ -24,6 +24,11 @@ class VoiceSettings(LibraryRevision):
     recurring_hosts: list[str] = Field(default_factory=list, max_length=100)
 
 
+class TranscriptionWords(LibraryRevision):
+    feed: str = Field(min_length=1,max_length=8192)
+    terms: list[str] = Field(max_length=64)
+
+
 class VoiceAnalysis(LibraryRevision):
     speaker_id: str = Field(default="", pattern=r"^(|[a-f0-9]{32})$")
     consent: bool = False
@@ -58,6 +63,13 @@ def register_profile_routes(app, store, get_job):
     @app.get("/api/show-profile")
     def profile(feed: str):
         return get_show_profile(store, feed)
+
+    @app.post("/api/show-profile/words")
+    def transcription_words(payload: TranscriptionWords):
+        from .profiles import set_transcription_words
+        if any(len(term)>80 for term in payload.terms):
+            raise ValueError("Keep each vocabulary term to 80 characters or fewer.")
+        return set_transcription_words(store,payload.feed,payload.revision,payload.terms)
 
     @app.post("/api/jobs/{job_id}/feed-icon")
     def select_feed_icon(job_id: str, payload: LibraryRevision):

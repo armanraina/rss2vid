@@ -17,7 +17,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=8,<10"]
+test = ["pytest>=8,<10", "fonttools>=4.60,<5"]
 
 [project.scripts]
 rss2vid-local = "rss2vid_local.__main__:main"

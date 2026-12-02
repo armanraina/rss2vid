@@ -361,6 +361,15 @@ test("existing held episode auto-matches after capture, without Match or Listen,
   await page.getByRole("checkbox",{name:/I agree to this privacy notice/}).check();
   await expect(connect).toBeEnabled();
   assert.equal(mutations.filter(path=>path==="/api/youtube/connect").length,0);
+  const nativeWords="hən̓q̓əmin̓əm̓\nSḵwx̱wú7mesh sníchim";
+  await expect(page.getByRole("textbox",{name:"Podcast word list",exact:true})).not.toBeVisible();
+  await page.getByText("Transcription words",{exact:true}).click();
+  await page.getByRole("textbox",{name:"Podcast word list",exact:true}).fill(nativeWords);
+  await page.getByRole("button",{name:"Save words",exact:true}).click();
+  await expect(page.getByRole("status").filter({hasText:"Saved. New transcriptions"})).toBeVisible();
+  await youtubeSettings();
+  await page.getByText("Transcription words",{exact:true}).click();
+  await expect(page.getByRole("textbox",{name:"Podcast word list",exact:true})).toHaveValue(nativeWords);
   async function cameraSettings() {
     await page.goto(origin);
     await page.getByRole("button",{name:"App defaults",exact:true}).click();

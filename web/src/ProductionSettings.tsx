@@ -6,6 +6,7 @@ import YouTubePanel from "./YouTubePanel";
 import CoverColors from "./CoverColors";
 
 const BatchPanel=lazy(()=>import("./BatchPanel"));
+const TranscriptionWords=lazy(()=>import("./TranscriptionWords"));
 const fields:{key:string;label:string;options?:[string,string][];type?:string}[]=[
   {key:"preset",label:"Video look",options:[["studio_ring","Studio Ring"],["margin_notes","Margin Notes"],["classic","Classic waveform"]]},
   {key:"background",label:"Background",type:"color"},{key:"accent",label:"Accent",type:"color"},
@@ -89,6 +90,7 @@ export default function ProductionSettings({feed,scope="show",job,beforeSave,onC
       accent={String(settings.values.accent)} disabled={busy||disabled} choose={accent=>void save({accent})}/>}
     {scope==="show"&&settings?.numbering&&<NumberingSettings feed={feed} settings={settings.numbering}
       disabled={busy} beforeSave={async()=>{await beforeSave?.();}} onChange={async()=>{await load();await onChange?.();}}/>}
+    {scope==="show"&&<Suspense fallback={null}><TranscriptionWords feed={feed} disabled={busy||disabled}/></Suspense>}
     {scope==="show"&&<section className="destination-settings"><h3>Full episode → YouTube</h3>
       <p>{settings?.destination?.channel_id?<>Podcast destination: <strong>{settings.destination.channel_title}</strong>
         <small> {settings.destination.channel_id}</small></>:"No YouTube destination selected. Preparing, reviewing and exporting still work locally."}</p>
