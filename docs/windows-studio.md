@@ -69,6 +69,10 @@ Noto Serif cover the vocabulary's letters and combining marks.
 terms (up to 64, 80 characters each). Saving it changes future transcription context,
 not any saved video. When preserving refresh is enabled, changed words make eligible
 drafts due for a bounded refresh even if an earlier spelling refresh finished.
+The installed model's tokenizer further limits hints to 64 tokens, keeping complete
+terms and prioritizing hosts/current confirmed speakers over unrelated past guests.
+This reserves decoder space for rolling conversation context: a byte limit alone
+is insufficient for combining marks and native orthography.
 **Edit script → Spelling changes** shows each accepted correction and lets you undo it.
 Manual text edits and undone corrections are protected from later automatic changes.
 

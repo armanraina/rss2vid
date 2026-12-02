@@ -34,7 +34,27 @@ def test_recurring_show_land_acknowledgement_is_hinted_even_for_nonregional_epis
     assert LANGUAGE not in vocabulary({"title":"Qatar and AI","episode":{"feed":"https://other.test/rss"}}, {})
 
 
-@pytest.mark.parametrize("before",["Hunqmeena","Hukmina","Hankamino","henqemiem","Hong Kong Minim","Hunk community"])
+def test_model_token_budget_preserves_whole_unicode_terms_and_room_for_rolling_history():
+    from rss2vid_local.transcript_context import fit_vocabulary
+    encode=lambda text:list(text.encode("utf-8"))
+    hints=f"Akhil, {LANGUAGE}, "+", ".join(["Sḵwx̱wú7mesh sníchim","Musqueam"]*20)
+    fitted=fit_vocabulary(hints,encode)
+    assert LANGUAGE in fitted
+    assert len(encode(" "+fitted))<=64
+    assert all(term in hints.split(", ") for term in fitted.split(", "))
+    assert 1+223+len(encode(" "+fitted))+4+150<448
+
+
+def test_current_hosts_and_context_terms_precede_unrelated_guests_in_a_limited_model_prompt():
+    value=job("The Hunqmeena-speaking Musqueam people.")
+    profile={"people":[{"name":"An old guest with a long name","rights_confirmed":True},
+                       {"name":"Akhil","rights_confirmed":True,"recurring_host":True}]}
+    hints=vocabulary(value,profile)
+    assert hints.startswith("Akhil, Human choice")
+    assert hints.index(LANGUAGE)<hints.index("An old guest with a long name")
+
+
+@pytest.mark.parametrize("before",["Hunqmeena","Hunqmini","Hukmina","Hankamino","henqemiem","Hong Kong Minim","Hunk community"])
 def test_contextual_language_correction_is_visible_reversible_and_keeps_cue_clock(before):
     from rss2vid_local.transcript_context import correct_local
     value=job(f"Unceded territories of the {before}-speaking Musqueam people.")

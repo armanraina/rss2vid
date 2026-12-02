@@ -39,6 +39,7 @@ def recognition(tmp_path, monkeypatch):
             calls.append(kwargs)
             return segments(),SimpleNamespace(language="en")
     monkeypatch.setitem(sys.modules,"faster_whisper",SimpleNamespace(WhisperModel=Model))
+    monkeypatch.setattr("rss2vid_local.transcript_context.model_vocabulary",lambda path,hints:hints)
     monkeypatch.setattr("rss2vid_local.media.command",lambda args,**kw:commands.append(args))
     return store,job,calls,commands
 

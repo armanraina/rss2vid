@@ -23,7 +23,7 @@ ENTRIES = (
 
 # Observed ASR errors, not alternate names to translate or globally normalize.
 LANGUAGE_ERRORS = (
-    "henqemiem", "Hunqmeena", "Hukmina", "Hankamino", "Hankamina", "Hankamunim", "Hankemenem",
+    "henqemiem", "Hunqmeena", "Hunqmini", "Hukmina", "Hankamino", "Hankamina", "Hankamunim", "Hankemenem",
     "Hank-Amenian", "Hunkmen", "Hong Kong Minim", "Hunk community", "hand community",
 )
 

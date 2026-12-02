@@ -226,7 +226,7 @@ def recognize(store, job: dict, progress, *, raw_name=None, cpu_threads=4):
     from faster_whisper import WhisperModel
     from .media import command
     from .profiles import get_show_profile
-    from .transcript_context import vocabulary
+    from .transcript_context import model_vocabulary, vocabulary
     from .transcript_context import POLICY
     from . import transcription_checkpoint as checkpoint
     manifest = store.root / "model.json"
@@ -238,7 +238,7 @@ def recognize(store, job: dict, progress, *, raw_name=None, cpu_threads=4):
         if not (path / name).is_file() or file_hash(path / name) != expected:
             raise ValueError("Local model is corrupt; download it again explicitly")
     profile = get_show_profile(store, job["episode"]["feed"])
-    hints = vocabulary(job, profile)
+    hints = model_vocabulary(path, vocabulary(job, profile))
     key = digest({"version":1,"source":job["source_hash"],"duration":job["duration_us"],
                   "language":job["language"],"model":info["revision"],"hashes":info["hashes"],
                   "vocabulary":hints,"policy":POLICY})

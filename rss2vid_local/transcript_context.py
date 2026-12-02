@@ -8,7 +8,7 @@ from html.parser import HTMLParser
 from .models import identifier
 
 
-POLICY = "context-spelling-v2"
+POLICY = "context-spelling-v3"
 STOP = frozenset("""a an and are as at be been but by for from had has have he her him his
     how i if in into is it its me more my not of on or our she so than that the their
     them there these they this to up us was we were what when where which who why
@@ -43,8 +43,11 @@ def metadata_text(job):
 
 
 def vocabulary(job, profile):
-    names = [p["name"] for p in profile.get("people", []) if p.get("rights_confirmed")]
+    people = [p for p in profile.get("people", []) if p.get("rights_confirmed")]
+    hosts = [p["name"] for p in people if p.get("recurring_host")]
+    names = hosts or [p["name"] for p in people]
     names += [p["name"] for p in job.get("speakers", []) if p.get("confirmed") and p.get("name")]
+    other_people = [p["name"] for p in people if p["name"] not in names] if hosts else []
     text = metadata_text(job)
     words = WORD.findall(unicodedata.normalize("NFC", text))
     custom = profile.get("transcription_words", [])
@@ -58,7 +61,7 @@ def vocabulary(job, profile):
         regional = [term for term,_ in ENTRIES]
     topics = [w for w in words if w.casefold() not in STOP]
     terms, seen = [], set()
-    for candidate in names+custom+matched+topics[:8]+regional+topics[8:]:
+    for candidate in names+custom+matched+topics[:8]+regional+other_people+topics[8:]:
         value = clean_term(candidate)
         if not value or value.casefold() in seen:
             continue
@@ -69,6 +72,22 @@ def vocabulary(job, profile):
         if len(terms) >= 48:
             break
     return ", ".join(terms)
+
+
+def fit_vocabulary(hints, encode, max_tokens=64):
+    # Reserve decoder space for Whisper's rolling history and the current audio window.
+    terms = []
+    for term in hints.split(", "):
+        candidate = ", ".join([*terms, term])
+        if term and len(encode(" "+candidate)) <= max_tokens:
+            terms.append(term)
+    return ", ".join(terms)
+
+
+def model_vocabulary(path, hints):
+    from tokenizers import Tokenizer
+    tokenizer = Tokenizer.from_file(str(path / "tokenizer.json"))
+    return fit_vocabulary(hints, lambda text:tokenizer.encode(text, add_special_tokens=False).ids)
 
 
 MARKS = r"\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f"
