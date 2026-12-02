@@ -66,7 +66,7 @@ def capabilities() -> dict:
             "font": file_hash(FONT)}
 
 
-def probe(path: Path) -> dict:
+def probe(path: Path, *, chapters: bool = False) -> dict:
     with path.open("rb") as stream:
         magic = stream.read(16)
     if not (magic.startswith((b"ID3", b"RIFF", b"fLaC", b"OggS", b"\x1a\x45\xdf\xa3"))
@@ -74,7 +74,8 @@ def probe(path: Path) -> dict:
         raise ValueError("Unsupported audio/container signature; playlists and text inputs are refused")
     result = json.loads(command(["ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",
                                  "-format_whitelist", "mp3,wav,flac,ogg,mov,matroska,aac",
-                                 "-show_streams", "-show_format", "-of", "json", str(path)]))
+                                 "-show_streams", "-show_format",
+                                 *(["-show_chapters"] if chapters else []), "-of", "json", str(path)]))
     audio = [s for s in result["streams"] if s["codec_type"] == "audio"]
     if not audio:
         raise ValueError("Input has no audio stream")
@@ -255,6 +256,10 @@ def render(store, job: dict, snap: dict, progress) -> dict:
     if snap["sample"]:
         width, height = width // 2, height // 2
     duration = (snap["end_us"] - snap["start_us"]) / 1e6
+    from .edit_timeline import kept_spans, output_cues, chapter_metadata
+    cuts = snap.get("cuts", [])
+    kept = kept_spans(snap["start_us"], snap["end_us"], cuts)
+    output_duration = sum(b - a for a, b in kept) / 1e6
     coverage = ([(max(snap["start_us"], s["start_us"]), min(snap["end_us"], s["end_us"]))
                  for s in camera["spans"]] if camera else [])
     footage_only = coverage == [(snap["start_us"], snap["end_us"])]
@@ -277,7 +282,7 @@ def render(store, job: dict, snap: dict, progress) -> dict:
     font_dir.mkdir()
     shutil.copyfile(FONT, font_dir / FONT.name)
     size = round((54 if vertical else 48) * (.5 if snap["sample"] else 1))
-    geometry = None
+    geometry, caption_style = None, None
     if "scene" in snap:
         from .visuals import SERIF, SANS, layout, plate_image, speaking_events
         geometry = layout(snap["scene"], width, height)
@@ -297,11 +302,10 @@ def render(store, job: dict, snap: dict, progress) -> dict:
         raise ValueError("Brand artwork is missing or changed")
     if geometry:
         plate_image(snap, geometry, store.job_dir(job["id"]) / "assets", logo).save(temp / "plate.png")
-        write_captions(temp, cues, width, height, size,
-                       {"foreground": geometry["foreground"], "font": "Noto Serif" if geometry["notes"] else "Noto Sans",
-                        "alignment": 7 if geometry["notes"] else 8, "left": geometry["caption_x"],
-                        "right": width-geometry["caption_x"]-geometry["caption_width"], "top": geometry["caption_y"]},
-                       speaking_events(snap, geometry))
+        caption_style = {"foreground": geometry["foreground"], "font": "Noto Serif" if geometry["notes"] else "Noto Sans",
+                         "alignment": 7 if geometry["notes"] else 8, "left": geometry["caption_x"],
+                         "right": width-geometry["caption_x"]-geometry["caption_width"], "top": geometry["caption_y"]}
+        write_captions(temp, cues, width, height, size, caption_style, speaking_events(snap, geometry))
         wave_x, wave_y, wave_w, wave_h = geometry["wave"]
         accent = snap["scene"]["settings"]["accent"].replace("#", "0x")
     else:
@@ -326,9 +330,9 @@ def render(store, job: dict, snap: dict, progress) -> dict:
                  "-i", str(audio_source), "-filter_complex", f"[0:a:0]{wave_filter}[wave]",
                  "-map", "[wave]", "-an", "-c:v", "ffv1", "-t", str(duration), "wave.mkv"],
                 timeout=3600, cwd=temp, guard_path=temp)
-    filters = (
-        f"[0:a:0]atrim=start={audio_start/1e6}:end={audio_end/1e6},"
-        "asetpts=PTS-STARTPTS,aresample=48000[aout];"
+    audio_filter = (f"[0:a:0]atrim=start={audio_start/1e6}:end={audio_end/1e6},"
+                    "asetpts=PTS-STARTPTS,aresample=48000[aout];")
+    filters = (audio_filter +
         f"[1:v][4:v]overlay=x={round(width*.1)}:y={wave_y}:eof_action=repeat[base];"
         f"[base][2:v]overlay=x='mod(t*80,{width+round(width*.15)})-{round(width*.15)}'"
         f":y={round(height*.40)}:eof_action=repeat[motion];"
@@ -337,14 +341,12 @@ def render(store, job: dict, snap: dict, progress) -> dict:
     args = [executable("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", "-y",
             "-protocol_whitelist", "file,pipe", "-i", str(audio_source)]
     if geometry:
-        filters = (f"[0:a:0]atrim=start={audio_start/1e6}:end={audio_end/1e6},"
-                   "asetpts=PTS-STARTPTS,aresample=48000[aout];")
+        filters = audio_filter
         filters += (f"[1:v][2:v]overlay=x={wave_x}:y={wave_y}:eof_action=repeat[base];"
                     if wave_enabled else "[1:v]null[base];")
         filters += "[base]subtitles=captions.ass:fontsdir=fonts[vout]"
     if footage_only:
-        filters = (f"[0:a:0]atrim=start={audio_start/1e6}:end={audio_end/1e6},"
-                   f"asetpts=PTS-STARTPTS,aresample=48000[aout];color=s={width}x{height}:r=30:d={duration}[vout]")
+        filters = audio_filter + f"color=s={width}x{height}:r=30:d={duration}[vout]"
     else:
         for name in (("plate.png",) if geometry else ("plate.png", "accent.png", "progress.png")):
             args += ["-loop", "1", "-framerate", "30", "-t", str(duration), "-i", name]
@@ -380,9 +382,38 @@ def render(store, job: dict, snap: dict, progress) -> dict:
             filters += ",subtitles=camera-overlay.ass:fontsdir=fonts"
         visible = "+".join(f"gte(t,{(a-snap['start_us'])/1e6})*lt(t,{(b-snap['start_us'])/1e6})" for a,b in coverage)
         filters += f"[footage];[vout][footage]overlay=eof_action=pass:repeatlast=0:enable='{visible}'[cameraout]"
-        args += ["-map_metadata", "-1", "-map_chapters", "-1"]
-    args += ["-filter_complex", filters, "-map", "[cameraout]" if camera else "[vout]", "-map", "[aout]",
-             "-t", str(duration), "-r", "30", "-c:v", "libx264", "-crf", "20",
+        if not cuts:
+            args += ["-map_metadata", "-1", "-map_chapters", "-1"]
+    video = "cameraout" if camera else "vout"
+    if cuts:
+        # Burn source-clock captions/voices first, then use the same cuts for picture and sound.
+        edges = [(snap["start_us"], snap["start_us"]), *kept, (snap["end_us"], snap["end_us"])]
+        relative = [(a[1] - snap["start_us"], b[0] - snap["start_us"])
+                    for a, b in zip(edges, edges[1:]) if a[1] < b[0]]
+        if relative:
+            muted = "+".join(f"gte(t,{a/1e6})*lt(t,{b/1e6})" for a, b in relative)
+            removed = "+".join(f"gte(PTS*TB,{b/1e6})*{(b-a)/1e6}" for a, b in relative)
+            filters += f";[{video}]select='not({muted})',setpts='PTS-({removed})/TB'[edited]"
+            video = "edited"
+        filters = filters.removeprefix(audio_filter)
+        parts = []
+        for number, (a, b) in enumerate(kept):
+            index = args.count("-i")
+            args += ["-ss", f"{(audio_start+a-snap['start_us'])/1e6:.6f}",
+                     "-t", f"{(b-a)/1e6:.6f}", "-i", str(audio_source)]
+            filters += f";[{index}:a:0]atrim=duration={(b-a)/1e6},asetpts=PTS-STARTPTS[kept{number}]"
+            parts.append(f"[kept{number}]")
+        filters += ";" + "".join(parts) + f"concat=n={len(parts)}:v=0:a=1[aout]"
+        metadata = chapter_metadata(snap.get("chapters", []), kept)
+        if "[CHAPTER]" in metadata:
+            (temp / "chapters.ffmeta").write_text(metadata, encoding="utf-8")
+            index = args.count("-i")
+            args += ["-f", "ffmetadata", "-i", "chapters.ffmeta",
+                     "-map_metadata:g", f"{index}:g", "-map_chapters", str(index)]
+        else:
+            args += ["-map_metadata", "-1", "-map_chapters", "-1"]
+    args += ["-filter_complex", filters, "-map", f"[{video}]", "-map", "[aout]",
+             "-t", str(output_duration), "-r", "30", "-c:v", "libx264", "-crf", "20",
              "-preset", "medium", "-threads", "4", "-pix_fmt", "yuv420p",
              "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart",
              "-progress", "render-progress", "video.mp4"]
@@ -392,6 +423,7 @@ def render(store, job: dict, snap: dict, progress) -> dict:
                                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
         began = time.monotonic()
         last_progress, last_time = began, -1
+        stall_limit = 90 + (2 * max((b-a for a, b in relative), default=0) / 1e6 if cuts else 0)
         try:
             while process.poll() is None:
                 if shutil.disk_usage(temp).free < 1024**3:
@@ -407,9 +439,9 @@ def render(store, job: dict, snap: dict, progress) -> dict:
                         if times[-1] > last_time:
                             last_time = times[-1]
                             last_progress = time.monotonic()
-                            progress(min(.99, last_time / (duration * 1e6)), "Encoding local video")
-                if time.monotonic() - last_progress > 90:
-                    raise ValueError("Encoder made no progress for 90 seconds; retry or inspect local log")
+                            progress(min(.99, last_time / (output_duration * 1e6)), "Encoding local video")
+                if time.monotonic() - last_progress > stall_limit:
+                    raise ValueError("Encoder stopped making progress; retry or inspect the local log")
                 time.sleep(.3)
         finally:
             if process.poll() is None:
@@ -420,11 +452,18 @@ def render(store, job: dict, snap: dict, progress) -> dict:
     if camera:
         resolve_file(store, job["id"], camera["recording_id"])
     info = probe(temp / "video.mp4")
-    validate_rendered_streams(info, width, height, duration)
+    validate_rendered_streams(info, width, height, output_duration)
     command(["ffmpeg", "-v", "error", "-i", str(temp / "video.mp4"), "-frames:v", "1",
              "-y", str(temp / "preview.png")])
+    if cuts:
+        relative_kept = [(a - snap["start_us"], b - snap["start_us"]) for a, b in kept]
+        events = []
+        if geometry:
+            edited_scene = {**snap["scene"], "activity": output_cues(snap["scene"]["activity"], relative_kept)}
+            events = speaking_events({**snap, "scene": edited_scene}, geometry)
+        write_captions(temp, output_cues(cues, relative_kept), width, height, size, caption_style, events)
     for name in ("plate.png", "accent.png", "progress.png", "render-progress", "ffmpeg.log", "wave.mkv",
-                 "render-audio.wav", "camera-header.png", "camera-overlay.ass"):
+                 "render-audio.wav", "camera-header.png", "camera-overlay.ass", "chapters.ffmeta"):
         (temp / name).unlink(missing_ok=True)
     shutil.rmtree(font_dir)
     hashes = {p.name: file_hash(p) for p in temp.iterdir() if p.is_file()}

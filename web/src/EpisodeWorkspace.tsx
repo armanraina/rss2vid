@@ -12,6 +12,7 @@ const ReelsPanel=lazy(()=>import("./ReelsPanel"));
 const CameraEdition=lazy(()=>import("./CameraEdition"));
 const ProductionSettings=lazy(()=>import("./ProductionSettings"));
 const SpeakerCorrections=lazy(()=>import("./SpeakerCorrections"));
+const AdReview=lazy(()=>import("./AdReview"));
 
 export default function EpisodeWorkspace({id,status,initialOutput="episode",openAudio=false,clipId,onBack,rows,onFeed,onOpenCamera}:{
   id:string;status?:Status;initialOutput?:EpisodeOutput;openAudio?:boolean;clipId?:string;onBack:()=>void;
@@ -224,6 +225,9 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",open
         {final&&<button className="quiet" onClick={()=>setReview(!review)}>{review?"Back to current preview":"Watch full video"}</button>}
       </aside>}
     </div>}
+    {(output==="episode"||output==="camera")&&job.source&&<Suspense fallback={null}>
+      <AdReview key={job.source_hash} job={job} disabled={busy||!editable} flush={editor.flush} refresh={refresh}/>
+    </Suspense>}
     {output==="episode"&&<div className="toolbar episode-tools">
       <button className="quiet" disabled={busy} aria-expanded={adjust} onClick={()=>setAdjust(!adjust)}>Episode adjustments</button>
       <button className="quiet" aria-expanded={history} onClick={()=>setHistory(!history)}>Rendered version history</button>

@@ -231,6 +231,23 @@ a new copy on another disk, needs a new sync and review; older rendered files
 remain in history. **Remove camera recording** forgets the episode link, not
 the source file. None of these actions invalidate a waveform or Reel approval.
 
+### Optional ad cuts
+
+Prepared episodes can show **Suggested ad breaks** automatically when an
+explicit break announcement, promotional calls to action, a changed voice and
+a host return agree. This conservative local detector does not classify every
+unmatched voice as an ad. Played-clip cues, host discussion and sponsor jokes
+are not removal instructions; unannounced or ambiguous reads are left alone.
+
+Each suggestion starts kept. **Play** previews the beginning and host return
+with two seconds either side; **Remove** is the only cut decision. Uncheck it
+to restore the break. New waveform and camera renders share the same source
+cuts, including their audio, voice highlights, captions and embedded chapters.
+A caption spanning an ad and the hosts' return is split using local word
+timings. Editing a boundary paragraph requires reviewing that cut again rather
+than silently dropping the edited words. Source audio, script, speaker choices,
+Reels and existing rendered/approved/uploaded files are not changed.
+
 ### Independent Reels
 
 The episode has distinct **Full episode / YouTube / 16:9** and

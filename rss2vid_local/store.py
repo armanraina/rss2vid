@@ -80,6 +80,9 @@ class Store:
                     job_id TEXT NOT NULL,source_hash TEXT NOT NULL,policy TEXT NOT NULL,
                     task_id TEXT NOT NULL,attempts INTEGER NOT NULL,
                     PRIMARY KEY(job_id,source_hash,policy));
+                CREATE TABLE IF NOT EXISTS ad_edits(
+                    job_id TEXT NOT NULL,source_hash TEXT NOT NULL,data TEXT NOT NULL,
+                    PRIMARY KEY(job_id,source_hash));
             """)
             db.execute("INSERT OR IGNORE INTO show_audio VALUES(?,0,'light')", (SHOW_FEED,))
 
@@ -88,6 +91,9 @@ class Store:
         job = {**job,"episode":resolve(db,job["episode"])}
         from .production import layers, resolve_job
         job = resolve_job(db,job)
+        ad = db.execute("SELECT data FROM ad_edits WHERE job_id=? AND source_hash=?",
+                        (job["id"], job["source_hash"])).fetchone()
+        job = {**job, "ad_review": json.loads(ad["data"]) if ad else {}}
         key = show_key(job["episode"]["feed"])
         row = db.execute("SELECT revision,mode FROM show_audio WHERE feed=?", (key,)).fetchone()
         settings = {"show_key": key, "show_revision": row["revision"] if row else 0,
@@ -205,7 +211,7 @@ class Store:
                 overrides["audio_mode"] = job["audio_mode"]
             job = {**job,"settings_overrides":overrides}
         stored = {key: value for key, value in job.items()
-                  if key not in ("audio_settings","settings_info","camera","camera_style","source_issue")}
+                  if key not in ("audio_settings","settings_info","camera","camera_style","ad_review","source_issue")}
         with self.connection() as db:
             if not db.execute("UPDATE jobs SET data=? WHERE id=? AND coalesce(json_extract(data,'$.source_epoch'),0)=?",
                               (json.dumps(stored), job["id"], job.get("source_epoch", 0))).rowcount:

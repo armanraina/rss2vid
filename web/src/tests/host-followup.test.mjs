@@ -244,6 +244,31 @@ test("existing held episode auto-matches after capture, without Match or Listen,
   await expect(page.getByRole("checkbox",{name:"Show logo",exact:true})).not.toBeChecked();
   await expect(page.getByRole("checkbox",{name:"Confirmed speaker names",exact:true})).toBeChecked();
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+  let removeAd=false,adPosts=0;
+  const ad={id:"d".repeat(32),start_us:10e6,end_us:40e6,reason:"Synthetic announced promotional break"};
+  await page.route(`**/api/jobs/${metadata.id}/ads`,route=>route.fulfill({json:{
+    revision:reelJob.revision,candidates:[{...ad,remove:removeAd}]}}));
+  await page.route(`**/api/jobs/${metadata.id}/ads/${ad.id}`,route=>{
+    removeAd=route.request().postDataJSON().remove;adPosts++;reelJob.revision++;
+    return route.fulfill({json:{revision:reelJob.revision,candidates:[{...ad,remove:removeAd}]}});
+  });
+  await page.goto(origin);
+  await page.locator(".library-row").filter({hasText:metadata.title}).locator(".row-primary").click();
+  await page.getByRole("button",{name:/^Full episode/}).click();
+  const adReview=page.getByRole("region",{name:"Ad review",exact:true});
+  await expect(adReview).toBeVisible();
+  const remove=adReview.getByRole("checkbox",{name:/^Remove ad/});
+  await expect(remove).not.toBeChecked();
+  assert.equal(adPosts,0);
+  await remove.click();
+  await expect.poll(()=>adPosts).toBe(1);
+  await expect(remove).toBeChecked();
+  await page.reload();
+  await expect(remove).toBeChecked();
+  await remove.click();
+  await expect.poll(()=>adPosts).toBe(2);
+  await expect(remove).not.toBeChecked();
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
   assert.deepEqual(errors,[]);
   await writeFile(resolve(folder,"result.json"),JSON.stringify({capture_followup:capture.tasks[0].kind,
     hosts_matched:metadata.hosts.map(host=>host.name),reload_persisted:true,unknown_abstained:true,

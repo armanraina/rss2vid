@@ -39,7 +39,7 @@ def content(job, start, end, sync):
                 if not active[identity]:
                     del active[identity]
         identities = {explicit[max(explicit)]} if explicit else set(active)
-        selected = [groups.get(key, {}) for key in identities]
+        selected = [groups.get(key, {}) for key in sorted(identities)]
         if not selected or any(not g.get("confirmed") or not g.get("name") or g.get("not_main")
                                for g in selected):
             continue

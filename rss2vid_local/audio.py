@@ -37,9 +37,11 @@ def effective_mode(job: dict) -> AudioMode:
 
 def render_input(source: Path, directory: Path, snap: dict, duration_us: int, progress):
     start, end = snap["start_us"], snap["end_us"]
-    if "audio" not in snap:
+    cuts = snap.get("cuts", [])
+    if "audio" not in snap and not cuts:
         return source, start, end
-    if snap["audio"] != {"mode": "light", "profile": LIGHT_PROFILE}:
+    light = "audio" in snap
+    if light and snap["audio"] != {"mode": "light", "profile": LIGHT_PROFILE}:
         raise ValueError("Unsupported render audio profile; render again using current settings")
     if not 0 <= start < end <= duration_us:
         raise ValueError("Render audio range is outside the source")
@@ -47,12 +49,19 @@ def render_input(source: Path, directory: Path, snap: dict, duration_us: int, pr
     context_start = max(0, ((start - 5_000_000) // 250_000) * 250_000)
     context_end = min(duration_us, end + 5_000_000)
     # afftdn has 1200 samples of latency at 48 kHz; retain and compensate the tail.
-    first = round((start - context_start) * 48000 / 1e6) + 1200
+    first = round((start - context_start) * 48000 / 1e6) + (1200 if light else 0)
     length = round((end - start) * 48000 / 1e6)
-    filters = (f"aresample=48000,apad=pad_dur=6,{LIGHT_DENOISE},{GENTLE_LEVEL},"
-               f"atrim=start_sample={first}:end_sample={first+length},asetpts=PTS-STARTPTS")
+    filters = "aresample=48000,"
+    if cuts:
+        muted = "+".join(f"gte(t,{(c['start_us']-context_start)/1e6})*"
+                         f"lt(t,{(c['end_us']-context_start)/1e6})" for c in cuts)
+        filters += f"aeval=exprs='if({muted},0,val(ch))':c=same,"
+    if light:
+        filters += f"apad=pad_dur=6,{LIGHT_DENOISE},{GENTLE_LEVEL},"
+    filters += f"atrim=start_sample={first}:end_sample={first+length},asetpts=PTS-STARTPTS"
     target = directory / "render-audio.wav"
-    progress(0, "Applying light noise reduction and leveling locally; source unchanged")
+    progress(0, "Preparing reviewed soundtrack; source unchanged" if cuts else
+             "Applying light noise reduction and leveling locally; source unchanged")
     from .media import command
     command(["ffmpeg", "-nostdin", "-v", "error", "-y", "-protocol_whitelist", "file,pipe",
              "-ss", str(context_start / 1e6), "-t", str((context_end - context_start) / 1e6),

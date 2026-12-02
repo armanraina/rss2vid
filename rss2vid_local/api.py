@@ -137,6 +137,8 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
     app.include_router(audio_source_router(store))
     from .reels_routes import reels_router
     app.include_router(reels_router(store))
+    from .ad_routes import ad_router
+    app.include_router(ad_router(store))
     from .host_routes import hosts_router
     app.include_router(hosts_router(store))
 

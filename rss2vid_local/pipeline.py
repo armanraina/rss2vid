@@ -69,7 +69,9 @@ def snapshot(job: dict, output_id: str, sample: bool, sample_start_us: int | Non
     if sample:
         start, end = sample_window(job, output_id, sample_start_us, sample_duration_us)
     from .voice_passages import effective_cues
-    cues = relative_cues([Cue(**c) for c in effective_cues(job)], start, end)
+    from .edit_timeline import selected, source_cues, kept_spans
+    cuts = selected(job) if output_id in ("episode", "camera") else []
+    cues = relative_cues([Cue(**c) for c in source_cues(effective_cues(job), cuts)], start, end)
     result = {"job_id": job["id"], "output_id": output_id, "sample": sample,
             "source_hash": job["source_hash"], "start_us": start, "end_us": end,
             "title": title, "brand": job["brand"], "tools": job.get("tool_signature", ""),
@@ -112,6 +114,12 @@ def snapshot(job: dict, output_id: str, sample: bool, sample_start_us: int | Non
     from .audio import LIGHT_PROFILE, effective_mode
     if effective_mode(job) == "light":
         result["audio"] = {"mode": "light", "profile": LIGHT_PROFILE}
+    if cuts:
+        if not kept_spans(start, end, cuts):
+            raise ValueError("This sample is inside a removed ad. Choose a sample outside that break.")
+        result["cuts"] = [{key: cut[key] for key in ("start_us", "end_us")} for cut in cuts]
+        result["chapters"] = job["ad_review"].get("chapters", [])
+        result["profile"] += "-reviewed-ad-timeline-v1"
     return result
 
 
