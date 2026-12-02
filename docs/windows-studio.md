@@ -110,10 +110,13 @@ holds show only the current count; individual reasons stay inside the episode.
 Episode descriptions, RSS content/show notes and the podcast description also supply
 ranked proper-name phrases before generic topic words. The installed model's 64-token
 limit still applies; the full bounded metadata name list remains available to local
-correction checks and optional Copilot proofreading. Conservative, title-anchored
-name repairs (including split/fused names such as `Pirapoliev` → `Pierre Poilievre`)
-are labelled **Description vocabulary** and reversible. Ambiguous names, ordinary
-words, plurals and country/demonym changes are not guessed. Human-edited/reverted cues,
+correction checks and optional Copilot proofreading. Names in the episode's own
+title or description support split/fused corrections and possessives, for example
+`Pierpaula's` → `Pierre Poilievre's` and `peer polyevs` → `Pierre Poilievre's`.
+These repairs are labelled **Description vocabulary** and reversible. A bundled,
+local English dictionary protects ordinary words; correct name spans, plurals and
+country/demonym changes are retained. Genuinely competing known names are not guessed.
+Human-edited/reverted cues,
 cue clocks, voices and existing video/upload versions remain unchanged.
 
 Copilot proofreading is optional and off without this explicit setting. When enabled,

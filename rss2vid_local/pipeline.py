@@ -315,6 +315,7 @@ def transcribe(store, job: dict, progress):
     value, status = proofread(store, value, hints, eligible)
     job.update(value)
     job["transcript_refresh"] = {"policy": result["asr"]["context_policy"], "proofreading": status,
+                                 "name_review": [item for item in rejected if item.get("suggestions")],
                                  "vocabulary_revision": result["asr"].get("vocabulary_revision", 0),
                                  "status": "complete", "source_hash": job["source_hash"]}
     store.save_pipeline(job)

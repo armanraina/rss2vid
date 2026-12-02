@@ -28,6 +28,7 @@ def refresh(store, job, progress):
     metadata = {"policy": POLICY, "source_hash": job["source_hash"], "status": "complete",
                 "vocabulary_revision": result["asr"].get("vocabulary_revision", 0),
                 "candidate": result["asr"], "proofreading": proofreading,
+                "name_review": [item for item in rejected if item.get("suggestions")],
                 "protected_paragraphs": len(job["cues"]) - len(eligible), "rejected": len(rejected)}
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")

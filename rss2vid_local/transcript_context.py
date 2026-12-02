@@ -182,9 +182,10 @@ def correct_local(job, segments, *, eligible, known=()):
                               known=known, source="Local transcription")
     value, held = correct(value, proposals(value), eligible=eligible, known=known, source="Local vocabulary")
     value, host_held = correct_hosts(value, eligible=eligible)
-    from .transcript_names import proposals as name_proposals
-    value, name_held = correct(value,name_proposals(value,eligible),eligible=eligible,source="Description vocabulary")
-    return value, rejected+held+host_held+name_held
+    from .transcript_names import decisions
+    proposals,unresolved=decisions(value,eligible)
+    value, name_held = correct(value,proposals,eligible=eligible,source="Description vocabulary")
+    return value, rejected+held+host_held+name_held+unresolved
 
 
 def correct_hosts(job, *, eligible):
@@ -214,7 +215,7 @@ def correct(job, proposals, *, eligible, source, known=()):
         matches = list(re.finditer(r"(?<!\w)" + re.escape(before) + r"(?!\w)", cue["text"])) if valid else []
         repeat_host = (source == "Local host vocabulary" and bool(show_hosts(value))
                        and before.casefold() == "armand" and after == "Arman")
-        if not matches or len(matches) != 1 and not repeat_host:
+        if not matches or len(matches) != 1 and not (repeat_host or name_change):
             rejected.append({"cue_id": proposal.get("cue_id"), "reason": "Not a safe, unique spelling correction"})
             continue
         record = current.setdefault(cue["id"], {"id": identifier(), "cue_id": cue["id"],

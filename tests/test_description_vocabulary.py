@@ -25,7 +25,8 @@ def test_episode_and_show_description_names_rank_before_generic_title_topics():
     assert "Pierre Poilievre" in vocabulary(job,{})
 
 
-@pytest.mark.parametrize("before",["Pierre Paulier","Pierre Polyev","Pirapoliev"])
+@pytest.mark.parametrize("before",["Pierre Paulier","Pierre Polyev","Pirapoliev","Pierpaula",
+                                  "peer poly ev","peer polyev","pure Paliyev"])
 def test_strong_contextual_name_repairs_preserve_clocks_and_voice_choices(before):
     from rss2vid_local.transcript_context import correct_local
     job=episode(before)
@@ -40,7 +41,7 @@ def test_strong_contextual_name_repairs_preserve_clocks_and_voice_choices(before
     assert job==original
 
 
-@pytest.mark.parametrize("before",["Pierpaula","peer polyevs","polling results","pure water","Canada",
+@pytest.mark.parametrize("before",["polling results","pure water","Canada",
                                    "Vancouvers","Vancouver's","Canadian Conservative Parties",
                                    "being","part","Canadian","Ken's"])
 def test_ambiguous_sound_alikes_and_real_words_are_not_guessed(before):
@@ -66,6 +67,16 @@ def test_two_similar_known_names_and_ambiguous_alternatives_are_not_confused():
         assert correct_local(job,[],eligible={job["cues"][0]["id"]})[0]["cues"]==job["cues"]
 
 
+def test_genuinely_competing_names_return_one_explicit_review_item_not_overlapping_guesses():
+    from rss2vid_local.transcript_context import correct_local
+    job=episode("Pierre Polier")
+    job["episode"]["show_notes"]+=" Pierre Poirier also speaks."
+    changed,review=correct_local(job,[],eligible={job["cues"][0]["id"]})
+    assert changed["cues"]==job["cues"]
+    assert len(review)==1
+    assert set(review[0]["suggestions"])=={"Pierre Poilievre","Pierre Poirier"}
+
+
 def test_fused_name_expansion_does_not_consume_the_following_word():
     from rss2vid_local.transcript_context import correct_local
     job=episode("Kensim in the studio")
@@ -80,6 +91,99 @@ def test_country_demonyms_are_not_treated_as_spelling_errors():
     job["episode"]["description"]="Discussing South Indian struggles."
     assert correct_local(job,[],eligible={job["cues"][0]["id"]})[0]["cues"]==job["cues"]
 
+
+@pytest.mark.parametrize("before,after",[
+    ("Pierpaula's brand","Pierre Poilievre's brand"),
+    ("peer polyevs embrace","Pierre Poilievre's embrace"),
+    ("peer poly ev's campaign","Pierre Poilievre's campaign"),
+    ("Pierre Paulier’s plan","Pierre Poilievre’s plan"),
+    ("Polyev's campaign","Poilievre's campaign"),
+])
+def test_episode_backed_names_preserve_possessives_and_repair_split_words(before,after):
+    from rss2vid_local.transcript_context import correct_local
+    job=episode(before)
+    changed,_=correct_local(job,[],eligible={job["cues"][0]["id"]})
+    assert changed["cues"][0]["text"]==after
+    assert {**changed["cues"][0],"text":before}==job["cues"][0]
+
+
+def test_description_only_and_title_only_names_are_authoritative_context():
+    from rss2vid_local.transcript_context import correct_local
+    for own in ("title","description"):
+        job=episode("peer polyevs campaign")
+        job["episode"]={"title":"A conversation","description":""}
+        job["title"]="A conversation"
+        job["episode"][own]="Pierre Poilievre Talks About Canadian Politics"
+        changed,_=correct_local(job,[],eligible={job["cues"][0]["id"]})
+        assert changed["cues"][0]["text"]=="Pierre Poilievre's campaign"
+
+
+def test_common_words_are_not_mistaken_for_a_single_metadata_name():
+    from rss2vid_local.transcript_context import correct_local
+    job=episode("Being a part of the team is good.")
+    job["title"]="Boeing workers"
+    job["episode"]={"description":"Discussing Boeing and the Conservative Party."}
+    assert correct_local(job,[],eligible={job["cues"][0]["id"]})[0]["cues"]==job["cues"]
+
+
+def test_title_cased_topics_do_not_turn_ordinary_speech_into_names():
+    from rss2vid_local.transcript_context import correct_local
+    job=episode("They're really conservative. An election candidate for council in Canada.")
+    job["title"]="Theory Railway Conservatives Elections Candidates Councillor Canada Alone"
+    job["episode"]={"description":"Theory. Railway. Conservatives. Elections. Candidates. Councillor. Canada Alone."}
+    assert correct_local(job,[],eligible={job["cues"][0]["id"]})[0]["cues"]==job["cues"]
+
+
+def test_repeated_episode_backed_name_is_corrected_once_with_reversible_cue_history():
+    from rss2vid_local.transcript_context import correct_local
+    job=episode("Polyev's campaign and Polyev's policy.")
+    changed,rejected=correct_local(job,[],eligible={job["cues"][0]["id"]})
+    assert changed["cues"][0]["text"]=="Poilievre's campaign and Poilievre's policy."
+    assert not rejected
+    assert len(changed["transcript_corrections"])==1
+
+
+def test_full_name_is_selected_inside_a_sentence_not_only_at_the_start():
+    from rss2vid_local.transcript_context import correct_local
+    job=episode("We heard from Lindsey Shepards campaign.")
+    job["episode"]["show_notes"]+=" Lindsay Shepherd comments."
+    changed,_=correct_local(job,[],eligible={job["cues"][0]["id"]})
+    assert changed["cues"][0]["text"]=="We heard from Lindsay Shepherd's campaign."
+
+
+@pytest.mark.parametrize("surname",["Wong","Vong","Fong"])
+def test_distinctive_given_name_supports_short_split_surname_spellings(surname):
+    from rss2vid_local.transcript_context import correct_local
+    job=episode(f"We spoke with Russell {surname}.")
+    job["title"]="Housing with Russil Wvong"
+    job["episode"]={"description":"Russil Wvong discusses housing."}
+    changed,_=correct_local(job,[],eligible={job["cues"][0]["id"]})
+    assert changed["cues"][0]["text"]=="We spoke with Russil Wvong."
+
+@pytest.mark.parametrize("text",["Vancouver has housing.", "Canada needs strong leadership.",
+                                "Michael Maw is speaking.", "We ate chorizo taquitos.",
+                                "University Hill is nearby."])
+def test_name_matching_never_consumes_valid_names_or_unrelated_food(text):
+    from rss2vid_local.transcript_context import correct_local
+    job=episode(text)
+    job["episode"]["show_notes"]+=" Michael Ma visits University Hill Secondary. TikTok."
+    assert correct_local(job,[],eligible={job["cues"][0]["id"]})[0]["cues"]==job["cues"]
+
+
+def test_title_predicates_roles_and_other_valid_names_are_not_name_corrections():
+    from rss2vid_local.transcript_context import correct_local
+    text="Archbishop. Carney. America. Palestinian. Indigenous. Vancouverites. Canada needs powerholders."
+    job=episode(text)
+    job["title"]="Canada Alone and Political Science with Cameron Maxwell"
+    job["episode"]={"description":"Archibishop discusses Africa, Palestinians and Indian politics. Vancouver and Power Literacy."}
+    assert correct_local(job,[],eligible={job["cues"][0]["id"]})[0]["cues"]==job["cues"]
+
+
+def test_slogans_and_role_phrases_do_not_override_valid_speech():
+    from rss2vid_local.transcript_context import correct_local
+    job=episode("We make Canada stronger. People in Vancouver right now.")
+    job["episode"]={"description":"Canada Strong. Vancouver Renter Office."}
+    assert correct_local(job,[],eligible={job["cues"][0]["id"]})[0]["cues"]==job["cues"]
 
 def test_parser_and_catalog_retain_description_context_for_existing_jobs(tmp_path):
     from rss2vid_local.intake import parse_feed
