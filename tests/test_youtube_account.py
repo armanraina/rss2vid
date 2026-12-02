@@ -63,6 +63,7 @@ def test_desktop_callback_and_google_shapes(tmp_path):
 
 def test_missing_configuration_and_no_plaintext_fallback(tmp_path, monkeypatch):
     monkeypatch.delenv("RSS2VID_YOUTUBE_CLIENT", raising=False)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
     accounts = yt.Accounts(Store(tmp_path), None)
     assert not accounts.status()["configured"]
     with pytest.raises(ValueError, match="youtube-client.json"):
@@ -73,6 +74,28 @@ def test_missing_configuration_and_no_plaintext_fallback(tmp_path, monkeypatch):
     else:
         with pytest.raises(ValueError, match="Windows"):
             yt.protect(b"roundtrip fixture")
+
+
+def test_saved_studio_client_survives_restart_without_launch_environment(tmp_path, monkeypatch):
+    shared = tmp_path / "local" / "rss2vid" / "Studio" / "youtube-client.json"
+    shared.parent.mkdir(parents=True)
+    shared.write_text(json.dumps({"installed": {"client_id": "desktop", "client_secret": "fixture"}}))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    monkeypatch.setenv("RSS2VID_YOUTUBE_CLIENT", str(shared))
+    store = Store(tmp_path / "different-data")
+    assert yt.Accounts(store, None).status()["configured"]
+    monkeypatch.delenv("RSS2VID_YOUTUBE_CLIENT")
+    restarted = yt.Accounts(store, None)
+    assert restarted.status()["configured"]
+    assert restarted.config == shared
+    assert not (store.root / "youtube-client.json").exists()
+    local = store.root / "youtube-client.json"
+    local.write_text(json.dumps({"installed": {"client_id": "local", "client_secret": "fixture"}}))
+    assert yt.Accounts(store, None).credentials()["client_id"] == "local"
+    monkeypatch.setenv("RSS2VID_YOUTUBE_CLIENT", str(shared))
+    assert yt.Accounts(store, None).credentials()["client_id"] == "desktop"
+    monkeypatch.setenv("RSS2VID_YOUTUBE_CLIENT", str(tmp_path / "missing.json"))
+    assert not yt.Accounts(store, None).status()["configured"]
 
 
 def test_no_channel_guessing_or_redirection():

@@ -10,6 +10,7 @@ from rss2vid_local.api import create_app
 
 def test_studio_stays_open_but_connect_requires_local_consent(tmp_path, monkeypatch):
     monkeypatch.delenv("RSS2VID_YOUTUBE_CLIENT", raising=False)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
     app = create_app(tmp_path, start_worker=False)
     with TestClient(app, base_url="http://127.0.0.1:8765") as client:
         assert client.get("/api/jobs").status_code == 200

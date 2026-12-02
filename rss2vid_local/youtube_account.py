@@ -214,7 +214,12 @@ class Accounts:
                  protect=protect, unprotect=unprotect):
         self.store, self.client, self.confirm, self.browser = store, client, confirm, browser
         self.protect, self.unprotect = protect, unprotect
-        self.config = Path(os.environ.get("RSS2VID_YOUTUBE_CLIENT", store.root / "youtube-client.json"))
+        override = os.environ.get("RSS2VID_YOUTUBE_CLIENT")
+        self.config = Path(override) if override else store.root / "youtube-client.json"
+        if not override and not self.config.exists() and os.environ.get("LOCALAPPDATA"):
+            shared = Path(os.environ["LOCALAPPDATA"]) / "rss2vid" / "Studio" / "youtube-client.json"
+            if shared.is_file():
+                self.config = shared
         with store.connection() as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS youtube_account (
@@ -245,8 +250,7 @@ class Accounts:
                 return {k: cfg[k] for k in ("client_id", "client_secret")}
         except (OSError, UnicodeError, ValueError, TypeError, KeyError):
             pass
-        raise ValueError("Configure Desktop OAuth: save Google's installed client JSON as youtube-client.json "
-                         "in Studio's data folder or set RSS2VID_YOUTUBE_CLIENT before launch")
+        raise ValueError("Save your Google Desktop client as youtube-client.json in Studio's data folder.")
 
     def grant(self):
         with self.store.connection() as db:

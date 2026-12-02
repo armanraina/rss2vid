@@ -52,14 +52,14 @@ export default function YouTubePanel({artifact,beforeUpload,destination,requireD
     {open && <div>
       {error && <p role="alert">{error}</p>}
       {!account ? <p>Loading YouTube settings…</p> : !account.channel ? <>
-        {!account.configured && <p>{account.message}. In <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com"
-          target="_blank" rel="noreferrer">Google Cloud</a> enable YouTube Data API v3 and create a Desktop app client.
-          No API key, Copilot, or password is needed here.</p>}
-        <p>RSS2Vid uses YouTube API Services. Google receives your chosen video and metadata only on an
+        {!account.configured && <p>{account.message}</p>}
+        <details><summary>Privacy and YouTube terms</summary>
+          <p>RSS2Vid uses YouTube API Services. Google receives your chosen video and metadata only on an
           upload you authorize. Your channel name, ID, upload receipts and Windows-protected grant stay on
           this PC. RSS2Vid Studio periodically rechecks a connected grant with Google and forgets remote receipt
           details after 30 days. Disconnect removes this app's grant and remote IDs locally, not your YouTube videos.
           You can also remove access in <a href="https://myaccount.google.com/connections" target="_blank" rel="noreferrer">Google Account</a>.</p>
+        </details>
         <label><input type="checkbox" checked={terms} onChange={e=>setTerms(e.target.checked)} /> I agree to this privacy notice and the <a href="https://www.youtube.com/t/terms" target="_blank" rel="noreferrer">YouTube Terms of Service</a>. See <a href="https://policies.google.com/privacy" target="_blank" rel="noreferrer">Google's privacy policy</a>.</label>
         <button type="button" disabled={busy||!terms||!account.configured}
           onClick={()=>void act(()=>post("/youtube/connect",{terms_accepted:true}))}>Connect YouTube</button>

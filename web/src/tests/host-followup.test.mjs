@@ -206,6 +206,29 @@ test("existing held episode auto-matches after capture, without Match or Listen,
   await expect.poll(()=>voiceEdits.at(-1)?.cues?.[0]?.text).toBe("These writings decide the provincial election.");
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
   assert.deepEqual(errors,[]);
+  let youtubeConfigured=false;
+  await page.route("**/api/youtube/status",route=>route.fulfill({json:{
+    configured:youtubeConfigured,channel:null,
+    message:youtubeConfigured?"":"Save your Google Desktop client as youtube-client.json in Studio's data folder."}}));
+  async function youtubeSettings(){
+    await page.goto(origin);
+    await page.getByRole("button",{name:"Settings",exact:true}).click();
+    await page.locator("summary").filter({hasText:/^YouTube account$/}).click();
+  }
+  await youtubeSettings();
+  await expect(page.getByRole("button",{name:"Connect YouTube",exact:true})).toBeDisabled();
+  await expect(page.getByRole("link",{name:"Google Cloud",exact:true})).toHaveCount(0);
+  const notice=page.getByText("RSS2Vid uses YouTube API Services.",{exact:false});
+  await expect(notice).not.toBeVisible();
+  await page.getByText("Privacy and YouTube terms",{exact:true}).click();
+  await expect(notice).toBeVisible();
+  youtubeConfigured=true;
+  await youtubeSettings();
+  const connect=page.getByRole("button",{name:"Connect YouTube",exact:true});
+  await expect(connect).toBeDisabled();
+  await page.getByRole("checkbox",{name:/I agree to this privacy notice/}).check();
+  await expect(connect).toBeEnabled();
+  assert.equal(mutations.filter(path=>path==="/api/youtube/connect").length,0);
   await writeFile(resolve(folder,"result.json"),JSON.stringify({capture_followup:capture.tasks[0].kind,
     hosts_matched:metadata.hosts.map(host=>host.name),reload_persisted:true,unknown_abstained:true,
     manual_matching_posts:0,idle_duplicate_tasks:0,synthetic:true},null,2));

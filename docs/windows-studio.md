@@ -244,7 +244,10 @@ API v3** in your own Windows session, not Copilot. No Google client is bundled.
    project, enable **YouTube Data API v3**, configure the Google Auth Platform consent
    audience, and create an OAuth client of type **Desktop app** (not Web, API key or
    service account). Save its downloaded JSON as `%LOCALAPPDATA%\rss2vid\Studio\youtube-client.json`
-   for the ZIP launcher, or `youtube-client.json` inside `--data` for a source launch.
+   for both ZIP and source launches, including launches using a different `--data` folder.
+   An explicit `RSS2VID_YOUTUBE_CLIENT` overrides discovery. Otherwise Studio checks
+   `youtube-client.json` inside `--data`, then the standard path above. The existing client stays in place;
+   restarts do not require copying it or restoring a launch-only environment variable.
    Alternatively set `RSS2VID_YOUTUBE_CLIENT` to its absolute path before starting.
    Keep this file and the data directory private. Never paste passwords or tokens into Studio.
    A [Personal audience](https://support.google.com/cloud/answer/15549945) is for the project
