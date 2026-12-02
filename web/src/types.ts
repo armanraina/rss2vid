@@ -61,6 +61,7 @@ export interface EpisodeState {
 export interface Artifact {
   id: string; key: string; decision: string; note: string; stale: boolean; sample: boolean;
   snapshot: {title: string; output_id: string; start_us: number; end_us: number};
+  photo_credit_text?:string;
 }
 export type AudioMode = "original"|"light";
 export interface Job {

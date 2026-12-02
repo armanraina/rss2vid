@@ -14,7 +14,8 @@ type Props = {artifact?:Artifact; beforeUpload?:()=>Promise<unknown>;
 export default function YouTubePanel({artifact,beforeUpload,destination,requireDestination=false,initialOpen=false}:Props) {
   const [open,setOpen]=useState(initialOpen), [account,setAccount]=useState<Account|null>(null);
   const [transfer,setTransfer]=useState<Transfer|null>(null), [terms,setTerms]=useState(false);
-  const [title,setTitle]=useState(Array.from(artifact?.snapshot.title??"").slice(0,100).join("")), [description,setDescription]=useState("");
+  const [title,setTitle]=useState(Array.from(artifact?.snapshot.title??"").slice(0,100).join("")),
+    [description,setDescription]=useState(artifact?.photo_credit_text||"");
   const [visibility,setVisibility]=useState<Visibility>("private"), [kids,setKids]=useState("");
   const [busy,setBusy]=useState(false), [error,setError]=useState(""), [version,refresh]=useState(0);
   const id=artifact?.id;

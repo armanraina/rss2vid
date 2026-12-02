@@ -90,6 +90,10 @@ def verified_size(store, a):
 
 
 def _record(accounts, a, meta, grant, mode, consent, *, transaction=None, size=None):
+    from .photo_credits import credit_text
+    credits = credit_text(a["snapshot"])
+    if credits and credits not in meta.description:
+        raise ValueError("Include this video's photo credits in its description before confirming the upload")
     checksum = a["hashes"]["video.mp4"]
     if size is None:
         size = verified_size(accounts.store, a)
@@ -148,6 +152,10 @@ def prepare(accounts, artifact_id, meta):
     if grant["channel"]["id"] != meta.channel_id:
         raise Conflict("Selected channel changed; review the destination again")
     a = _approved(accounts.store, artifact_id, False)
+    from .photo_credits import credit_text
+    credits = credit_text(a["snapshot"])
+    if credits and credits not in meta.description:
+        raise ValueError("Keep the photo credits in the description before confirming the upload")
     _check_full_voices(accounts.store, a)
     _check_destination(accounts.store, a, meta.channel_id)
     path = accounts.store.verified_dir(a) / "video.mp4"
@@ -229,7 +237,9 @@ def daily(accounts, artifact_id, authorization, still_enabled, progress):
         raise ValueError("Daily authorization is for a different feed or channel; re-enroll explicitly")
     check_show_destination(accounts.store, feed, grant["channel"]["id"])
     title = a["snapshot"]["title"].replace("<", "").replace(">", "").strip()[:100]
-    meta = UploadDetails(channel_id=proof["channel"], made_for_kids=proof["kids"], title=title)
+    from .photo_credits import credit_text
+    meta = UploadDetails(channel_id=proof["channel"], made_for_kids=proof["kids"], title=title,
+                         description=credit_text(a["snapshot"]))
     intent = _record(accounts, a, meta, grant, "daily", proof["nonce"])
     return transfer(accounts, intent["id"], progress, daily_enabled=still_enabled)
 

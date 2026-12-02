@@ -1,7 +1,7 @@
 import re
 
-from fastapi import Form, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import Form, Query, UploadFile
+from fastapi.responses import FileResponse, Response
 from pydantic import Field
 
 from .models import Contract, file_hash
@@ -29,7 +29,32 @@ class VoiceAnalysis(LibraryRevision):
     consent: bool = False
 
 
+class PhotoSelection(LibraryRevision):
+    speaker_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    name: str = Field(min_length=1,max_length=80)
+    candidate_id: str = Field(pattern=r"^[a-f0-9]{64}$")
+    rights_confirmed: bool
+
+
 def register_profile_routes(app, store, get_job):
+    @app.get("/api/jobs/{job_id}/photos")
+    def photo_suggestions(job_id: str, name: str = Query(min_length=1,max_length=80),
+                          speaker_id: str = Query(pattern=r"^[a-f0-9]{32}$"), refresh: bool = False):
+        from .guest_photos import suggest
+        return suggest(store,job_id,name,speaker_id,refresh=refresh)
+
+    @app.get("/api/jobs/{job_id}/photos/{candidate_id}/preview")
+    def photo_preview(job_id: str, candidate_id: str, name: str = Query(min_length=1,max_length=80),
+                      speaker_id: str = Query(pattern=r"^[a-f0-9]{32}$")):
+        from .guest_photos import preview
+        return Response(preview(store,job_id,name,speaker_id,candidate_id),media_type="image/png")
+
+    @app.post("/api/jobs/{job_id}/photos/select")
+    def select_photo(job_id: str, payload: PhotoSelection):
+        from .guest_photos import select
+        select(store,job_id,payload)
+        return get_job(job_id)
+
     @app.get("/api/show-profile")
     def profile(feed: str):
         return get_show_profile(store, feed)
@@ -127,7 +152,7 @@ def register_profile_routes(app, store, get_job):
                 file_hash(path) + ".png" != group["portrait"]):
             raise ValueError("Episode portrait is missing or changed; replace or remove it first")
         person = add_person(store, job["episode"]["feed"], group["name"], path.read_bytes(), True,
-                            crop=group.get("crop"))
+                            crop=group.get("crop"),photo_credit=job.get("asset_credits",{}).get(group["portrait"]))
         assign_person(store, job_id, payload.revision, payload.speaker_id, person["id"])
         return get_job(job_id)
 

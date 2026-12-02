@@ -3,6 +3,7 @@ import {api, hasConfirmedPhoto, Job, post, Speaker, SpeakerSummary, Status, time
 import ScriptEditor from "./ScriptEditor";
 import UnclusteredVoice from "./UnclusteredVoice";
 import SavedPersonChoices from "./SavedPersonChoices";
+import PhotoSuggestions from "./PhotoSuggestions";
 
 type Props={job:Job;status?:Status;busy:boolean;editable:boolean;outdated:boolean;refreshPreview:()=>void;
   action:(work:()=>Promise<void>)=>Promise<void>;flush:()=>Promise<Job|undefined>;
@@ -12,7 +13,7 @@ type Props={job:Job;status?:Status;busy:boolean;editable:boolean;outdated:boolea
   managed?:boolean;hidePlayer?:boolean};
 
 export default function PreviewFirst({job,status,busy,editable,outdated,refreshPreview,action,flush,receive,change,play,playRange,renderFinal,resume,managed=false,hidePlayer=false}:Props) {
-  const [names,setNames]=useState<Record<string,string>>({}),[photoRights,setPhotoRights]=useState<Record<string,boolean>>({});
+  const [names,setNames]=useState<Record<string,string>>({}),[photoRights,setPhotoRights]=useState<Record<string,string>>({});
   const [recordingRights,setRecordingRights]=useState(false);
   const [models,setModels]=useState(false);
   const [playbackError,setPlaybackError]=useState("");
@@ -73,7 +74,7 @@ export default function PreviewFirst({job,status,busy,editable,outdated,refreshP
     const group=job.speakers?.find(person=>person.id===summary.id) || summary;
     const likelyGuest=!fragment&&group.id===job.voice_matching?.likely_guest_id;
     const name=names[group.id]??(likelyGuest?job.guest_name_suggestion||"":"");
-    const rights=!!photoRights[group.id];
+    const rights=!!name.trim()&&photoRights[group.id]===name.trim();
     if(group.not_main&&!hasConfirmedPhoto(group))return <article className="voice-map" key={group.id}>
       <h4>Not a main speaker</h4>
       <p className="muted">{job.voice_matching?.defaults?.find(item=>item.speaker_id===group.id)?.reason||
@@ -123,9 +124,20 @@ export default function PreviewFirst({job,status,busy,editable,outdated,refreshP
       {!fragment&&<details open={likelyGuest||undefined}><summary>{likelyGuest?"Name and photo":"Add a person and photo"}</summary>
         {members.length>1&&<p className="muted">This names all {members.length} acoustically grouped fragments. Edit them separately below if needed.</p>}
         <label>Person name<input aria-label={`Person name for ${group.label}`} value={name} maxLength={80}
-          disabled={busy || !editable} onChange={event=>setNames({...names,[group.id]:event.target.value})}/></label>
+          disabled={busy || !editable} onChange={event=>{
+            setNames({...names,[group.id]:event.target.value});
+            setPhotoRights({...photoRights,[group.id]:""});
+          }}/></label>
         <label className="check"><input type="checkbox" checked={rights} disabled={busy || !editable}
-          onChange={event=>setPhotoRights({...photoRights,[group.id]:event.target.checked})}/>I have image rights and this photo belongs to the person I named.</label>
+          onChange={event=>setPhotoRights({...photoRights,[group.id]:event.target.checked?name.trim():""})}/>I have image rights and this photo belongs to the person I named.</label>
+        <PhotoSuggestions jobId={job.id} speakerId={group.id} name={name} rights={rights}
+          disabled={busy||!editable} choose={candidate=>action(async()=>{
+            const saved=await flush();if(!saved)return;
+            receive(await post<Job>(`/jobs/${saved.id}/photos/select`,{revision:saved.revision,
+              speaker_id:group.id,name,candidate_id:candidate,rights_confirmed:rights}));
+            setNames(previous=>({...previous,[group.id]:""}));
+            setPhotoRights(previous=>({...previous,[group.id]:""}));
+          })}/>
         <label>Choose their photo<input type="file" accept="image/png,image/jpeg"
           disabled={busy || !editable || !name.trim() || !rights} onChange={event=>{
             const file=event.target.files?.[0];event.currentTarget.value="";if(!file)return;
@@ -136,7 +148,7 @@ export default function PreviewFirst({job,status,busy,editable,outdated,refreshP
               body.append("revision",String(saved.revision));body.append("speaker_id",group.id);
               receive(await api<Job>(`/jobs/${saved.id}/people`,{method:"POST",body}));
               setNames(previous=>({...previous,[group.id]:""}));
-              setPhotoRights(previous=>({...previous,[group.id]:false}));
+              setPhotoRights(previous=>({...previous,[group.id]:""}));
             });
           }}/></label>
       </details>}

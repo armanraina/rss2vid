@@ -120,6 +120,10 @@ def snapshot(job: dict, output_id: str, sample: bool, sample_start_us: int | Non
         result["cuts"] = [{key: cut[key] for key in ("start_us", "end_us")} for cut in cuts]
         result["chapters"] = job["ad_review"].get("chapters", [])
         result["profile"] += "-reviewed-ad-timeline-v1"
+    from .photo_credits import rendered_credits
+    credits = rendered_credits(job,result)
+    if credits:
+        result["image_credits"] = credits
     return result
 
 

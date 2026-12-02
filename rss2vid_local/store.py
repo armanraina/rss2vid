@@ -84,6 +84,9 @@ class Store:
                 CREATE TABLE IF NOT EXISTS ad_edits(
                     job_id TEXT NOT NULL,source_hash TEXT NOT NULL,data TEXT NOT NULL,
                     PRIMARY KEY(job_id,source_hash));
+                CREATE TABLE IF NOT EXISTS photo_queries(
+                    key TEXT PRIMARY KEY,job_id TEXT NOT NULL,created REAL NOT NULL,data TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS photo_queries_age ON photo_queries(created);
             """)
             db.execute("INSERT OR IGNORE INTO show_audio VALUES(?,0,'light')", (SHOW_FEED,))
         from .job_history import migrate
@@ -408,6 +411,8 @@ class Store:
                     current_keys[inputs] = None
             artifact["stale"] = current_keys[inputs] != artifact["key"]
             artifact["sample"] = snap["sample"]
+            from .photo_credits import credit_text
+            artifact["photo_credit_text"] = credit_text(snap)
         return values
 
     def artifact(self, artifact_id: str) -> dict:
@@ -451,6 +456,7 @@ class Store:
             artifact.update(decision=decision, note=note)
             artifact.pop("stale", None)
             artifact.pop("sample", None)
+            artifact.pop("photo_credit_text", None)
             db.execute("UPDATE artifacts SET data=? WHERE id=?", (json.dumps(artifact), artifact_id))
         return artifact
 
@@ -473,6 +479,10 @@ class Store:
                 for name, expected in artifact["hashes"].items():
                     if file_hash(dest / name) != expected:
                         raise ValueError("Export checksum changed during copy; no completed export")
+                from .photo_credits import credit_text
+                credits = credit_text(artifact["snapshot"])
+                if credits:
+                    (dest / "photo-credits.txt").write_text(credits+"\n",encoding="utf-8")
             (staging / "review.json").write_text(
                 json.dumps({"job": job_id, "artifacts": eligible}, indent=2), encoding="utf-8")
             staging.rename(directory)

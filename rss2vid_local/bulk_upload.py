@@ -46,13 +46,15 @@ def _plan(accounts, db, job_ids, channel_id, made_for_kids, *, sizes=None):
                 if sizes is not None and a["id"] not in sizes:
                     raise ValueError("Not a verified member of this confirmation")
                 title = a["snapshot"]["title"].replace("<", "").replace(">", "").strip()[:100]
+                from .photo_credits import credit_text
                 meta = youtube.UploadDetails(channel_id=channel_id, title=title, visibility="private",
-                                            made_for_kids=made_for_kids)
+                                            made_for_kids=made_for_kids,description=credit_text(a["snapshot"]))
                 size = youtube.verified_size(store, a) if sizes is None else sizes[a["id"]]
             except (ValueError, OSError) as exc:
                 reason = str(exc)
             else:
-                eligible.append({"job_id": job_id, "artifact_id": a["id"], "version": a["key"], "title": title})
+                eligible.append({"job_id": job_id, "artifact_id": a["id"], "version": a["key"], "title": title,
+                                 **({"photo_credits":meta.description} if meta.description else {})})
                 records.append((a, meta, size))
                 sums.add(checksum)
                 seen.add(pair)
@@ -80,11 +82,13 @@ def confirm(accounts, job_ids, channel_id, made_for_kids, selection_key):
         raise Conflict("The eligible selection changed. Review the exact count and versions again.")
     sizes = {a["id"]: size for a, _, size in records}
     channel = plan["channel"]
+    credits = "\n\n".join(f"{meta.title}:\n{meta.description}" for _,meta,_ in records if meta.description)
     accounts.confirm(f"Upload exactly {len(records)} reviewed full episodes to YouTube as PRIVATE?\n\n"
                      f"Destination: {channel['title']} ({channel['id']})\n"
-                     f"Made for kids: {'Yes' if made_for_kids else 'No'}\nUse the shown titles and no descriptions.\n"
+                     f"Made for kids: {'Yes' if made_for_kids else 'No'}\nUse the shown titles and photo credits, if any.\n"
                      f"Selection: {selection_key[:16]}\n\nYou confirm rights to these exact versions; "
-                     "no other episodes or later versions are authorized. Review in YouTube Studio.")
+                     "no other episodes or later versions are authorized. Review in YouTube Studio."
+                     + (f"\n\n{credits}" if credits else ""))
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
         current, records, grant = _plan(accounts, db, job_ids, channel_id, made_for_kids, sizes=sizes)

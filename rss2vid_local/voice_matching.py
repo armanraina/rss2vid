@@ -1006,6 +1006,8 @@ def _complete_host_comparison(store, job, profile, plan, progress):
                 continue
             if match["kind"] == "person":
                 person = people[match["person_id"]]
+                from .photo_credits import person_credits
+                latest["asset_credits"] = person_credits(latest,person)
                 group.update(person_id=person["id"], name=person["name"], confirmed=True,
                          portrait=person["portrait"], portrait_confirmed=True, crop=person["crop"], not_main=False)
             elif match["kind"] == "guest":

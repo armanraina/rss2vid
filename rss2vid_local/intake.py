@@ -158,7 +158,9 @@ def parse_feed(data: bytes, url: str) -> dict:
             if 0 < seconds <= 14400:
                 runtime_us = seconds * 1_000_000
         publication_date,published_at = publication(date)
+        item_artwork = item.get("image", {}).get("href","")
         episodes.append({"feed": url, "show": show[:100], "artwork": artwork, "index": index,
+                         "item_artwork":urljoin(url,item_artwork) if item_artwork else "",
                          "episode_number":number,
                          "guid": item.get("id", ""), "title": item.get("title", "Untitled")[:200],
                          "date":date,"publication_date":publication_date,"description":description,

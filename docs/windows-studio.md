@@ -98,6 +98,18 @@ checkbox across. Brief fragments with one clear, already-confirmed host neighbor
 reuse that host reversibly; competing voices and explicit human choices are left
 alone. Timing-only and other inferred matches never become voice references.
 
+The name field also finds up to three free Wikimedia Commons photo suggestions.
+Check the person and image rights, then choose **Use photo**; the photo and its
+source, creator and licence are saved in People for reuse. Nothing identifies
+faces or confirms a guest automatically. **Other photo sources** offers separate
+RSS episode artwork or a frame from linked camera footage, when available.
+Manual PNG/JPEG upload remains available if a source is unavailable or unsuitable.
+Changing the name clears the image-rights confirmation.
+
+Licensed-photo credits are bound to each new render, included in approved exports
+as `photo-credits.txt`, and prefilled in the manual YouTube description. Keep those
+credits when uploading. Existing saved/approved videos are not rewritten.
+
 Choose the same saved person for duplicate voice fragments to group them directly.
 One person gets one collapsed row and one video tile. Open that person's details
 only when you need individual Listen, change/separate or Undo controls. Once

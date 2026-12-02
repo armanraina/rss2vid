@@ -9,6 +9,7 @@ from pydantic import Field
 from .audio import SHOW_FEED, show_key
 from .images import save_image
 from .models import Brand, Contract, Crop, Speaker, Visual, digest, file_hash, identifier
+from .photo_credits import PhotoCredit, person_credits
 
 
 class Person(Contract):
@@ -18,6 +19,7 @@ class Person(Contract):
     rights_confirmed: bool
     crop: Crop = Field(default_factory=Crop)
     recurring_host: bool = False
+    photo_credit: PhotoCredit | None = None
 
 
 def profile_dir(store, feed: str):
@@ -146,19 +148,26 @@ def prepare_feed_icon(store, job: dict, *, explicit=False) -> dict:
         temporary.unlink(missing_ok=True)
 
 
-def add_person(store, feed: str, name: str, data: bytes, rights_confirmed: bool, *, crop=None) -> dict:
+def add_person(store, feed: str, name: str, data: bytes, rights_confirmed: bool, *, crop=None,
+               photo_credit=None) -> dict:
     if not rights_confirmed:
         raise ValueError("Confirm portrait image rights before saving a podcast person")
     if not name.strip() or name.strip().casefold() == "unknown":
         raise ValueError("Enter this person's name after listening, or leave the voice without a photo")
     portrait = save_image(profile_dir(store, feed) / "assets", data, portrait=True)
-    person = Person(name=name, portrait=portrait, rights_confirmed=True, crop=Crop(**(crop or {}))).model_dump()
+    person = Person(name=name, portrait=portrait, rights_confirmed=True, crop=Crop(**(crop or {})),
+                    photo_credit=photo_credit).model_dump()
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
         value = _read(db, feed)
         existing = next((p for p in value["people"] if
             (p["name"].casefold(), p["portrait"]) == (person["name"].casefold(), portrait)), None)
         if existing:
+            previous_credit = existing.get("photo_credit") or {}
+            if person["photo_credit"] and (not previous_credit or
+                    person["photo_credit"]["license_url"] and not previous_credit.get("license_url")):
+                existing["photo_credit"] = person["photo_credit"]
+                _write(db,value)
             return existing
         if len(value["people"]) >= 100:
             raise ValueError("Podcast library supports at most 100 people; remove an unused entry")
@@ -223,7 +232,8 @@ def assign_person(store, job_id: str, revision: int, speaker_id: str, person_id:
     for identity in members:
         reuse.setdefault("human_confirmations", {})[identity] = {
             "person_id":person_id, "fingerprint":fingerprint(job, identity)}
-    saved = store.edit(job_id, revision, {"speakers": groups, "visual": visual, "host_reuse":reuse},
+    saved = store.edit(job_id, revision, {"speakers": groups, "visual": visual, "host_reuse":reuse,
+                                        "asset_credits":person_credits(job,person)},
                        confirmed_portraits=members)
     request_host_capture(store, saved, speaker_id, person_id)
     return store.get(job_id)

@@ -63,6 +63,15 @@ test("existing held episode auto-matches after capture, without Match or Listen,
         .map(row=>({...row,feed:metadata.feed,job_id:metadata.id,duration_us:240e6,enclosures:[]}))],counts:{}}});
   });
   await page.route("**/api/status",route=>route.fulfill({json:{model_ready:true,speaker_model_ready:true}}));
+  const photoItems=Array.from({length:3},(_,index)=>({id:String(index+1).repeat(64),kind:"commons",
+    thumbnail:"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==",
+    title:`Photo ${index+1}`,author:"BC NDP",license:"CC BY 2.0",
+    source_url:"https://commons.wikimedia.org/wiki/File:Christine_Boyle.jpg",
+    license_url:"https://creativecommons.org/licenses/by/2.0/"}));
+  let photoReads=0;
+  await page.route("**/api/jobs/*/photos?*",route=>{
+    photoReads++;return route.fulfill({json:{items:photoItems,message:""}});
+  });
   await page.route("**/api/library/artwork/resolve",route=>route.fulfill({json:{has_artwork:false}}));
   let guestQueueReads=0;
   await page.route("**/api/library/guests?*",route=>{
@@ -74,6 +83,7 @@ test("existing held episode auto-matches after capture, without Match or Listen,
   await page.goto(origin);
   await expect(page.locator('.library-row[data-status="review"] .row-primary')).toHaveText(["Open review","Open review"]);
   assert.equal(guestQueueReads,0,"The initial library must not load a guest queue in the background");
+  assert.equal(photoReads,0,"The initial library must not search for guest photos");
   await page.getByRole("button",{name:"Name guests",exact:true}).click();
   await expect(page.getByRole("heading",{name:"Christine Boyle",exact:true})).toBeVisible();
   await expect(page.getByRole("button",{name:"Name guest",exact:true})).toBeVisible();
@@ -199,6 +209,9 @@ test("existing held episode auto-matches after capture, without Match or Listen,
   await expect(page.getByRole("heading",{name:"Likely guest",exact:true})).toBeVisible();
   await expect(page.getByRole("textbox",{name:`Person name for ${guest.label}`,exact:true})).toBeVisible();
   await expect(page.getByRole("textbox",{name:`Person name for ${guest.label}`,exact:true})).toHaveValue("Christine Boyle");
+  await expect(page.getByRole("button",{name:"Use photo 1",exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:/^Use photo \d$/})).toHaveCount(3);
+  await expect(page.getByRole("button",{name:"Use photo 1",exact:true})).toBeDisabled();
   await expect(page.getByText("Grouped fragments (2)",{exact:true})).toBeVisible();
   const otherAudio=page.getByText("Other audio and brief fragments (1)",{exact:true});
   await otherAudio.focus();await otherAudio.press("Enter");
@@ -256,6 +269,27 @@ test("existing held episode auto-matches after capture, without Match or Listen,
   await expect(page.getByRole("textbox",{name:"Person name for Speaker 4",exact:true})).toHaveValue("Christine Boyle");
   await expect(page.getByRole("checkbox",{name:"I have image rights and this photo belongs to the person I named.",exact:true})).not.toBeChecked();
   await expect(page.getByText("1 review item remaining. Several items can belong to the same person.",{exact:true})).toBeVisible();
+  const rights=page.getByRole("checkbox",{name:"I have image rights and this photo belongs to the person I named.",exact:true});
+  await rights.check();
+  await page.getByRole("textbox",{name:"Person name for Speaker 4",exact:true}).fill("Different name");
+  await expect(rights).not.toBeChecked();
+  await page.getByRole("textbox",{name:"Person name for Speaker 4",exact:true}).fill("Christine Boyle");
+  let photoSelections=0;
+  await page.route(`**/api/jobs/${metadata.id}/photos/select`,route=>{
+    const body=route.request().postDataJSON();photoSelections++;
+    assert.equal(body.name,"Christine Boyle");assert.equal(body.speaker_id,alias);
+    assert.equal(body.candidate_id,photoItems[0].id);assert.equal(body.rights_confirmed,true);
+    reelJob.revision++;
+    Object.assign(reelJob.speakers.find(group=>group.id===alias),{
+      name:"Christine Boyle",confirmed:true,portrait_confirmed:true,person_id:"7".repeat(32),
+      portrait:reelJob.show_profile.people[0].portrait,not_main:false});
+    reelJob.speaker_readiness={...reelJob.speaker_readiness,ready:true,unresolved:[]};
+    return route.fulfill({json:reelJob});
+  });
+  await expect(page.getByRole("button",{name:"Use photo 1",exact:true})).toBeVisible();
+  await rights.check();
+  await page.getByRole("button",{name:"Use photo 1",exact:true}).click();
+  await expect.poll(()=>photoSelections).toBe(1);
   const paragraph=reelJob.cues[0];
   reelJob.tasks=[{id:"e".repeat(32),kind:"transcript-refresh",status:"running",progress:.2,
     message:"Refreshing draft spellings"}];

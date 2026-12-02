@@ -83,6 +83,41 @@ def test_transfer_rechecks_approval_and_bytes_before_google(fixture):
     assert yt.prepare(accounts, a["id"], meta)["status"] == "ready"
 
 
+def test_licensed_photo_credits_are_exactly_reviewed_exported_and_required_for_upload(fixture):
+    from rss2vid_local.images import save_image
+    from rss2vid_local.photo_credits import credit_text
+    from test_profiles import picture
+    s,accounts,old,movie = fixture
+    job = s.get(old["job_id"])
+    logo = save_image(s.job_dir(job["id"])/"assets",picture())
+    job["brand"]["logo"] = logo
+    job["asset_credits"] = {logo:{"title":"Guest photo","author":"BC NDP","license":"CC BY 2.0",
+        "source_url":"https://commons.wikimedia.org/?curid=123",
+        "license_url":"https://creativecommons.org/licenses/by/2.0/"}}
+    s.save_pipeline(job)
+    snap = snapshot(s.get(job["id"]),"episode",False)
+    artifact = s.add_artifact(job["id"],snap,movie.parent,{"video.mp4":file_hash(movie)})
+    s.decide(artifact["id"],"approved","Watched this exact version")
+    credits = credit_text(snap)
+    assert s.artifact(artifact["id"])["photo_credit_text"] == credits
+    exported = s.export(job["id"],artifact_id=artifact["id"])
+    assert (exported/"episode"/artifact["key"]/"photo-credits.txt").read_text(encoding="utf-8").strip() == credits
+    confirms = []
+    accounts.confirm = confirms.append
+    meta = yt.UploadDetails(channel_id="a",title="Episode",made_for_kids=False)
+    with pytest.raises(ValueError,match="photo credits"):
+        yt.prepare(accounts,artifact["id"],meta)
+    assert not confirms
+    meta = yt.UploadDetails(**{**meta.model_dump(),"description":"Episode notes\n\n"+credits})
+    intent = yt.prepare(accounts,artifact["id"],meta)
+    assert credits in confirms[0]
+    with s.connection() as db:
+        spec = json.loads(accounts.unprotect(db.execute(
+            "SELECT spec FROM youtube_transfers WHERE id=?",(intent["id"],)).fetchone()[0]))
+    assert spec["meta"]["description"] == meta.description
+    assert movie.read_bytes() == b"fixture video"
+
+
 def test_unstarted_metadata_can_change_but_started_metadata_cannot(fixture):
     s, accounts, a, _ = fixture
     s.decide(a["id"],"approved","")
