@@ -7,7 +7,7 @@ TITLE_LINKS=frozenset("""talks about promotes proves visits says speaks discusse
     calls returns welcome versus right live new latest interview interviews stole covets
     seizes cancels takes strips weighs suggests invites elects scores goes gets while
     councillor mayor mayoral candidate professor author former archbishop archibishop renter""".split())
-ORDINARY=frozenset("being part party parties polling water indigenous archbishop".split())
+ORDINARY=frozenset("being part party parties polling water indigenous archbishop stats indie".split())
 COUNTRY_FORMS=(("canada","canadian"),("india","indian"),("america","american"),
                ("britain","british"),("england","english"),("france","french"),
                ("china","chinese"),("japan","japanese"),("germany","german"),
@@ -193,7 +193,7 @@ def replacement(before,term):
             or new[-1].casefold().endswith("y") and old[-1].casefold()==new[-1][:-1].casefold()+"ies"):
         return 0,term
     options=[(_score(base,term),suffix)]
-    if not suffix and base.casefold().endswith("s"):
+    if not suffix and base.casefold().endswith("s") and not _english_word(old[-1]):
         options.append((_score(base[:-1],term),"'s"))
     score,ending=max(options)
     return (score,term+ending) if score else (0,term)

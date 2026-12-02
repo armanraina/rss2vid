@@ -193,6 +193,13 @@ def test_slogans_and_role_phrases_do_not_override_valid_speech():
     job["episode"]={"description":"Canada Strong. Vancouver Renter Office."}
     assert correct_local(job,[],eligible={job["cues"][0]["id"]})[0]["cues"]==job["cues"]
 
+
+def test_common_words_cannot_become_names_by_dropping_their_last_s():
+    from rss2vid_local.transcript_context import correct_local
+    job=episode("The status and stats on indie music.")
+    job["episode"]={"description":"The United States and India."}
+    assert correct_local(job,[],eligible={job["cues"][0]["id"]})[0]["cues"]==job["cues"]
+
 def test_parser_and_catalog_retain_description_context_for_existing_jobs(tmp_path):
     from rss2vid_local.intake import parse_feed
     from rss2vid_local.catalog import remember
