@@ -120,6 +120,7 @@ class Speaker(Contract):
     label: str = Field(pattern=r"^Speaker [0-9]+$")
     name: str = Field(default="", max_length=80)
     confirmed: bool = False
+    review_required: bool = False
     portrait: str = Field(default="", pattern=r"^(|[a-f0-9]{64}\.png)$")
     portrait_confirmed: bool = False
     crop: Crop = Field(default_factory=Crop)

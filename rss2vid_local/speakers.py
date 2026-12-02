@@ -158,11 +158,34 @@ def merge_groups(job: dict, source_id: str, target_id: str) -> dict:
             source["portrait"] != target["portrait"] or source["name"] != target["name"]):
         target["portrait_confirmed"] = False
     result = {"speakers": surviving, "speaker_turns": turns, "cues": cues}
+    from .voice_passages import active_items, context
+    decisions = copy.deepcopy(active_items(job))
+    if decisions:
+        for item in decisions:
+            for part in item["parts"]:
+                if part["speaker_id"] == source_id:
+                    part["speaker_id"] = target_id
+        result["voice_passages"] = {**job["voice_passages"],"items":decisions,
+                                   "context":context({**job,**result})}
     if job.get("visual"):
         featured = job["visual"].get("featured", [])
         result["visual"] = {**job["visual"], "featured": [
             ("" if target_id in featured else target_id) if identity == source_id else identity
             for identity in featured]}
+    return result
+
+
+def exclude_group(job: dict, identity: str) -> dict:
+    from .readiness import likely_guest
+    groups = copy.deepcopy(job.get("speakers", []))
+    if not any(group["id"] == identity for group in groups):
+        raise ValueError("This voice group no longer exists; reload the episode")
+    for group in groups:
+        if group["id"] == identity or group.get("same_voice_as") == identity:
+            group.update(portrait="",portrait_confirmed=False,person_id="",not_main=True,same_voice_as="")
+    result = {"speakers":groups}
+    result["host_reuse"] = {**copy.deepcopy(job.get("host_reuse", {})),
+                           "guest_id":likely_guest({**job,**result})}
     return result
 
 
@@ -180,7 +203,8 @@ def reassign_turn(job: dict, turn_id: str, target_id: str, confirmed: bool = Tru
 
 def summaries(job: dict) -> list[dict]:
     from .visuals import has_confirmed_visual
-    turns = sorted(job.get("speaker_turns", []), key=lambda t: t["start_us"])
+    from .voice_passages import effective_turns
+    turns = sorted(effective_turns(job), key=lambda t: t["start_us"])
     contested = set()
     for index, turn in enumerate(turns):
         other = index + 1

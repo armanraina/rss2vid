@@ -106,7 +106,7 @@ def episode_decisions(job, samples, references):
     corrected = {g["id"] for entry in job.get("history", []) for g in entry.get("speakers", [])
                  if g.get("person_id")}
     eligible = {identity:g for identity,g in groups.items()
-                if not any(g.get(key) for key in ("person_id", "confirmed", "not_main", "same_voice_as"))
+                if not any(g.get(key) for key in ("person_id", "confirmed", "not_main", "same_voice_as", "review_required"))
                 and identity not in job.get("host_reuse", {}).get("assignments", {})
                 and identity not in corrected}
     refs = list(references)
@@ -433,6 +433,7 @@ def _comparison_plan(job, usable, queries):
         identity = group["id"]
         # A previous mapping (including a deliberate undo) must never be refilled.
         if (group.get("person_id") or group.get("confirmed") or group.get("not_main") or group.get("same_voice_as")
+                or group.get("review_required")
                 or identity in state.get("assignments", {})
                 or any(g.get("person_id") for h in job.get("history", []) for g in h.get("speakers", [])
                        if g["id"] == identity)):
@@ -447,10 +448,14 @@ def _comparison_plan(job, usable, queries):
                     policy != "relative-host-v1" or not pooled_voice_windows(job, identity)):
                 continue
         pending.append((identity, key, fresh))
+    from .voice_passages import pending as passages_pending, context as passage_context, POLICY
+    if passages_pending(job):
+        pending.append(("", digest([passage_context(job), POLICY, context]), False))
     return pending[:MAX_COMPARISON_GROUPS]
 
 
 def describe(store, job):
+    from .readiness import likely_guest
     from .profiles import get_show_profile
     profile = get_show_profile(store,job["episode"]["feed"])
     references, usable, queries, people = _reference_state(store, job, profile)
@@ -484,7 +489,7 @@ def describe(store, job):
     return {"enabled":bool(profile.get("voice_matching_enabled")),
             "auto_reuse_hosts_enabled":bool(profile.get("auto_reuse_hosts_enabled", False)),
             "mapped_groups":mapped, "references":references, "defaults":defaults,
-            "likely_guest_id":job.get("host_reuse", {}).get("guest_id", ""),
+            "likely_guest_id":likely_guest(job),
             "suggestions":suggestions, "cached_groups":len(queries),
             "comparison":{"eligible_groups":len(pending), "references_ready":hosts_available,
                           "automatic_followup":followup,
@@ -903,12 +908,14 @@ def reuse_hosts(store, job, progress):
 
 
 def _complete_host_comparison(store, job, profile, plan, progress):
+    import copy
+    from . import voice_passages
     from .profiles import _copy_asset, _read, profile_dir
     from .speakers import resolve_speakers
     from .visuals import featured_people
     from .store import Conflict
     pending = {identity for identity, _, _ in plan}
-    missing = [identity for identity, _, fresh in plan if not fresh]
+    missing = [identity for identity, _, fresh in plan if identity and not fresh]
     if missing:
         analyze(store, store.get(job["id"]), progress, group_ids=missing, pool_short=True)
     current = store.get(job["id"])
@@ -921,6 +928,19 @@ def _complete_host_comparison(store, job, profile, plan, progress):
     candidates = {identity:decision for identity,decision in outcome["decisions"].items()
                   if identity in pending and decision["kind"] != "review"
                   and (decision["kind"] != "person" or decision["person_id"] in people)}
+    proposed = copy.deepcopy(current)
+    proposed.setdefault("host_reuse", {})["guest_id"] = outcome["guest_id"]
+    for group in proposed["speakers"]:
+        match = candidates.get(group["id"], {})
+        if match.get("kind") == "person":
+            person = people[match["person_id"]]
+            group.update(person_id=person["id"],name=person["name"],confirmed=True,
+                         portrait=person["portrait"],portrait_confirmed=True,not_main=False)
+        elif match.get("kind") == "guest":
+            group["same_voice_as"] = match["target_speaker_id"]
+        elif match.get("kind") == "other":
+            group["not_main"] = True
+    passage_plan = voice_passages.analyze(store,proposed,usable,samples) if voice_passages.pending(proposed) else None
     for match in candidates.values():
         if match["kind"] != "person":
             continue
@@ -951,12 +971,12 @@ def _complete_host_comparison(store, job, profile, plan, progress):
                     source_group.get("person_id") != reference["person_id"] or
                     not _fingerprint_matches(data.get("fingerprint"), source, source_group["id"])):
                 raise Conflict("Voice references changed during recurring-host comparison")
-        import copy
         previous_cues = copy.deepcopy(latest["cues"])
-        if candidates:
+        if candidates or passage_plan:
             latest["history"].append({"speaker_revision":latest["revision"], "cues":previous_cues,
                                   "speakers":copy.deepcopy(latest["speakers"]),
-                                  "speaker_turns":copy.deepcopy(latest.get("speaker_turns", []))})
+                                  "speaker_turns":copy.deepcopy(latest.get("speaker_turns", [])),
+                                  "voice_passages":copy.deepcopy(latest.get("voice_passages", {}))})
         latest["host_reuse"]["guest_id"] = outcome["guest_id"]
         for group in latest["speakers"]:
             match = candidates.get(group["id"])
@@ -977,11 +997,15 @@ def _complete_host_comparison(store, job, profile, plan, progress):
                 "reference_ids":[r["reference_id"] for r in usable if r["person_id"] == match["person_id"]],
                 "fingerprint":fingerprint(latest, group["id"]), "profile_revision":profile["revision"],
                 "reason":match["reason"]}
+        if passage_plan:
+            from .speakers import assign_cues
+            voice_passages.apply(latest,passage_plan)
+            latest["cues"] = assign_cues(latest["cues"],voice_passages.effective_turns(latest))
         resolve_speakers(latest)
         if latest["cues"] != previous_cues:
             latest["transcript_revision"] += 1
         latest["visual"] = {**latest.get("visual", {}), "featured":featured_people(latest, list(candidates))}
-        if candidates:
+        if candidates or passage_plan:
             latest["revision"] += 1
         db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(latest), job["id"]))
     return store.get(job["id"])

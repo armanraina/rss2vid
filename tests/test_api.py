@@ -119,6 +119,81 @@ def test_project_summaries_do_not_return_draft_history(client, monkeypatch):
     assert client.get("/api/jobs").json()[0]["history"] == job["history"]
 
 
+def test_bulk_job_read_yields_before_serializing_later_drafts(client, monkeypatch):
+    import asyncio
+    import time
+    from fastapi.responses import StreamingResponse
+    store = client.app.state.store
+    rows = [{"id":f"{i:032x}", "history":[{"text":"x"*100_000}]} for i in range(12)]
+    monkeypatch.setattr(store, "list", lambda: rows)
+    endpoint = next(route.endpoint for route in client.app.routes
+                    if getattr(route, "path", "") == "/api/jobs" and "GET" in route.methods)
+    response = endpoint(summary=False)
+    assert isinstance(response, StreamingResponse), "Bulk drafts must yield, not monopolize the GIL encoding one array"
+
+    original = json.dumps
+    encoded = []
+    def observe(value, *args, **kwargs):
+        if isinstance(value, dict) and value.get("id") in {row["id"] for row in rows}:
+            encoded.append(value["id"])
+        return original(value, *args, **kwargs)
+    monkeypatch.setattr(json, "dumps", observe)
+
+    async def consume():
+        chunks = []
+        async for chunk in response.body_iterator:
+            chunks.append(chunk.decode() if isinstance(chunk, bytes) else chunk)
+            if len(encoded) == 1:
+                # Even a paused legacy bulk download must leave catalog reads independent.
+                started = time.monotonic()
+                catalog = await asyncio.to_thread(client.get, "/api/library")
+                assert catalog.status_code == 200 and time.monotonic()-started < 2
+        return json.loads("".join(chunks))
+    assert asyncio.run(consume()) == rows
+    assert encoded == [row["id"] for row in rows]
+
+
+def test_concurrent_bulk_drafts_do_not_starve_catalog_scheduling(client, monkeypatch, record_property):
+    import asyncio
+    import time
+    rows = [{"id":f"{i:032x}", "history":[{"text":"x"*2_000_000}]} for i in range(48)]
+    monkeypatch.setattr(client.app.state.store, "list", lambda: rows)
+    endpoint = next(route.endpoint for route in client.app.routes
+                    if getattr(route, "path", "") == "/api/jobs" and "GET" in route.methods)
+
+    async def exercise():
+        gaps = []
+        done = False
+        async def heartbeat():
+            previous = time.monotonic()
+            while not done:
+                await asyncio.sleep(.01)
+                now = time.monotonic()
+                gaps.append(now-previous)
+                previous = now
+        async def download():
+            response = await asyncio.to_thread(endpoint, summary=False)
+            if hasattr(response, "body_iterator"):
+                async for _ in response.body_iterator:
+                    pass
+        async def catalog():
+            scheduled = time.monotonic()+.02
+            await asyncio.sleep(.02)
+            result = await asyncio.to_thread(client.get, "/api/library")
+            assert result.status_code == 200
+            return time.monotonic()-scheduled
+        pulse = asyncio.create_task(heartbeat())
+        _, _, latency = await asyncio.gather(download(), download(), catalog())
+        done = True
+        await pulse
+        return max(gaps), latency
+    gap, latency = asyncio.run(exercise())
+    record_property("bulk_catalog_latency_seconds", latency)
+    record_property("bulk_max_scheduling_gap_seconds", gap)
+    assert gap < .5, f"Bulk JSON encoding monopolized the GIL for {gap:.2f}s"
+    assert latency < 1, f"Catalog delayed {latency:.2f}s by unrelated draft downloads"
+
+
 def test_editor_read_omits_unused_history_without_deleting_it(client):
     store = client.app.state.store
     job = store.create({"feed":"f","url":"u","title":"Editor fixture"})

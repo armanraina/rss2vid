@@ -150,6 +150,45 @@ test("existing held episode auto-matches after capture, without Match or Listen,
   await page.getByRole("button",{name:"Review separately",exact:true}).click();
   await expect.poll(()=>voiceEdits.length).toBe(2);
   assert.equal(voiceEdits[1].speakers.find(group=>group.id===alias).same_voice_as,"");
+  reelJob.speaker_readiness.unclustered_passages=Array.from({length:39},(_,i)=>({
+    start_us:i*3e6,end_us:i*3e6+500000}));
+  reelJob.voice_passages={policy:"synthetic",context:"synthetic",items:[{
+    id:"8".repeat(32),start_us:10e6,end_us:12e6,kind:"transition",
+    reason:"Speaker change aligned to a caption boundary or local pause.",parts:[]}]};
+  let corrected=0;
+  await page.route(`**/api/library/jobs/${metadata.id}/voice-decisions/review`,route=>{
+    corrected++;reelJob.revision++;reelJob.voice_passages.items[0].kind="review";
+    return route.fulfill({json:reelJob});
+  });
+  await page.reload();
+  await expect(page.getByText("1 review item remaining. Several items can belong to the same person.",{exact:true})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Unassigned passage",exact:true})).toHaveCount(0);
+  const automatic=page.getByText("Automatic voice decisions",{exact:true});
+  await automatic.focus();await automatic.press("Enter");
+  await expect(page.getByRole("button",{name:"Review this decision",exact:true})).toBeVisible();
+  await page.screenshot({path:resolve(folder,"timeline-gaps-compact-mobile.png"),fullPage:true});
+  await page.getByRole("button",{name:"Review this decision",exact:true}).click();
+  await expect.poll(()=>corrected).toBe(1);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+  reelJob.speaker_readiness.unresolved=[{speaker_id:guest.id,total_us:100e6,label:guest.label,reason:"Review"},
+    {speaker_id:alias,total_us:40e6,label:"Speaker 4",reason:"Review"}];
+  reelJob.voice_matching.likely_guest_id=guest.id;
+  let excluded=0;
+  await page.route(`**/api/library/jobs/${metadata.id}/speakers/exclude`,route=>{
+    excluded++;assert.equal(route.request().postDataJSON().speaker_id,guest.id);
+    reelJob.revision++;reelJob.speakers.find(group=>group.id===guest.id).not_main=true;
+    reelJob.speaker_readiness.unresolved=reelJob.speaker_readiness.unresolved.slice(1);
+    reelJob.voice_matching.likely_guest_id=alias;
+    reelJob.speaker_summaries=reelJob.speaker_summaries.map(summary=>({
+      ...summary,...reelJob.speakers.find(group=>group.id===summary.id)}));
+    return route.fulfill({json:reelJob});
+  });
+  await page.reload();
+  await page.getByRole("button",{name:"Ad, clip or other audio",exact:true}).click();
+  await expect.poll(()=>excluded).toBe(1);
+  await expect(page.getByRole("heading",{name:"Likely guest",exact:true})).toBeVisible();
+  await expect(page.getByRole("textbox",{name:"Person name for Speaker 4",exact:true})).toBeVisible();
+  await expect(page.getByText("1 review item remaining. Several items can belong to the same person.",{exact:true})).toBeVisible();
   assert.deepEqual(errors,[]);
   await writeFile(resolve(folder,"result.json"),JSON.stringify({capture_followup:capture.tasks[0].kind,
     hosts_matched:metadata.hosts.map(host=>host.name),reload_persisted:true,unknown_abstained:true,

@@ -8,7 +8,7 @@ from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request, UploadFile, Form, Query
 from fastapi.responses import Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field
 
@@ -224,8 +224,19 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
 
     @app.get("/api/jobs")
     def jobs(summary: bool = False):
-        # Encode persisted JSON in this worker thread, not on the ASGI event loop.
-        return JSONResponse(store.project_summaries() if summary else store.list())
+        """Poll with summary=true or /api/library; full legacy drafts stream as one JSON array."""
+        if summary:
+            return JSONResponse(store.project_summaries())
+        rows = store.list()
+        def encoded():
+            yield "["
+            for index, row in enumerate(rows):
+                # The C encoder holds the GIL: one 100-MB array starves even other
+                # worker threads. Yield between drafts, not only after the array.
+                value = json.dumps(row, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+                yield ("," if index else "") + value
+            yield "]"
+        return StreamingResponse(encoded(), media_type="application/json")
 
     @app.post("/api/jobs")
     def select(payload: Selection):

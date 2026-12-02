@@ -13,7 +13,7 @@ from .store import Conflict
 
 
 TIMED = ("cues", "clips", "speakers", "speaker_turns", "history", "stage", "asr", "diarization",
-         "reels", "host_reuse", "workflow", "unclustered_decisions")
+         "reels", "host_reuse", "workflow", "unclustered_decisions", "voice_passages")
 SOURCE = ("source", "source_hash", "duration_us", "download", "tool_signature")
 REPAIR = "The managed episode audio is missing or changed. Select the same file again in Episode adjustments > Audio source to repair it, or restore feed audio."
 

@@ -22,6 +22,40 @@ SCOPES = tuple("https://www.googleapis.com/auth/youtube." + suffix for suffix in
 TOKEN = "https://oauth2.googleapis.com/token"
 UPLOAD = "https://www.googleapis.com/upload/youtube/v3/videos"
 
+ERROR_HELP = {
+    "accessNotConfigured": (
+        "YouTube Data API v3 is disabled or has never been enabled for the OAuth client project",
+        "enable YouTube Data API v3 in that project's Google Cloud API Library"),
+    "SERVICE_DISABLED": (
+        "YouTube Data API v3 is disabled or has never been enabled for the OAuth client project",
+        "enable YouTube Data API v3 in that project's Google Cloud API Library"),
+    "quotaExceeded": ("YouTube project quota is exhausted", "wait for the project quota to reset"),
+    "dailyLimitExceeded": ("YouTube project daily quota is exhausted", "wait for the project quota to reset"),
+    "uploadLimitExceeded": ("The YouTube channel's upload limit is reached", "wait for the channel upload limit to reset"),
+    "rateLimitExceeded": ("Google's request rate limit is reached", "wait before resuming this operation"),
+    "invalid_grant": ("Google authorization expired or was revoked", "reconnect your YouTube account"),
+    "invalid_client": ("Google rejected the configured OAuth client", "configure a valid Desktop OAuth client for Studio"),
+    "invalid_scope": ("Google rejected the requested YouTube permissions", "check the OAuth client's YouTube scope configuration"),
+    "insufficientPermissions": (
+        "Google did not grant the required YouTube permissions",
+        "reconnect your YouTube account and grant both requested YouTube permissions"),
+    "ACCESS_TOKEN_SCOPE_INSUFFICIENT": (
+        "Google did not grant the required YouTube permissions",
+        "reconnect your YouTube account and grant both requested YouTube permissions"),
+    "youtubeSignupRequired": (
+        "This Google account has no YouTube channel",
+        "create a YouTube channel for the intended Google account"),
+    "forbidden": ("Google denied this operation", "check this account's channel permissions in YouTube Studio"),
+    "access_denied": (
+        "Google denied authorization",
+        "check the app's Google Auth Platform audience and permitted test users"),
+    "invalidTitle": ("YouTube rejected the video title", "correct the title before uploading"),
+    "invalidDescription": ("YouTube rejected the video description", "correct the description before uploading"),
+    "invalidCategoryId": ("YouTube rejected the video category", "select a valid YouTube category"),
+    "invalidPrivacySetting": ("YouTube rejected the video visibility", "select an allowed visibility"),
+    "uploadFailure": ("YouTube could not process the upload", "check the video's status in YouTube Studio"),
+}
+
 
 def _dpapi(data: bytes, decrypt: bool) -> bytes:
     if os.name != "nt":
@@ -80,22 +114,39 @@ def request(client, method, url, *, allowed=(200,), **kwargs):
     except httpx.RequestError:
         raise GoogleError("Connection to Google interrupted; retry this transfer, not a new upload") from None
     if response.status_code not in allowed:
+        reason = ""
         try:
             error = response.json().get("error")
-            reason = error if isinstance(error, str) else (error.get("errors") or [{}])[0].get("reason", "")
-        except (ValueError, KeyError, TypeError, AttributeError, IndexError):
-            reason = ""
-        reportable = ("invalid_grant", "invalid_client", "invalid_scope", "insufficientPermissions",
-                      "quotaExceeded", "dailyLimitExceeded", "uploadLimitExceeded", "rateLimitExceeded",
-                      "forbidden", "youtubeSignupRequired", "invalidTitle", "invalidDescription",
-                      "invalidCategoryId", "invalidPrivacySetting", "uploadFailure", "access_denied")
-        reason = reason if reason in reportable else ""
-        if reason in ("quotaExceeded", "dailyLimitExceeded", "uploadLimitExceeded", "rateLimitExceeded") or response.status_code == 429:
-            message = "YouTube quota or upload limit reached; wait for quota to reset before retrying"
-        elif reason == "invalid_grant" or response.status_code == 401:
-            message = "Google authorization expired or was revoked; reconnect your YouTube account"
+            candidates = [error] if isinstance(error, str) else [
+                item.get("reason") for item in (error.get("errors") or []) if isinstance(item, dict)]
+            if isinstance(error, dict):
+                candidates += [item.get("reason") for item in (error.get("details") or [])
+                               if isinstance(item, dict) and
+                               item.get("@type") == "type.googleapis.com/google.rpc.ErrorInfo"]
+            known = [value for value in candidates if isinstance(value, str) and value in ERROR_HELP]
+            reason = next((value for value in known if value != "forbidden"), known[0] if known else "")
+        except (ValueError, KeyError, TypeError, AttributeError):
+            pass
+        operation = {
+            "/token": "Google token exchange", "/revoke": "Google grant revocation",
+            "/youtube/v3/channels": "YouTube channel lookup",
+            "/upload/youtube/v3/videos": "YouTube video transfer",
+            "/youtube/v3/videos": "YouTube video lookup",
+        }.get(urlsplit(str(url)).path, "Google request")
+        if reason:
+            explanation, action = ERROR_HELP[reason]
+        elif response.status_code == 401:
+            explanation, action = ERROR_HELP["invalid_grant"]
+        elif response.status_code == 429:
+            explanation, action = ERROR_HELP["rateLimitExceeded"]
         else:
-            message = f"Google rejected the request (HTTP {response.status_code}{', ' + reason if reason else ''})"
+            explanation = "Google rejected the request for an unrecognized reason"
+            action = "check the OAuth client project's Google Cloud API error metrics"
+        # Never include Google's arbitrary message, response body, request URL, or headers.
+        logging.getLogger(__name__).warning("Google request failed: operation=%s status=%s reason=%s",
+                                           operation, response.status_code, reason or "unrecognized")
+        message = (f"{operation} failed (HTTP {response.status_code}{', ' + reason if reason else ''}): "
+                   f"{explanation}; {action}")
         raise GoogleError(message, response.status_code, reason)
     return response
 
@@ -238,7 +289,10 @@ class Accounts:
             with self.store.connection() as db:
                 db.execute("INSERT INTO youtube_account(slot,generation,secret) VALUES(1,?,?)", (generation, secret))
         except (ValueError, OSError):
-            self.revoke(data["refresh_token"])
+            try:
+                self.revoke(data["refresh_token"])
+            except GoogleError:
+                pass  # The sanitized request log retains cleanup failure without hiding the original error.
             raise
         return channel
 

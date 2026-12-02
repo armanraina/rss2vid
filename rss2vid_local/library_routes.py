@@ -16,6 +16,11 @@ class FeedRequest(Contract):
     url: str = Field(max_length=8192)
 
 
+class AutomaticVoiceReview(Contract):
+    revision: int = Field(ge=0)
+    decision_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+
+
 class SettingsRequest(Contract):
     scope: Literal["app","show","episode"]
     feed: str = ""
@@ -140,6 +145,28 @@ def library_router(store):
             raise ValueError("Choose this episode's exact reviewed full video")
         directory = store.export(job_id,artifact_id=artifact["id"])
         return {"directory":str(directory),"download_url":f"/api/artifacts/{artifact['id']}/video.mp4"}
+
+    @router.post("/jobs/{job_id}/speakers/exclude")
+    def exclude_speaker(job_id: str,payload: PassageUndo):
+        from .speakers import exclude_group
+        from .store import Conflict
+        from .reels import describe
+        job = store.get(job_id)
+        if job["revision"] != payload.revision:
+            raise Conflict("Episode changed; reload before excluding this voice")
+        store.edit(job_id,payload.revision,exclude_group(job,payload.speaker_id))
+        return describe(store,job_id)
+
+    @router.post("/jobs/{job_id}/voice-decisions/review")
+    def review_voice_decision(job_id: str,payload: AutomaticVoiceReview):
+        from .voice_passages import review
+        from .store import Conflict
+        from .reels import describe
+        job = store.get(job_id)
+        if job["revision"] != payload.revision:
+            raise Conflict("Episode changed; reload before correcting this voice decision")
+        store.edit(job_id,payload.revision,review(job,payload.decision_id))
+        return describe(store,job_id)
 
     @router.post("/jobs/{job_id}/unclustered")
     def review_unclustered(job_id: str,payload: UnclusteredReview):

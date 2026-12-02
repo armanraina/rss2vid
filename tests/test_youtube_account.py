@@ -108,3 +108,69 @@ def test_refresh_revocation_drops_local_channel_and_aged_receipt(tmp_path):
         with pytest.raises(yt.GoogleError, match="revoked"):
             a.access("g")
         assert a.status()["channel"] is None
+
+
+@pytest.mark.parametrize(("reason", "explanation", "action"), [
+    ("accessNotConfigured", "YouTube Data API v3 is disabled", "enable YouTube Data API v3"),
+    ("SERVICE_DISABLED", "YouTube Data API v3 is disabled", "enable YouTube Data API v3"),
+    ("quotaExceeded", "project quota", "wait for the project quota to reset"),
+    ("insufficientPermissions", "required YouTube permissions", "reconnect"),
+    ("youtubeSignupRequired", "no YouTube channel", "create a YouTube channel"),
+    ("forbidden", "denied this operation", "check this account's channel permissions"),
+    ("access_denied", "denied authorization", "check the app's Google Auth Platform audience"),
+])
+def test_google_403_explains_recognized_reason_without_exposing_payload(reason, explanation, action, caplog):
+    error = {"code": 403, "message": "fixture-secret must never escape",
+             "errors": [{"reason": reason}]}
+    if reason == "SERVICE_DISABLED":
+        error = {"code": 403, "errors": [{"reason": "forbidden"}],
+                 "details": [{"@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                              "reason": reason, "metadata": {"secret": "fixture-secret"}}]}
+    with httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(403, json={"error": error}))) as client:
+        with pytest.raises(yt.GoogleError) as caught:
+            yt.channel_for(client, "fixture-secret")
+    err = caught.value
+    assert err.status == 403 and err.reason == reason
+    assert explanation in str(err) and action in str(err)
+    assert "channel lookup" in str(err)
+    assert "fixture-secret" not in str(err) + caplog.text
+    assert "status=403" in caplog.text and f"reason={reason}" in caplog.text
+
+
+@pytest.mark.parametrize("body", [
+    None, [], {"error": None}, {"error": {"errors": [None]}},
+    {"error": {"errors": [{"reason": "fixture-secret"}], "message": "fixture-secret"}},
+])
+def test_unknown_google_403_stays_sanitized_and_does_not_guess(body, caplog):
+    with httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(403, json=body))) as client:
+        with pytest.raises(yt.GoogleError) as caught:
+            yt.channel_for(client, "fixture-secret")
+    assert caught.value.reason == ""
+    assert "unrecognized reason" in str(caught.value)
+    assert "disabled" not in str(caught.value)
+    assert "fixture-secret" not in str(caught.value) + caplog.text
+
+
+def test_failed_cleanup_does_not_mask_post_callback_channel_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(yt, "browser_code", lambda *args: {"code": "fixture-code"})
+    (tmp_path / "youtube-client.json").write_text(json.dumps({"installed": {
+        "client_id": "desktop", "client_secret": "fixture-client"}}))
+    operations = []
+
+    def google(req):
+        operations.append(req.url.path)
+        if req.url.path == "/token":
+            return httpx.Response(200, json={"refresh_token": "fixture-refresh",
+                                             "access_token": "fixture-access", "scope": " ".join(yt.SCOPES)})
+        reason = "accessNotConfigured" if req.url.path.endswith("/channels") else "invalid_grant"
+        return httpx.Response(403, json={"error": {"errors": [{"reason": reason}]}})
+
+    with httpx.Client(transport=httpx.MockTransport(google)) as client:
+        accounts = yt.Accounts(Store(tmp_path), client, confirm=lambda msg: None)
+        with pytest.raises(yt.GoogleError) as caught:
+            accounts.connect()
+    assert caught.value.reason == "accessNotConfigured"
+    assert "channel lookup" in str(caught.value)
+    assert operations == ["/token", "/youtube/v3/channels", "/revoke"]
+    with accounts.store.connection() as db:
+        assert db.execute("SELECT COUNT(*) FROM youtube_account").fetchone()[0] == 0

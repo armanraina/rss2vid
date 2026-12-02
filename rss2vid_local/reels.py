@@ -228,6 +228,7 @@ def exported_file(store, job_id, clip_id, export_id):
 
 
 def describe(store, job_id):
+    from .voice_passages import active_items
     from .catalog import settings
     from .profiles import get_show_profile, previous_assignment
     from .speakers import summaries
@@ -239,6 +240,8 @@ def describe(store, job_id):
     except ValueError:
         preview_key = None
     return {**{key: value for key, value in job.items() if key != "history"},
+            **({"voice_passages":{**job["voice_passages"],"items":active_items(job)}}
+               if job.get("voice_passages") else {}),
             "preview_key": preview_key, "numbering": settings(store, job["episode"]["feed"]),
             "speaker_summaries": summaries(job),
             "speaker_readiness":speaker_readiness(job),
@@ -278,7 +281,7 @@ def inbox(store, *, limit=50, offset=0):
                     # Project only render inputs, and only for jobs with a rendered reel.
                     # In particular, do not transfer historical transcripts/ASR/task history.
                     fields = ("id", "title", "source", "local_audio", "source_hash", "duration_us", "cues", "clips",
-                              "brand", "tool_signature", "visual", "speakers", "speaker_turns",
+                              "brand", "tool_signature", "visual", "speakers", "speaker_turns", "voice_passages",
                               "episode", "audio_mode")
                     projection = ",".join(f"'{field}',json_extract(data,'$.{field}')" for field in fields)
                     value = db.execute(f"SELECT json_patch('{{}}',json_object({projection})) "

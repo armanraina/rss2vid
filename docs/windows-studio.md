@@ -241,6 +241,16 @@ API v3** in your own Windows session, not Copilot. No Google client is bundled.
    turn it off to stop future transfers. A scheduled upload is not a human review decision.
    Disconnecting invalidates enrollment; reconnecting does not renew it.
 
+The browser's **Return to RSS2Vid Studio** callback is not confirmation of a
+connected channel: Studio still exchanges the code and looks up the channel.
+Google failures identify that operation, HTTP status, recognized reason and one
+next action. For `accessNotConfigured` / `SERVICE_DISABLED`, select the project
+that owns the Desktop OAuth client in **Google Cloud → APIs & Services → Library
+→ YouTube Data API v3 → Enable**; enabling a different project's API does not help.
+`quotaExceeded` is a quota issue, not missing permission. An unrecognized 403
+does not establish that the API is disabled. Diagnostic logs contain only the
+operation, status and allowlisted reason, never Google's raw response or tokens.
+
 Retry interrupted transfers from the video's YouTube panel using the same metadata. Studio
 probes the existing upload session and resumes from Google's acknowledged byte, or recovers
 the receipt. Expired sessions or uncertain outcomes require checking YouTube Studio first;

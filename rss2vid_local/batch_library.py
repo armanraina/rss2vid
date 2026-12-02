@@ -53,7 +53,7 @@ def _read_job(store, db, job_id, summary):
     if not summary:
         data = db.execute("SELECT json_remove(data,'$.history') FROM jobs WHERE id=?", (job_id,)).fetchone()
         return store._audio_job(db, json.loads(data[0]))
-    fields = ("source", "duration_us", "local_audio")
+    fields = ("source", "source_hash", "duration_us", "local_audio", "voice_passages")
     values = [f"'{key}',json_extract(data,'$.{key}')" for key in fields]
     values += [f"'{key}',json(coalesce(json_extract(data,'$.{key}'),'[]'))"
                for key in ("speakers", "speaker_turns", "cues")]

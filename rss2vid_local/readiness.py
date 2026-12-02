@@ -44,10 +44,11 @@ def _uncovered(spans, covered, covered_ends):
 
 
 def _speech_spans(job):
+    from .voice_passages import effective_turns, effective_cues
     duration = max(0, int(job.get("duration_us", 0)))
     groups = {g["id"]: g for g in job.get("speakers", [])}
     by_id, covered = {}, []
-    for turn in job.get("speaker_turns", []):
+    for turn in effective_turns(job):
         span = (max(0, turn["start_us"]), min(duration, turn["end_us"]))
         identity = turn.get("speaker_id", "")
         identity = identity if identity in groups else ""
@@ -56,7 +57,7 @@ def _speech_spans(job):
     covered = _union(covered)
     covered_ends = [end for _, end in covered]
     cue_spans = {}
-    for cue in job.get("cues", []):
+    for cue in effective_cues(job):
         if re.fullmatch(r"\s*\[(music|silence|noise|applause)\]\s*", cue.get("text", ""), re.I):
             continue
         # Without turn coverage, only an explicit group link can resolve speech.
@@ -130,9 +131,9 @@ def speaker_readiness(job):
     unresolved = []
     for identity, spans in by_id.items():
         total = sum(end - start for start, end in _union(spans))
-        if total < threshold:
-            continue
         group = groups.get(identity, {})
+        if total < threshold and not group.get("review_required"):
+            continue
         photo = bool(group.get("portrait") and group.get("portrait_confirmed"))
         confirmed = bool(group.get("name") and group.get("confirmed") and photo)
         if confirmed or (group.get("not_main") and not photo):
@@ -147,3 +148,12 @@ def speaker_readiness(job):
             "unclustered_passages":review_passages(_union(by_id.get("", []))),
             "substantial_us": threshold,
             "threshold_reason": "5% of duration, with a 6-second floor and 30-second ceiling"}
+
+
+def likely_guest(job):
+    groups = {g["id"]:g for g in job.get("speakers", [])}
+    state = speaker_readiness(job)
+    return next((item["speaker_id"] for item in state["unresolved"]
+                 if item["speaker_id"] in groups and item["total_us"] >= state["substantial_us"]
+                 and not any(groups[item["speaker_id"]].get(key)
+                             for key in ("confirmed","person_id","name","not_main","same_voice_as"))), "")

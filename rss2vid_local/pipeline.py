@@ -68,7 +68,8 @@ def snapshot(job: dict, output_id: str, sample: bool, sample_start_us: int | Non
             raise ValueError("Select the camera recording and verify audio alignment before rendering a camera edition.")
     if sample:
         start, end = sample_window(job, output_id, sample_start_us, sample_duration_us)
-    cues = relative_cues([Cue(**c) for c in job["cues"]], start, end)
+    from .voice_passages import effective_cues
+    cues = relative_cues([Cue(**c) for c in effective_cues(job)], start, end)
     result = {"job_id": job["id"], "output_id": output_id, "sample": sample,
             "source_hash": job["source_hash"], "start_us": start, "end_us": end,
             "title": title, "brand": job["brand"], "tools": job.get("tool_signature", ""),

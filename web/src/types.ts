@@ -77,6 +77,8 @@ export interface Job {
     reasons:string[];substantial_us:number;threshold_reason:string;
     unclustered_passages?:{start_us:number;end_us:number}[]};
   unclustered_decisions?:{speaker_id:string;start_us:number;end_us:number}[];
+  voice_passages?:{policy:string;context:string;items:{id:string;start_us:number;end_us:number;kind:string;
+    reason:string;parts:{start_us:number;end_us:number;speaker_id:string}[]}[]};
   library_item?:{id:string;status:string;message:string;origin:string}|null;
   numbering?:Numbering;
   workflow?:{phase:string;auto_preview:boolean;preview_error?:string;preview_key?:string;preview_pending?:boolean};

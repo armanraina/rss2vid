@@ -47,13 +47,19 @@ export default function PreviewFirst({job,status,busy,editable,outdated,refreshP
   const pending=main.filter(bundle=>!hasConfirmedPhoto(bundle[0])).sort((a,b)=>
     Number(b[0].id===job.voice_matching?.likely_guest_id)-Number(a[0].id===job.voice_matching?.likely_guest_id));
   const allPassages=job.speaker_readiness?.unclustered_passages||[];
-  const passages=job.speaker_readiness?.unresolved.some(item=>!item.speaker_id)?allPassages:[];
-  const reviewCount=pending.length+passages.length;
+  const reviewCount=pending.length;
   const currentReview=reviewCount?reviewIndex%reviewCount:0;
   async function assign(group:SpeakerSummary,person_id:string) {
     await action(async()=>{
       const saved=await flush();if(!saved)return;
       receive(await post<Job>(`/jobs/${saved.id}/people/assign`,{revision:saved.revision,speaker_id:group.id,person_id}));
+    });
+  }
+  async function exclude(group:SpeakerSummary) {
+    await action(async()=>{
+      const saved=await flush();if(!saved)return;
+      receive(await post<Job>(`/library/jobs/${saved.id}/speakers/exclude`,
+        {revision:saved.revision,speaker_id:group.id}));
     });
   }
   const rememberPerson=(group:Speaker)=>
@@ -105,8 +111,7 @@ export default function PreviewFirst({job,status,busy,editable,outdated,refreshP
           receive(await post<Job>(`/jobs/${saved.id}/people/undo`,{revision:saved.revision,speaker_id:group.id}));
         })}>Undo last assignment for {group.label}</button>}
       <button className="quiet" disabled={busy||!editable||!!group.not_main&&!hasConfirmedPhoto(group)}
-        onClick={()=>change({speakers:job.speakers?.map(speaker=>members.includes(speaker.id)?
-          {...speaker,portrait:"",portrait_confirmed:false,person_id:"",not_main:true,same_voice_as:""}:speaker)})}>
+        onClick={()=>void exclude(summary)}>
         {fragment?"Exclude this fragment":hasConfirmedPhoto(group)?"Remove photo / not a main speaker":
           "Ad, clip or other audio"}</button>
       {group.same_voice_as&&<button className="quiet" disabled={busy||!editable}
@@ -215,20 +220,27 @@ export default function PreviewFirst({job,status,busy,editable,outdated,refreshP
       {(!ready||voicesOpen)&&<>
         {!ready&&reviewCount>0&&<div className="voice-review-progress"><div><p className="muted">
           {reviewCount} review {reviewCount===1?"item":"items"} remaining. Several items can belong to the same person.</p>
-          {!!passages.length&&<small className="muted">{passages.length} unassigned passages ·{" "}
-            {time(passages.reduce((sum,item)=>sum+item.end_us-item.start_us,0))} total</small>}</div>
+          </div>
           {reviewCount>1&&<button className="quiet" onClick={()=>setReviewIndex(currentReview+1)}>Skip for now</button>}</div>}
         {!ready&&currentReview<pending.length&&personCard(pending[currentReview])}
-        {!ready&&currentReview>=pending.length&&passages[currentReview-pending.length]&&<UnclusteredVoice job={job}
-          passage={passages[currentReview-pending.length]} busy={busy} editable={editable} action={action} flush={flush}
-          receive={receive} playRange={playRange}/>}
-        {!ready&&!reviewCount&&<p role="status">Reload the episode to see the current voice review item.</p>}
+        {!ready&&!reviewCount&&<p role="status">{active?.kind==="voice-match"?
+          "Grouping brief speaker changes…":"Voice grouping is not complete. Check automatic recognition in People, or use timing corrections below."}</p>}
         {!!matched.length&&<div className="speaker-grid matched-people">{matched.map(personCard)}</div>}
         {!!others.length&&<details><summary>Other audio and brief fragments ({others.length})</summary><div className="speaker-grid">{others.map(personCard)}</div></details>}
-        {!passages.length&&!!allPassages.length&&<details><summary>Other unassigned speech ({allPassages.length} passages)</summary>
-          <p className="muted">Below the main-speaker review threshold. Optional to label; unknown names stay out of graphics.</p>
+        {!!allPassages.length&&<details><summary>Speaker timing corrections</summary>
           <UnclusteredVoice job={job} passage={allPassages[0]} busy={busy} editable={editable}
             action={action} flush={flush} receive={receive} playRange={playRange}/>
+        </details>}
+        {!!job.voice_passages?.items.length&&<details><summary>Automatic voice decisions</summary>
+          {job.voice_passages.items.map(item=><div className="toolbar" key={item.id}>
+            <span>{time(item.start_us)}–{time(item.end_us)} · {item.reason}</span>
+            <button className="quiet" onClick={()=>playRange(item.start_us,item.end_us)}>Listen</button>
+            {item.kind!=="review"&&<button className="quiet" disabled={busy||!editable} onClick={()=>void action(async()=>{
+              const saved=await flush();if(!saved)return;
+              receive(await post<Job>(`/library/jobs/${job.id}/voice-decisions/review`,
+                {revision:saved.revision,decision_id:item.id}));
+            })}>Review this decision</button>}
+          </div>)}
         </details>}
         {!!job.unclustered_decisions?.length&&<details><summary>Passage decisions</summary>
           {job.unclustered_decisions.filter(item=>job.speakers?.some(group=>group.id===item.speaker_id)).map(item=>

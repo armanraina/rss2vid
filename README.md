@@ -213,6 +213,19 @@ bounded disjoint clean turns into two to three windows when no long clean turn e
 reference enrollment retains its stricter clean-window requirements. Previously
 insufficient short-turn evidence gets one bounded retry, not a loop on every open.
 Corrections, exclusions and upload review remain independent of recognition.
+Brief uncovered speech uses the timeline first: the same voice on both sides
+absorbs a gap; a bounded changeover splits at a caption boundary or a local audio
+pause; a short one-sided tail joins its nearest known voice. Unsupported tiny
+speech becomes other audio, never a separate review chore. Where timeline context
+cannot help, local acoustic comparison assigns a clear current voice, excludes low
+similarity, and groups genuine multi-second ties into ordinary voice review.
+**Edit speakers > Automatic voice decisions** lets you listen and move any choice
+back into review. Raw diarization and reference-training windows are unchanged;
+inferred gap audio is never enrolled. Caption text and times stay intact, and
+source/timing changes invalidate derived coverage. Browsing does no analysis.
+**Ad, clip or other audio** saves an explicit exclusion immediately, including
+linked likely-guest fragments, and offers the next-largest unresolved voice.
+This does not depend on a later refresh and automatic matching cannot undo it.
 Reuse retains its explanation and correction/undo actions; names, frequency and
 anonymous group IDs are never attendance evidence. Forgetting an example pauses
 that host's learning until explicitly restored in **Edit**. Disabling recognition

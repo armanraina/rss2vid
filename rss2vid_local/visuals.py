@@ -64,6 +64,7 @@ def validate_assets(job: dict, directory: Path):
 
 
 def scene(job: dict, start: int, end: int) -> dict:
+    from .voice_passages import effective_turns, active_items
     visual = Visual(**job.get("visual", {}))
     groups = {group["id"]: Speaker(**group).model_dump() for group in job.get("speakers", [])}
     featured = featured_people(job)
@@ -73,10 +74,13 @@ def scene(job: dict, start: int, end: int) -> dict:
         group = groups[identity]
         slots.append({"name": group["name"], "portrait": group["portrait"],
                       "crop": Crop(**group["crop"]).model_dump(), "person_id": group["person_id"]})
-    turns = [turn for turn in job.get("speaker_turns", [])
+    turns = [turn for turn in effective_turns(job)
              if turn["start_us"] < end and turn["end_us"] > start]
+    decisions = active_items(job)
     overrides = [cue for cue in job["cues"] if cue["start_us"] < end and cue["end_us"] > start
-                 and (cue.get("speaker_override") or (cue.get("speaker_warning") and not cue.get("speaker_id")))]
+                 and (cue.get("speaker_override") or (cue.get("speaker_warning") and not cue.get("speaker_id")
+                     and not any(item["start_us"] < cue["end_us"] and item["end_us"] > cue["start_us"]
+                                 for item in decisions)))]
     boundaries = sorted({start, end, *[max(start, min(end, time)) for item in turns + overrides
                                       for time in (item["start_us"], item["end_us"])]})
     activity = []

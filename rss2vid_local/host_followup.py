@@ -18,7 +18,16 @@ def eligible(job):
 
 def context(job, usable):
     from .voice_matching import AUTO_POLICY, _reference_key, fingerprint
-    return digest([job.get("source_epoch", 0), fingerprint(job, ""), _reference_key(usable), AUTO_POLICY])
+    from .voice_passages import POLICY, context as passage_context
+    return digest([job.get("source_epoch", 0), fingerprint(job, ""), _reference_key(usable), AUTO_POLICY,
+                   POLICY, passage_context(job)])
+
+
+def _improved_gap_context(job, plan):
+    from .voice_passages import basis
+    state = job.get("voice_passages") or {}
+    return bool(state and plan and not any(identity for identity,_,_ in plan)
+                and state.get("basis") != basis(job))
 
 
 def source_ready(store, job):
@@ -43,7 +52,7 @@ def status(store, db, job, profile, usable, pending, current_task=None):
         task = db.execute("SELECT status FROM tasks WHERE id=?", (entry["task_id"],)).fetchone()
         state = task["status"] if task else "interrupted"
         if state == "succeeded":
-            state = "limit_reached"
+            state = "pending" if _improved_gap_context(job,pending) else "limit_reached"
     else:
         state = "pending" if job["id"] in entries or len(entries) < EPISODE_LIMIT else "limit_reached"
     return {"state":state, "episode_limit":EPISODE_LIMIT, "task_id":entry.get("task_id")}
@@ -102,7 +111,12 @@ def reconcile(store, *, feed=None):
                     continue
                 signature = context(job, usable)
                 if entries.get(job["id"], {}).get("context") == signature:
-                    continue
+                    if not _improved_gap_context(job,plan):
+                        continue
+                    previous_task = db.execute("SELECT status FROM tasks WHERE id=?",
+                                               (entries[job["id"]]["task_id"],)).fetchone()
+                    if not previous_task or previous_task["status"] != "succeeded":
+                        continue
                 task = store.enqueue_in(db, job["id"], "voice-match", {
                     "host_reuse":True, "automatic_followup":True, "revision":job["revision"],
                     "profile_revision":profile["revision"], "references":_reference_key(usable)})

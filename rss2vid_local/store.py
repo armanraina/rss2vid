@@ -250,8 +250,9 @@ class Store:
                     db.execute("DELETE FROM voice_references WHERE job_id=? AND speaker_id=?", (job_id,group["id"]))
             if job.get("speakers") or job.get("speaker_turns") or any(c.get("speaker_id") for c in job["cues"]):
                 from .speakers import assign_cues, resolve_speakers
-                if "speaker_turns" in changes or "cues" in changes:
-                    job["cues"] = assign_cues(job["cues"], job.get("speaker_turns", []))
+                if "speaker_turns" in changes or "cues" in changes or "voice_passages" in changes:
+                    from .voice_passages import effective_turns
+                    job["cues"] = assign_cues(job["cues"], effective_turns(job))
                 resolve_speakers(job)
             from .visuals import validate_assets
             validate_assets(job, self.job_dir(job_id))
