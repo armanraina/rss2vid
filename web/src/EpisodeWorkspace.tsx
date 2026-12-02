@@ -2,7 +2,7 @@ import {lazy,Suspense,useEffect,useRef,useState} from "react";
 import {api,Artifact,Job,post,ReadCache,SpeakerSummary,Status,time,withSourceVersion} from "./types";
 import {pollWhileVisible} from "./visiblePolling";
 import {useJobEditor} from "./useJobEditor";
-import {Destination,EpisodeOutput,errorText,LibraryEpisode,Production} from "./libraryTypes";
+import {Destination,EpisodeOutput,errorText,LibraryEpisode,Production,progressDetail,taskState} from "./libraryTypes";
 import PreviewFirst from "./PreviewFirst";
 import YouTubePanel from "./YouTubePanel";
 import AudioSource from "./AudioSource";
@@ -68,6 +68,7 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",open
     document.getElementById(`reel-${clipId}`)?.scrollIntoView({block:"start"});
   });},[output,clipId,job?.id]);
   const active=job?.tasks?.find(task=>["queued","running"].includes(task.status));
+  const progress=job?taskState(job):undefined;
   const editable=!active||["render","voice-reference","voice-match","transcript-refresh"].includes(active.kind)||
     active.kind==="workflow"&&["preview","ready","held"].includes(job?.workflow?.phase||"");
   const final=job?.artifacts?.find(artifact=>artifact.snapshot.output_id==="episode"&&!artifact.sample&&!artifact.stale);
@@ -180,9 +181,9 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",open
           onTimeUpdate={()=>{if(audio.current&&auditionEnd.current&&audio.current.currentTime>=auditionEnd.current){
             audio.current.pause();auditionEnd.current=0;}}}/>
       </div>
-      {!held&&<aside className="episode-next panel" aria-label="Next episode action">
+      {(!held||active)&&<aside className="episode-next panel" aria-label="Next episode action">
         <p className="eyebrow">Full episode</p>
-        <h2>{active?active.kind==="youtube-upload"?"Transferring to YouTube":"Preparing locally":
+        <h2>{active?progress?.stage:
           final?.decision==="approved"?"Ready to publish":final?"Ready for your review":
           needsPreparation?"Prepare your episode":"Ready to prepare full video"}</h2>
         {job.library_item?.origin==="daily"&&["held","failed"].includes(job.library_item.status)&&<>
@@ -192,7 +193,9 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",open
             await post(`/jobs/${id}/cancel`);await refresh();
           })}>Stop this item's policy and keep it local</button>
         </>}
-        {active?<><progress max="1" value={active.progress}/><p role="status">{active.message||"Working locally..."}</p>
+        {active&&progress?<><progress max="100" value={progress.progress_percent??undefined} aria-label={progress.stage}/>
+          <p role="status">{progressDetail(progress)||progress.stage}</p>
+          {progress.message&&progress.message!==progress.stage&&<p>{progress.message}</p>}
           <button className="quiet" disabled={busy} onClick={()=>void action(async()=>{
             await post(`/jobs/${id}/cancel`);await refresh();
           })}>Stop current task</button></>:final?.decision==="approved"?<>

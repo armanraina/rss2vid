@@ -89,6 +89,8 @@ def library(store, feed=None, *, projection=None):
             row.update(title=episode["title"],date=episode.get("publication_date"),
                 episode_number=episode.get("episode_number"),episode_header=episode.get("episode_header",""),
                 number_source=episode.get("episode_number_source"),enclosures=episode.get("enclosures",[]))
+        from .episode_progress import apply
+        apply(rows.values(), db)
         shows = [{"feed":key,"title":value["title"],"error":value.get("error",""),
                   **artwork_info(store,db,key)}
                  for key,value in feeds.items()]
@@ -98,3 +100,10 @@ def library(store, feed=None, *, projection=None):
     for row in episodes:
         counts[row["status"]] = counts.get(row["status"],0)+1
     return {"shows":sorted(shows,key=lambda show:(show["title"],show["feed"])),"episodes":episodes,"counts":counts}
+
+
+def episode_state(store, job):
+    with store.connection() as db:
+        identity = episode_identity(db,job["episode"])
+    return next(row["state"] for row in library(store,job["episode"]["feed"])["episodes"]
+                if row["identity"] == identity)

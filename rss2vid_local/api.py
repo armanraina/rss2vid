@@ -278,6 +278,7 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
         from .voice_matching import describe
         from .readiness import speaker_readiness
         from .episode_status import version
+        from .library import episode_state
         etag = '"' + digest([job_id, version(store, job_id=job_id), editor]) + '"'
         if request is not None and request.headers.get("if-none-match") == etag:
             return Response(status_code=304, headers={"ETag":etag})
@@ -288,6 +289,7 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
             preview_key = None
         return JSONResponse({**{key:value for key,value in job.items()
                               if key!="_assignment_history" and (not editor or key!="history")},
+                "state":episode_state(store,job),
                 "preview_key":preview_key, "numbering":settings(store,job["episode"]["feed"]),
                 "speaker_summaries": summaries(job),
                 "speaker_readiness":speaker_readiness(job),

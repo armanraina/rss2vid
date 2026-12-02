@@ -54,12 +54,17 @@ export interface Feed { show: string; language: string; artwork: string; episode
 export interface Task {
   id: string; kind: string; status: string; progress: number; message: string; cancel: number;
 }
+export interface EpisodeState {
+  category:"needs_you"|"working"|"review"|"done";stage:string;message:string;next_action:string;
+  progress_percent:number|null;eta_seconds:number|null;queue_position:number|null;
+}
 export interface Artifact {
   id: string; key: string; decision: string; note: string; stale: boolean; sample: boolean;
   snapshot: {title: string; output_id: string; start_us: number; end_us: number};
 }
 export type AudioMode = "original"|"light";
 export interface Job {
+  state?:EpisodeState;
   id: string; title: string; revision: number; transcript_revision: number;
   language: string; stage: string; source: string; source_hash?:string; duration_us: number;
   local_audio?:{name:string}|null;source_issue?:string|null;

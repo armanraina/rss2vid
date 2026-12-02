@@ -11,6 +11,7 @@ def project_document(raw):
     return json.dumps({
         "source":job.get("source", ""), "source_hash":job.get("source_hash", ""),
         "duration_us":job.get("duration_us", 0), "local_audio":job.get("local_audio"),
+        "workflow_phase":job.get("workflow",{}).get("phase",""),"has_transcript":bool(job.get("cues")),
         "readiness":{key:readiness[key] for key in ("ready","unresolved","reasons")},
     }, separators=(",", ":"))
 
@@ -75,6 +76,21 @@ def install(store):
             CREATE INDEX IF NOT EXISTS task_active_library ON tasks(status,created);
             CREATE INDEX IF NOT EXISTS task_job_library ON tasks(job_id,status,created);
             CREATE INDEX IF NOT EXISTS artifact_job_library ON artifacts(job_id);
+            CREATE TABLE IF NOT EXISTS task_progress(
+                task_id TEXT PRIMARY KEY,phase TEXT NOT NULL,started REAL NOT NULL,
+                initial_progress REAL NOT NULL,last_progress REAL NOT NULL,updated REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS queue_version(id INTEGER PRIMARY KEY CHECK(id=1),version INTEGER NOT NULL);
+            INSERT OR IGNORE INTO queue_version VALUES(1,0);
+            CREATE TRIGGER IF NOT EXISTS queue_insert AFTER INSERT ON tasks BEGIN
+                UPDATE queue_version SET version=version+1 WHERE id=1;
+            END;
+            CREATE TRIGGER IF NOT EXISTS queue_delete AFTER DELETE ON tasks BEGIN
+                UPDATE queue_version SET version=version+1 WHERE id=1;
+            END;
+            CREATE TRIGGER IF NOT EXISTS queue_update AFTER UPDATE OF status ON tasks
+                WHEN NEW.status<>OLD.status BEGIN
+                UPDATE queue_version SET version=version+1 WHERE id=1;
+            END;
         """)
         projection = """INSERT INTO episode_status VALUES(
             NEW.id,rss_feed_key(json_extract(NEW.data,'$.episode.feed')),
@@ -95,6 +111,12 @@ def install(store):
                 coalesce(json_extract(data,'$.duration_us'),0),rss_episode_status(json_remove(data,'$.history'))
             FROM jobs WHERE id NOT IN (SELECT job_id FROM episode_status)""")
         track_tables(db)
+        if not db.execute("SELECT 1 FROM studio_migrations WHERE name='episode-presentation-v1'").fetchone():
+            db.execute("UPDATE episode_status SET data=rss_episode_status((SELECT json_remove(data,'$.history') "
+                       "FROM jobs WHERE id=episode_status.job_id)) WHERE "
+                       "json_type(data,'$.workflow_phase') IS NULL OR json_type(data,'$.has_transcript') IS NULL")
+            db.execute("UPDATE studio_versions SET version=version+1 WHERE id=1")
+            db.execute("INSERT INTO studio_migrations VALUES('episode-presentation-v1')")
 
 
 def _source_issues(store, db, job_id):
@@ -113,5 +135,6 @@ def version(store, *, job_id=None):
         if job_id is None:
             return f"{db.execute('SELECT version FROM studio_versions WHERE id=1').fetchone()[0]}-{issues}"
         row = db.execute("SELECT coalesce((SELECT version FROM job_versions WHERE job_id=?),0),"
-                         "config_version FROM studio_versions WHERE id=1", (job_id,)).fetchone()
-        return f"{row[0]}-{row[1]}-{issues}"
+                         "config_version,(SELECT version FROM queue_version WHERE id=1) "
+                         "FROM studio_versions WHERE id=1", (job_id,)).fetchone()
+        return f"{row[0]}-{row[1]}-{row[2]}-{issues}"

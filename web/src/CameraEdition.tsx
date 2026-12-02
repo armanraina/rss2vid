@@ -1,7 +1,7 @@
 import {useEffect,useState} from "react";
 import {pollWhileVisible} from "./visiblePolling";
 import {api,Artifact,Job,post,time} from "./types";
-import {Destination,errorText,LibraryEpisode} from "./libraryTypes";
+import {Destination,errorText,LibraryEpisode,progressDetail,taskState} from "./libraryTypes";
 import CameraPicker,{CameraRecording} from "./CameraPicker";
 import CameraSync,{microseconds} from "./CameraSync";
 import YouTubePanel from "./YouTubePanel";
@@ -96,6 +96,7 @@ export default function CameraEdition({job,rows,busy,outdated,destination,action
   const [status,setStatus]=useState<CameraStatus>(),[error,setError]=useState(""),[version,reload]=useState(0);
   const path=`/library/jobs/${job.id}/camera`;
   const active=job.tasks?.find(t=>t.status==="queued"||t.status==="running");
+  const progress=taskState(job);
   const tracked=task&&job.tasks?.find(t=>t.id===task.id);
   useEffect(()=>{
     let active=true;
@@ -140,8 +141,11 @@ export default function CameraEdition({job,rows,busy,outdated,destination,action
       })}>Remove camera recording</button>}
       {recording&&<p className="muted">Removing the link does not delete the local file or any preserved video.</p>}
     </section>
-    {(active||pending)&&<div className="panel" role="status"><progress max="1" value={active?.progress||0}/>
-      <p>{pending||active?.id===selectedTask?.id?selectedTask?.label:`Episode task: ${active?.kind}`} · {active?.message||"Queued locally…"}</p></div>}
+    {(active||pending)&&<div className="panel" role="status">
+      <progress max="100" value={progress?.progress_percent??undefined} aria-label={progress?.stage||"Queued"}/>
+      <p>{progress?.stage||selectedTask?.label||"Queued"}
+        {progress&&progressDetail(progress)?` · ${progressDetail(progress)}`:""}</p>
+      {progress?.message&&progress.message!==progress.stage&&<p>{progress.message}</p>}</div>}
     {recording&&failed&&["failed","cancelled","interrupted"].includes(failed.status)&&<p className="warning" role="alert">
       {selectedTask?.label||"Previous camera sync"} {failed.status}: {failed.message||"Try again after checking the recording."}</p>}
     {recording&&status.state==="ready"&&(!status.source_ready?<div className="panel"><h3>Prepare the {job.local_audio?"local audio":"RSS"} source first</h3>

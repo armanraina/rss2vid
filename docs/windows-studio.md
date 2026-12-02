@@ -158,6 +158,12 @@ instead of historical transcripts. Unchanged library/editor polls return only a
 change token; polling pauses while the tab is hidden, and the library stops
 polling while an episode or another library tab is open.
 
+Every library row shows its current stage and next action. Use **Needs you**,
+**Working**, **Ready to review**, or **Done** to focus the list; Done means an
+accepted private upload, not an unreviewed render. Running tasks show an explicit
+percentage and a phase-based remaining-time estimate once enough progress has
+been measured. Queued work shows its queue position instead of a made-up ETA.
+
 ### Episode audio source
 
 Studio uses the podcast enclosure unless you choose otherwise. For two listings

@@ -330,12 +330,18 @@ class Store:
                 return None
             db.execute("UPDATE tasks SET status='running',heartbeat=? WHERE id=?",
                        (time.time(), row["id"]))
+            from .episode_progress import record
+            record(db, row, 0, claimed=True)
             return dict(row)
 
     def progress(self, task_id: str, progress: float, message: str):
         with self.connection() as db:
             db.execute("UPDATE tasks SET progress=?,message=?,heartbeat=? WHERE id=?",
                        (progress, message[:500], time.time(), task_id))
+            task = db.execute("SELECT id,job_id,kind FROM tasks WHERE id=?", (task_id,)).fetchone()
+            if task:
+                from .episode_progress import record
+                record(db, task, progress)
 
     def finish(self, task_id: str, status: str, message: str = ""):
         with self.connection() as db:

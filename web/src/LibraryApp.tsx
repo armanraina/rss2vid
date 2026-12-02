@@ -1,7 +1,7 @@
 import {lazy,Suspense,useEffect,useRef,useState} from "react";
 import {api,diskSize,post,ReadCache,ShowProfile,Status} from "./types";
 import {pollWhileVisible} from "./visiblePolling";
-import {Channel,EpisodeOutput,errorText,Library,LibraryEpisode,Production,ShowArtwork} from "./libraryTypes";
+import {Channel,episodeCategory,EpisodeOutput,errorText,Library,LibraryEpisode,Production,ShowArtwork} from "./libraryTypes";
 import CameraPicker from "./CameraPicker";
 import EpisodeLibraryRows from "./EpisodeLibraryRows";
 
@@ -113,9 +113,7 @@ export default function LibraryApp(){
   const catalogReady=!!library&&(catalogFeed===""||catalogFeed===feed);
   const usage=status?.storage,freeBytes=status?.free_bytes!==undefined?status.free_bytes:
     typeof status?.free_gib==="number"?status.free_gib*1024**3:undefined;
-  const rows=allRows.filter(row=>filter==="all"||filter==="attention"&&["held","failed"].includes(row.status)||
-    filter==="review"&&["review","ready"].includes(row.status)||filter==="uploaded"&&row.status==="uploaded"||
-    filter==="preparing"&&["preparing","uploading"].includes(row.status));
+  const rows=allRows.filter(row=>filter==="all"||episodeCategory(row)===filter);
   const selection=allRows.filter(row=>selected.includes(row.identity));
   async function action(work:()=>Promise<void>){setBusy(true);setError("");setNotice("");
     try{await work();}catch(error){setError(errorText(error));}finally{setBusy(false);}}
@@ -149,10 +147,10 @@ export default function LibraryApp(){
     });
   }
   function clearSelection(){setSelected([]);setPrepare(false);setPrivateReview(undefined);setEnclosures({});}
-  const counts={attention:allRows.filter(row=>["held","failed"].includes(row.status)).length,
-    review:allRows.filter(row=>["review","ready"].includes(row.status)).length,
-    preparing:allRows.filter(row=>["preparing","uploading"].includes(row.status)).length,
-    uploaded:allRows.filter(row=>row.status==="uploaded").length};
+  const counts={needs_you:allRows.filter(row=>episodeCategory(row)==="needs_you").length,
+    review:allRows.filter(row=>episodeCategory(row)==="review").length,
+    working:allRows.filter(row=>episodeCategory(row)==="working").length,
+    done:allRows.filter(row=>episodeCategory(row)==="done").length};
   return <div className="library-studio">
     <header className="topbar"><div className="wordmark"><strong>RSS2Vid <span>Studio</span></strong>
       <small>YOUR PODCAST. READY FOR MORE.</small></div>
@@ -221,11 +219,11 @@ export default function LibraryApp(){
                 onClick={()=>{setSelecting(!selecting);clearSelection();}}>{selecting?"Done":"Select episodes"}</button></div>
             {show&&<CameraPicker key={feed} feed={feed} rows={allRows} disabled={busy} action={action} onAttached={id=>open(id,"camera")}/>}
             <div className="library-filters" aria-label="Filter episodes">
-              <label>Show episodes<select value={filter} disabled={busy||!catalogReady}
+              <label>Show episodes<select aria-label="Show episodes" value={filter} disabled={busy||!catalogReady}
                 onChange={event=>{setFilter(event.target.value);clearSelection();}}>
-                {[["all",`All episodes (${allRows.length})`],["attention",`Needs attention (${counts.attention})`],
-                  ["review",`Ready to review (${counts.review})`],["preparing",`In progress (${counts.preparing})`],
-                  ["uploaded",`Uploaded (${counts.uploaded})`]].map(([value,label])=><option key={value} value={value}>
+                {[["all",`All episodes (${allRows.length})`],["needs_you",`Needs you (${counts.needs_you})`],
+                  ["working",`Working (${counts.working})`],["review",`Ready to review (${counts.review})`],
+                  ["done",`Done (${counts.done})`]].map(([value,label])=><option key={value} value={value}>
                     {catalogReady?label:label.replace(/ \(\d+\)$/,"")}</option>)}
               </select></label>
               {selecting&&<div className="selection-tools" aria-label="Episode selection controls">
