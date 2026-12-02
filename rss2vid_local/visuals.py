@@ -231,18 +231,11 @@ def draw_lines(draw, text: list[str], x: int, y: int, font, fill: str, centered=
 
 
 def title_layout(snap: dict, geometry: dict):
-    from .media import wrapped
-    notes, scale = geometry["notes"], geometry["scale"]
-    text = snap["title"].upper() if notes else snap["title"]
-    _, top, width = geometry["title"]
-    initial = round((34 if geometry["vertical"] and notes else 26 if notes else 44) * scale)
-    available = geometry["title_bottom"] - top
-    for size in range(initial, max(1, round((20 if notes else 26)*scale))-1, -1):
-        font = ImageFont.truetype(str(SANS if notes else SERIF), size)
-        text_lines = wrapped(text,font,width)
-        bottom = max(font.getbbox(line)[3] + round(i*size*1.22) for i,line in enumerate(text_lines))
-        if bottom <= available and all(font.getlength(line) <= width for line in text_lines):
-            return font,text_lines
+    from .title_fit import fit, prepared, scene_options
+    options = scene_options(snap,geometry)
+    selected = prepared(snap,"plate",options["font_path"],geometry["width"]) or fit(**options)
+    if selected:
+        return selected
     raise ValueError("Clip/episode title exceeds its separate header safe area; shorten the title, not caption text.")
 
 

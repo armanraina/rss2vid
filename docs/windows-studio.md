@@ -155,7 +155,12 @@ check is not a real-show accuracy guarantee. No external service/account is invo
 These controls require a refreshed ZIP; already-extracted copies do not self-update.
 
 Choose **Prepare full video for review**, watch and approve the exact current final, then
-export locally or separately confirm an upload. Feed lookup
+export locally or separately confirm an upload. Long episode/Reel titles are fitted
+to the header at draft time; the full title remains in the editable metadata. Classic,
+portrait and camera headers can reduce their title size or wrap long words without
+changing captions or hiding part of the title. Existing successfully fitted versions
+keep their render identity.
+Feed lookup
 and episode downloads need internet; once provisioned, transcription, speaker detection,
 caption/clip editing, rendering, review and approved export of downloaded audio run locally.
 In podcast **Settings / Original audio**, The Arman and Akhil Show (Spreaker show 5817649) initially

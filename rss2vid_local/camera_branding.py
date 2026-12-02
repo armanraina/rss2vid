@@ -95,22 +95,25 @@ def write_overlay(path, snap, width, height):
               "\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
     events = []
 
-    def event(a, b, text, y, color="FFFFFF"):
+    def event(a, b, text, y, color="FFFFFF", *, font_size=None):
         a, b = max(0, a), min(snap["end_us"] - snap["start_us"], b)
         if b <= a:
             return
         text = text.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}").replace("\n", "\\N")
-        position = f"{{\\pos({round(width * .065)},{round(height * y)})\\1c&H{color}&\\fad(180,180)}}"
+        sizing = f"\\fs{font_size}" if font_size is not None else ""
+        position = f"{{\\pos({round(width * .065)},{round(height * y)})\\1c&H{color}&{sizing}\\fad(180,180)}}"
         events.append(f"Dialogue: 2,{ass_time(a)},{ass_time(b)},Brand,,0,0,0,,{position}{text}")
 
     if style["camera_titles"]:
-        font = ImageFont.truetype(str(SANS), size)
-        title = "\n".join(wrapped(snap["title"], font, round(width * .76)))
+        from .title_fit import prepared
+        fitted = prepared(snap,"camera",SANS,width)
+        font,title_lines = fitted or (ImageFont.truetype(str(SANS),size),None)
+        title = "\n".join(title_lines if title_lines is not None else wrapped(snap["title"],font,round(width*.76)))
         if len(title.splitlines()) > 3:
             raise ValueError("Camera title exceeds three safe-area lines; shorten the episode title")
         opening = style["opening_us"] - snap["start_us"]
         ending = style["ending_us"] - snap["start_us"]
-        event(opening, opening + 3_500_000, title, .22)
+        event(opening, opening + 3_500_000, title, .22,font_size=font.size if fitted else None)
         event(max(opening + 3_500_000, ending - 2_500_000), ending, snap["brand"]["show"], .22)
     if style["camera_names"]:
         for item in style["names"]:

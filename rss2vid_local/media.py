@@ -221,7 +221,12 @@ def plate(directory: Path, snap: dict, width: int, height: int, logo_path: Path 
         raise ValueError("Show name exceeds two safe-area lines")
     draw.multiline_text((x, show_y), "\n".join(show_lines), font=small,
                         fill=snap["brand"]["accent"], spacing=8)
-    titles = wrapped(snap["title"], font, round(width * .8))
+    from .title_fit import prepared
+    fitted = prepared(snap,"plate",FONT,width)
+    if fitted:
+        font,titles = fitted
+    else:
+        titles = wrapped(snap["title"], font, round(width * .8))
     if len(titles) > 3:
         raise ValueError("Title exceeds three safe-area lines; shorten it")
     draw.multiline_text((x, round(height * .23)), "\n".join(titles), font=font,

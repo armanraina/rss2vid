@@ -125,6 +125,10 @@ def snapshot(job: dict, output_id: str, sample: bool, sample_start_us: int | Non
     credits = rendered_credits(job,result)
     if credits:
         result["image_credits"] = credits
+    from .title_fit import prepare
+    fitted = prepare(result)
+    if fitted:
+        result["title_fit"] = fitted
     return result
 
 
