@@ -38,7 +38,7 @@ export interface VoiceMatching {
   references:{id:string;person_id:string;title:string;speaker_label:string;seconds:number;usable:boolean}[];
   suggestions:{person_id:string;speaker_id:string;name:string;similarity:number;margin:number;recurring_host:boolean}[];
   auto_reuse_hosts_enabled?:boolean;
-  mapped_groups?:{speaker_id:string;person_id:string;reason:string;similarity:number}[];
+  mapped_groups?:{speaker_id:string;person_id:string;reason:string;similarity?:number}[];
   likely_guest_id?:string;
   defaults?:{speaker_id:string;kind:string;reason:string}[];
 }
@@ -77,6 +77,7 @@ export interface Job {
   show_profile?:ShowProfile;
   voice_undo?:string[];
   voice_matching?:VoiceMatching;
+  guest_name_suggestion?:string;
   preview_key?:string|null;
   speaker_readiness?:{ready:boolean;unresolved:{speaker_id:string;label:string;total_us:number;reason:string}[];
     reasons:string[];substantial_us:number;threshold_reason:string;

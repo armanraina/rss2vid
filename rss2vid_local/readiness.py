@@ -150,9 +150,9 @@ def speaker_readiness(job):
             "threshold_reason": "5% of duration, with a 6-second floor and 30-second ceiling"}
 
 
-def likely_guest(job):
+def likely_guest(job, *, readiness=None):
     groups = {g["id"]:g for g in job.get("speakers", [])}
-    state = speaker_readiness(job)
+    state = readiness if readiness is not None else speaker_readiness(job)
     return next((item["speaker_id"] for item in state["unresolved"]
                  if item["speaker_id"] in groups and item["total_us"] >= state["substantial_us"]
                  and not any(groups[item["speaker_id"]].get(key)

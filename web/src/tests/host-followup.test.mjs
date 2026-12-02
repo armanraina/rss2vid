@@ -64,8 +64,20 @@ test("existing held episode auto-matches after capture, without Match or Listen,
   });
   await page.route("**/api/status",route=>route.fulfill({json:{model_ready:true,speaker_model_ready:true}}));
   await page.route("**/api/library/artwork/resolve",route=>route.fulfill({json:{has_artwork:false}}));
+  let guestQueueReads=0;
+  await page.route("**/api/library/guests?*",route=>{
+    guestQueueReads++;
+    return route.fulfill({json:{total:1,offset:0,has_more:false,items:[{job_id:metadata.id,
+      title:metadata.title,name:"Christine Boyle",speaker_id:"a".repeat(32),label:"Speaker 1",
+      total_us:120e6,remaining:1}]}});
+  });
   await page.goto(origin);
   await expect(page.locator('.library-row[data-status="review"] .row-primary')).toHaveText(["Open review","Open review"]);
+  assert.equal(guestQueueReads,0,"The initial library must not load a guest queue in the background");
+  await page.getByRole("button",{name:"Name guests",exact:true}).click();
+  await expect(page.getByRole("heading",{name:"Christine Boyle",exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Name guest",exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"Episodes",exact:true}).click();
   await expect(page.getByText("Name the guest and choose a photo.",{exact:false})).toBeVisible();
   await page.getByLabel("Show episodes",{exact:true}).selectOption("working");
   await expect(page.locator(".library-row")).toHaveCount(2);
@@ -179,12 +191,14 @@ test("existing held episode auto-matches after capture, without Match or Listen,
     {...summary,...reelJob.speakers.at(-1),total_us:20e6});
   reelJob.voice_matching={...reelJob.voice_matching,likely_guest_id:guest.id,suggestions:[],
     defaults:[{speaker_id:other,kind:"other",reason:"No close acoustic match."}]};
+  reelJob.guest_name_suggestion="Christine Boyle";
   reelJob.speaker_readiness={...reelJob.speaker_readiness,ready:false,
     unresolved:[{speaker_id:guest.id,total_us:140e6,label:guest.label,reason:"Name this guest"}]};
   await page.reload();
   await page.getByRole("button",{name:/^Full episode/}).click();
   await expect(page.getByRole("heading",{name:"Likely guest",exact:true})).toBeVisible();
   await expect(page.getByRole("textbox",{name:`Person name for ${guest.label}`,exact:true})).toBeVisible();
+  await expect(page.getByRole("textbox",{name:`Person name for ${guest.label}`,exact:true})).toHaveValue("Christine Boyle");
   await expect(page.getByText("Grouped fragments (2)",{exact:true})).toBeVisible();
   const otherAudio=page.getByText("Other audio and brief fragments (1)",{exact:true});
   await otherAudio.focus();await otherAudio.press("Enter");
@@ -233,10 +247,14 @@ test("existing held episode auto-matches after capture, without Match or Listen,
     return route.fulfill({json:reelJob});
   });
   await page.reload();
+  await page.getByRole("textbox",{name:`Person name for ${guest.label}`,exact:true}).fill("Do not carry this");
+  await page.getByRole("checkbox",{name:"I have image rights and this photo belongs to the person I named.",exact:true}).check();
   await page.getByRole("button",{name:"Ad, clip or other audio",exact:true}).click();
   await expect.poll(()=>excluded).toBe(1);
   await expect(page.getByRole("heading",{name:"Likely guest",exact:true})).toBeVisible();
   await expect(page.getByRole("textbox",{name:"Person name for Speaker 4",exact:true})).toBeVisible();
+  await expect(page.getByRole("textbox",{name:"Person name for Speaker 4",exact:true})).toHaveValue("Christine Boyle");
+  await expect(page.getByRole("checkbox",{name:"I have image rights and this photo belongs to the person I named.",exact:true})).not.toBeChecked();
   await expect(page.getByText("1 review item remaining. Several items can belong to the same person.",{exact:true})).toBeVisible();
   const paragraph=reelJob.cues[0];
   reelJob.tasks=[{id:"e".repeat(32),kind:"transcript-refresh",status:"running",progress:.2,

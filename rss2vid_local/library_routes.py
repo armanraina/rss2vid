@@ -1,6 +1,6 @@
 from typing import Literal
 
-from fastapi import APIRouter, Form, Request, UploadFile
+from fastapi import APIRouter, Form, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import Field
 
@@ -90,6 +90,17 @@ def library_router(store):
         from .show_artwork import resolve_artwork
         artwork = resolve_artwork(store,payload.url,refresh=True)
         return {**library(store,payload.url),"selected_feed":show_key(payload.url),"artwork":artwork}
+
+    @router.get("/guests")
+    def guest_queue(request: Request, feed: str, limit: int = Query(default=50,ge=1,le=100),
+                    offset: int = Query(default=0,ge=0)):
+        from .episode_status import version
+        from .guest_review import queue
+        from .models import digest
+        etag = '"' + digest(["guests",version(store),show_key(feed),limit,offset]) + '"'
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304,headers={"ETag":etag})
+        return JSONResponse(queue(store,feed,limit=limit,offset=offset),headers={"ETag":etag})
 
     @router.post("/prepare")
     def prepare(payload: PrepareSelection):

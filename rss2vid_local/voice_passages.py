@@ -101,6 +101,31 @@ def basis(job):
     return digest(_voices(job))
 
 
+def fragment_host(job, identity, host_people, *, assignments=None):
+    turns = job.get("speaker_turns", [])
+    spans = [(t["start_us"],t["end_us"]) for t in turns if t.get("speaker_id") == identity]
+    if not spans or sum(b-a for a,b in spans) >= SHORT_US:
+        return ""
+    hosts = {g["id"]:g["person_id"] for g in job.get("speakers", [])
+             if g.get("person_id") in host_people and g.get("confirmed") and g.get("portrait_confirmed")
+             and not g.get("not_main")}
+    hosts.update({key:person for key,person in (assignments or {}).items() if person in host_people})
+    choices = set()
+    for start,end in spans:
+        other = [t for t in turns if t.get("speaker_id") != identity]
+        if any(t["start_us"] < end and t["end_us"] > start for t in other):
+            return ""
+        left = max((t for t in other if 0 <= start-t["end_us"] <= NEAR_US),
+                   key=lambda t:t["end_us"],default={})
+        right = min((t for t in other if 0 <= t["start_us"]-end <= NEAR_US),
+                    key=lambda t:t["start_us"],default={})
+        neighbors = {hosts[t["speaker_id"]] for t in (left,right) if t.get("speaker_id") in hosts}
+        if len(neighbors) != 1:
+            return ""
+        choices.update(neighbors)
+    return next(iter(choices)) if len(choices) == 1 else ""
+
+
 def _analysis_job(job):
     state = job.get("voice_passages") or {}
     if state.get("basis") == basis(job) and state.get("policy") == POLICY:

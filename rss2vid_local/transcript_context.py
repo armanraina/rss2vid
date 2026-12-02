@@ -34,14 +34,18 @@ class _Text(HTMLParser):
             self.parts.append(data)
 
 
+def metadata_text(job):
+    episode = job.get("episode", {})
+    reader = _Text()
+    reader.feed((job.get("title", "") + ". " + episode.get("title", "") + ". "
+                 + episode.get("description", ""))[:12000])
+    return re.sub(r"https?://\S+|\S+@\S+", " ", " ".join(reader.parts))
+
+
 def vocabulary(job, profile):
     names = [p["name"] for p in profile.get("people", []) if p.get("rights_confirmed")]
     names += [p["name"] for p in job.get("speakers", []) if p.get("confirmed") and p.get("name")]
-    episode = job.get("episode", {})
-    reader = _Text()
-    reader.feed((job.get("title", "") + " " + episode.get("title", "") + " "
-                 + episode.get("description", ""))[:12000])
-    text = re.sub(r"https?://\S+|\S+@\S+", " ", " ".join(reader.parts))
+    text = metadata_text(job)
     words = re.findall(r"(?<!\w)[^\W\d_][\w'-]{1,39}(?!\w)", unicodedata.normalize("NFKC", text))
     terms, seen = [], set()
     for candidate in names + [w for w in words if w.casefold() not in STOP]:

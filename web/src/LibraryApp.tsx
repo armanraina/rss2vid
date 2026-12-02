@@ -9,6 +9,7 @@ const EpisodeWorkspace=lazy(()=>import("./EpisodeWorkspace"));
 const ProductionSettings=lazy(()=>import("./ProductionSettings"));
 const ShowPeople=lazy(()=>import("./ShowPeople"));
 const ReelInbox=lazy(()=>import("./ReelInbox"));
+const GuestQueue=lazy(()=>import("./GuestQueue"));
 type PrivateSelection={channel:Channel;count:number;selection_key:string;
   eligible:{job_id:string;artifact_id:string;title:string;version:string}[];
   excluded:{job_id:string;reason:string}[]};
@@ -203,7 +204,7 @@ export default function LibraryApp(){
         {loadingLibrary&&(!catalogReady||loadError)&&<p role="status">
           {catalogReady?"Updating the saved catalog. Your current list stays available.":"Loading your saved podcast library..."}</p>}
         <nav className="library-tabs" aria-label="Podcast sections">
-          {[["episodes","Episodes"],["reels","Reels to review"],["people","People"],["settings","Settings"]].map(([value,label])=>
+          {[["episodes","Episodes"],["guests","Name guests"],["reels","Reels to review"],["people","People"],["settings","Settings"]].map(([value,label])=>
             <button key={value} className="quiet" aria-current={tab===value?"page":undefined} disabled={!feed&&value!=="reels"}
               onClick={()=>setTab(value)}>{label}</button>)}
         </nav>
@@ -212,6 +213,7 @@ export default function LibraryApp(){
           tab==="settings"&&feed?<section className="panel"><ProductionSettings key={feed} feed={feed}
             onChange={async()=>{await refresh(true);}}/></section>:
           tab==="people"&&feed?<ShowPeople key={feed} feed={feed} rows={allRows}/>:
+          tab==="guests"&&feed?<GuestQueue key={feed} feed={feed} onOpen={id=>open(id)}/>:
           tab==="reels"?<ReelInbox onOpen={(id,clip)=>open(id,"reels",clip)}/>:<>
             <div className="section-heading library-heading"><h2>Episodes {catalogReady&&<small>{allRows.length}</small>}</h2>
               <button className="quiet" disabled={busy||!allRows.length} aria-pressed={selecting}

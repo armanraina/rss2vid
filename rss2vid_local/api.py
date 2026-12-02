@@ -273,6 +273,7 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
 
     @app.get("/api/jobs/{job_id}")
     def get_job(job_id: str, editor: bool = False, request: Request = None):
+        from .guest_review import suggested_name
         from .catalog import settings
         from .profiles import get_show_profile, previous_assignment
         from .voice_matching import describe
@@ -293,6 +294,7 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
                 "preview_key":preview_key, "numbering":settings(store,job["episode"]["feed"]),
                 "speaker_summaries": summaries(job),
                 "speaker_readiness":speaker_readiness(job),
+                "guest_name_suggestion":suggested_name(job),
                 "library_item":store.library_item(job_id),
                  "voice_undo": [g["id"] for g in job.get("speakers", []) if previous_assignment(job, g["id"])],
                  "voice_matching": describe(store,job),

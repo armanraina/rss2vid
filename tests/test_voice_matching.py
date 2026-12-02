@@ -13,6 +13,39 @@ def evidence(vector):
     return {"model": voices.MODEL, "seconds": 12, "vectors": [vector, vector]}
 
 
+@pytest.mark.parametrize("following,overlap,human,expected", [
+    ("a",False,False,"person"), ("b",False,False,"review"),
+    ("",False,False,"person"), ("a",True,False,"review"), ("a",False,True,"review"),
+])
+def test_tiny_group_reuses_only_one_clear_confirmed_host_neighbor(following, overlap, human, expected):
+    value = {"duration_us":120_000_000,"cues":[],"speakers":[
+        Speaker(id=key*32,label=f"Speaker {i+1}",person_id=str(i+1)*32,
+                name=f"Host {i+1}",confirmed=True,portrait=key*64+".png",
+                portrait_confirmed=True).model_dump() for i,key in enumerate(("a","b"))],
+        "speaker_turns":[{"speaker_id":"a"*32,"start_us":0,"end_us":20_000_000},
+                         {"speaker_id":"c"*32,"start_us":20_000_000,"end_us":24_000_000}]}
+    value["speakers"].append(Speaker(id="c"*32,label="Speaker 3",confirmed=human,
+                                      name="Human name" if human else "").model_dump())
+    if following:
+        value["speaker_turns"].append({"speaker_id":following*32,"start_us":24_000_000,
+                                      "end_us":70_000_000})
+    if overlap:
+        value["speaker_turns"].append({"speaker_id":"b"*32,"start_us":21_000_000,
+                                      "end_us":23_000_000})
+    refs = [{"person_id":"1"*32,"vectors":[[1.,0.]],"recurring_host":True},
+            {"person_id":"2"*32,"vectors":[[0.,1.]],"recurring_host":True}]
+    before = copy.deepcopy(value)
+    decisions = voices.episode_decisions(value,{},refs)["decisions"]
+    if human:
+        assert "c"*32 not in decisions and value == before
+        return
+    decision = decisions["c"*32]
+    assert decision["kind"] == expected
+    if expected == "person":
+        assert decision["person_id"] == "1"*32 and decision["evidence"] == "timeline_continuity"
+    assert value == before, "Timing-only reuse must not alter raw voice-reference turns"
+
+
 def test_episode_decisions_compare_guest_and_hosts_before_excluding_unfamiliar_audio():
     identities = [f"{i+1:032x}" for i in range(6)]
     value = {"duration_us": 1000_000_000, "speakers": [], "speaker_turns": [], "cues": []}
@@ -312,6 +345,47 @@ def test_hosts_only_multiple_fragments_reuse_with_provenance_and_undo_sticks(tmp
     reopened = voices.reuse_hosts(store, undone, lambda *args: None)
     assert len(calls) == 1 and not reopened["speakers"][0]["person_id"]
     assert len(voices.describe(store, reopened)["mapped_groups"]) == 1
+
+
+def test_tiny_fragment_follows_a_host_matched_this_pass_but_never_becomes_a_reference(tmp_path, monkeypatch):
+    from rss2vid_local.profiles import replace_assignment
+    store = Store(tmp_path)
+    host, _, current = host_fixture(store)
+    allow_reuse(store, host)
+    current["speaker_turns"] = [
+        {"id":"1"*32,"speaker_id":"c"*32,"start_us":0,"end_us":20_000_000,"confirmed":False},
+        {"id":"2"*32,"speaker_id":"d"*32,"start_us":20_000_000,"end_us":24_000_000,"confirmed":False},
+        {"id":"3"*32,"speaker_id":"c"*32,"start_us":24_000_000,"end_us":120_000_000,"confirmed":False}]
+    store.save_pipeline(current)
+    calls = []
+    synthetic_analysis(monkeypatch, {"c"*32:[1.,0.,0.]}, calls)
+    assigned = voices.reuse_hosts(store, current, lambda *args:None)
+    assert assigned["speakers"][1]["person_id"] == host["id"]
+    assert assigned["host_reuse"]["assignments"]["d"*32]["evidence"] == "timeline_continuity"
+    assert assigned["speaker_turns"] == current["speaker_turns"]
+    with pytest.raises(ValueError,match="not an inferred host assignment"):
+        voices.remember_reference(store,assigned,"d"*32,evidence([1.,0.,0.]),consent=True)
+    undone = replace_assignment(store,current["id"],assigned["revision"],"d"*32,undo=True)
+    assert not voices.reuse_hosts(store,undone,lambda *args:None)["speakers"][1]["person_id"]
+    assert len(voices.describe(store,store.get(current["id"]))["references"]) == 1
+
+
+def test_tiny_fragment_is_reconsidered_once_when_a_neighbor_becomes_a_confirmed_host():
+    value = {"source_hash":"source","duration_us":80_000_000,"cues":[],
+        "speakers":[Speaker(id=key*32,label=f"Speaker {i+1}").model_dump()
+                    for i,key in enumerate(("a","b"))],
+        "speaker_turns":[{"speaker_id":"a"*32,"start_us":0,"end_us":20_000_000},
+                         {"speaker_id":"b"*32,"start_us":20_000_000,"end_us":24_000_000},
+                         {"speaker_id":"a"*32,"start_us":24_000_000,"end_us":80_000_000}]}
+    usable = [{"reference_id":"reference","reference_digest":"digest",
+               "recurring_host":True,"person_id":"1"*32}]
+    old_key = next(key for identity,key,_ in voices._comparison_plan(value,usable,[]) if identity=="b"*32)
+    value["host_reuse"] = {"attempted":{"b"*32:old_key},"policies":{"b"*32:voices.AUTO_POLICY}}
+    value["speakers"][0].update(person_id="1"*32,name="Host",confirmed=True,portrait_confirmed=True)
+    changed = voices._comparison_plan(value,usable,[])
+    assert len(changed) == 1 and changed[0][0] == "b"*32 and changed[0][1] != old_key
+    value["host_reuse"]["attempted"]["b"*32] = changed[0][1]
+    assert voices._comparison_plan(value,usable,[]) == [], "Unchanged abstentions must not loop"
 
 
 @pytest.mark.parametrize("second", [[0.,1.,0.], [0.,0.,1.], [.71,.70,0.], [.40,.35,.85]])

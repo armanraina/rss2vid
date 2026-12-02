@@ -12,7 +12,8 @@ type Props={job:Job;status?:Status;busy:boolean;editable:boolean;outdated:boolea
   managed?:boolean;hidePlayer?:boolean};
 
 export default function PreviewFirst({job,status,busy,editable,outdated,refreshPreview,action,flush,receive,change,play,playRange,renderFinal,resume,managed=false,hidePlayer=false}:Props) {
-  const [name,setName]=useState(""),[rights,setRights]=useState(false),[recordingRights,setRecordingRights]=useState(false);
+  const [names,setNames]=useState<Record<string,string>>({}),[photoRights,setPhotoRights]=useState<Record<string,boolean>>({});
+  const [recordingRights,setRecordingRights]=useState(false);
   const [models,setModels]=useState(false);
   const [playbackError,setPlaybackError]=useState("");
   const [openPeople,setOpenPeople]=useState<string[]>([]);
@@ -71,6 +72,8 @@ export default function PreviewFirst({job,status,busy,editable,outdated,refreshP
   const card=(summary:SpeakerSummary,fragment=false,members=[summary.id])=>{
     const group=job.speakers?.find(person=>person.id===summary.id) || summary;
     const likelyGuest=!fragment&&group.id===job.voice_matching?.likely_guest_id;
+    const name=names[group.id]??(likelyGuest?job.guest_name_suggestion||"":"");
+    const rights=!!photoRights[group.id];
     if(group.not_main&&!hasConfirmedPhoto(group))return <article className="voice-map" key={group.id}>
       <h4>Not a main speaker</h4>
       <p className="muted">{job.voice_matching?.defaults?.find(item=>item.speaker_id===group.id)?.reason||
@@ -120,9 +123,9 @@ export default function PreviewFirst({job,status,busy,editable,outdated,refreshP
       {!fragment&&<details open={likelyGuest||undefined}><summary>{likelyGuest?"Name and photo":"Add a person and photo"}</summary>
         {members.length>1&&<p className="muted">This names all {members.length} acoustically grouped fragments. Edit them separately below if needed.</p>}
         <label>Person name<input aria-label={`Person name for ${group.label}`} value={name} maxLength={80}
-          disabled={busy || !editable} onChange={event=>setName(event.target.value)}/></label>
+          disabled={busy || !editable} onChange={event=>setNames({...names,[group.id]:event.target.value})}/></label>
         <label className="check"><input type="checkbox" checked={rights} disabled={busy || !editable}
-          onChange={event=>setRights(event.target.checked)}/>I have image rights and this photo belongs to the person I named.</label>
+          onChange={event=>setPhotoRights({...photoRights,[group.id]:event.target.checked})}/>I have image rights and this photo belongs to the person I named.</label>
         <label>Choose their photo<input type="file" accept="image/png,image/jpeg"
           disabled={busy || !editable || !name.trim() || !rights} onChange={event=>{
             const file=event.target.files?.[0];event.currentTarget.value="";if(!file)return;
@@ -132,7 +135,8 @@ export default function PreviewFirst({job,status,busy,editable,outdated,refreshP
               body.append("file",file);body.append("name",name);body.append("rights_confirmed","true");
               body.append("revision",String(saved.revision));body.append("speaker_id",group.id);
               receive(await api<Job>(`/jobs/${saved.id}/people`,{method:"POST",body}));
-              setName("");setRights(false);
+              setNames(previous=>({...previous,[group.id]:""}));
+              setPhotoRights(previous=>({...previous,[group.id]:false}));
             });
           }}/></label>
       </details>}

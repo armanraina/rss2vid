@@ -228,6 +228,7 @@ def exported_file(store, job_id, clip_id, export_id):
 
 
 def describe(store, job_id):
+    from .guest_review import suggested_name
     from .voice_passages import active_items
     from .catalog import settings
     from .profiles import get_show_profile, previous_assignment
@@ -245,6 +246,7 @@ def describe(store, job_id):
             "preview_key": preview_key, "numbering": settings(store, job["episode"]["feed"]),
             "speaker_summaries": summaries(job),
             "speaker_readiness":speaker_readiness(job),
+            "guest_name_suggestion":suggested_name(job),
             "library_item":store.library_item(job_id),
             "voice_undo": [group["id"] for group in job.get("speakers", [])
                            if previous_assignment(job, group["id"])],

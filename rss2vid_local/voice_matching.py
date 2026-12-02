@@ -15,7 +15,7 @@ MODEL = MODEL_HASHES["embedding.onnx"]
 MIN_SCORE, MIN_MARGIN, MIN_WINDOW_SCORE = .68, .15, .60
 AUTO_SCORE, AUTO_MARGIN, AUTO_WINDOW_SCORE = .48, .20, .35
 AUTO_SINGLE_THRESHOLDS = (.88, .22, .82)
-AUTO_POLICY = "relative-episode-v2"
+AUTO_POLICY = "relative-episode-v3"
 MAX_COMPARISON_GROUPS = 32
 
 
@@ -100,6 +100,7 @@ def best_match(query, references, *, automatic=False):
 
 
 def episode_decisions(job, samples, references):
+    from .voice_passages import fragment_host
     from .readiness import _speech_spans, _union, editorial_non_main
     spans = _speech_spans(job)
     totals = {identity:sum(b-a for a,b in _union(items)) for identity,items in spans.items()}
@@ -153,6 +154,17 @@ def episode_decisions(job, samples, references):
                 "similarity":round(strongest, 3) if strongest is not None else None,
                 "reason":"No close acoustic match to a known voice; short audio defaults to not a main speaker."
                          if other else "Competing voices or insufficient clean evidence; keep for review."}
+    host_people = {r["person_id"] for r in references if r.get("recurring_host",True)}
+    acoustic_hosts = {identity:value["person_id"] for identity,value in decisions.items()
+                      if value["kind"] == "person" and value["person_id"] in host_people}
+    for identity, decision in decisions.items():
+        if (decision["kind"] != "review" or groups[identity].get("name") or
+                voice_scores(samples.get(identity),refs)):
+            continue
+        host = fragment_host(job,identity,host_people,assignments=acoustic_hosts)
+        if host:
+            decisions[identity] = {"kind":"person","person_id":host,"evidence":"timeline_continuity",
+                "reason":"Brief fragments attach to one neighboring confirmed host; timing only, not a voice reference."}
     return {"guest_id":guest, "decisions":decisions}
 
 
@@ -426,7 +438,14 @@ def _reference_key(usable):
 
 
 def _comparison_plan(job, usable, queries):
+    from .voice_passages import SHORT_US
     context = _reference_key(usable)
+    totals = {}
+    for turn in job.get("speaker_turns", []):
+        identity = turn.get("speaker_id")
+        totals[identity] = totals.get(identity,0)+turn["end_us"]-turn["start_us"]
+    neighbors = digest([(g["id"],g.get("person_id"),g.get("confirmed"),
+                         g.get("portrait_confirmed"),g.get("not_main")) for g in job.get("speakers", [])])
     cached = {r["speaker_id"]:r for r in queries}
     state = job.get("host_reuse", {})
     pending = []
@@ -440,6 +459,8 @@ def _comparison_plan(job, usable, queries):
                        if g["id"] == identity)):
             continue
         key = digest([fingerprint(job, identity), context])
+        if 0 < totals.get(identity,0) < SHORT_US:
+            key = digest([key,neighbors,AUTO_POLICY])
         row = cached.get(identity)
         fresh = bool(row and _fingerprint_matches(row["fingerprint"], job, identity)
                      and _valid_evidence(json.loads(row["data"])))

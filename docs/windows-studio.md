@@ -90,6 +90,14 @@ one does not identify or exclude the others. Listening alone is not a saved deci
 Quick choices contain this podcast's recurring hosts; deliberately search saved
 people for a returning guest, or add someone new.
 
+**Name guests** gathers the next unnamed guest from each prepared episode.
+Obvious names in RSS introductions (for example Christine Boyle) prefill the
+editable name field; they never confirm identity or image rights. A cleared or
+edited name stays yours, and moving to another voice never carries its image-rights
+checkbox across. Brief fragments with one clear, already-confirmed host neighbor
+reuse that host reversibly; competing voices and explicit human choices are left
+alone. Timing-only and other inferred matches never become voice references.
+
 Choose the same saved person for duplicate voice fragments to group them directly.
 One person gets one collapsed row and one video tile. Open that person's details
 only when you need individual Listen, change/separate or Undo controls. Once

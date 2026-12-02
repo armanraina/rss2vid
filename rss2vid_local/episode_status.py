@@ -6,6 +6,7 @@ from .readiness import speaker_readiness
 
 
 def project_document(raw):
+    from .guest_review import project
     job = json.loads(raw)
     readiness = speaker_readiness(job)
     return json.dumps({
@@ -13,6 +14,7 @@ def project_document(raw):
         "duration_us":job.get("duration_us", 0), "local_audio":job.get("local_audio"),
         "workflow_phase":job.get("workflow",{}).get("phase",""),"has_transcript":bool(job.get("cues")),
         "readiness":{key:readiness[key] for key in ("ready","unresolved","reasons")},
+        "guest":project(job,readiness),
     }, separators=(",", ":"))
 
 
@@ -117,6 +119,11 @@ def install(store):
                        "json_type(data,'$.workflow_phase') IS NULL OR json_type(data,'$.has_transcript') IS NULL")
             db.execute("UPDATE studio_versions SET version=version+1 WHERE id=1")
             db.execute("INSERT INTO studio_migrations VALUES('episode-presentation-v1')")
+        if not db.execute("SELECT 1 FROM studio_migrations WHERE name='guest-review-v1'").fetchone():
+            db.execute("UPDATE episode_status SET data=rss_episode_status((SELECT json_remove(data,'$.history') "
+                       "FROM jobs WHERE id=episode_status.job_id)) WHERE json_type(data,'$.guest') IS NULL")
+            db.execute("UPDATE studio_versions SET version=version+1 WHERE id=1")
+            db.execute("INSERT INTO studio_migrations VALUES('guest-review-v1')")
 
 
 def _source_issues(store, db, job_id):
