@@ -91,7 +91,7 @@ def register_experiments(store, names):
 
 
 def _collect(store, db):
-    root, deadline = _root(store), time.monotonic()+5
+    root, remaining = _root(store), 5.
     tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     busy = {row[0] for row in db.execute("SELECT job_id FROM tasks WHERE status IN ('queued','running')")}
     if "batch_items" in tables:
@@ -123,13 +123,18 @@ def _collect(store, db):
     items, skipped = [], {}
 
     def offer(path, kind, episode="", artifact_id=""):
+        nonlocal remaining
         if len(items) >= 200:
             skipped["Additional items need another review."] = 1
             return
         try:
             if any(path == p or path in p.parents or p in path.parents for p in protected):
                 raise Unsafe("Original media and reviewed or transferred outputs are protected.")
-            tree = _tree(path, root, deadline)
+            started = time.monotonic()
+            try:
+                tree = _tree(path, root, started+remaining)
+            finally:
+                remaining -= time.monotonic()-started
             if len(tree)+sum(len(item["tree"]) for item in items)>20_000:
                 raise Unsafe("Additional entries need a separate bounded cleanup review.")
             if kind != "experiment" and any(row["modified"]/1e9 > time.time()-AGE for row in tree):
@@ -152,8 +157,18 @@ def _collect(store, db):
             continue
         directory = root/"jobs"/job_id
         title = job.get("title") or job.get("episode", {}).get("title", "Episode")
+        candidates = [json.loads(row[0]) for row in
+                      db.execute("SELECT data FROM artifacts WHERE job_id=? ORDER BY rowid DESC", (job_id,))]
+        counts, artifacts = {}, []
+        for candidate in candidates:
+            snap = candidate["snapshot"]
+            group = (snap["output_id"], snap["sample"])
+            counts[group] = counts.get(group, 0)+1
+            if (counts[group] > 2 and not candidate.get("history")
+                    and candidate.get("decision") == "needs review" and candidate["id"] not in transfers):
+                artifacts = store.artifacts(job_id)
+                break
         retained = {}
-        artifacts = store.artifacts(job_id)
         directories = Counter(Path(item["directory"]) for item in artifacts)
         for artifact in artifacts:
             snap = artifact["snapshot"]

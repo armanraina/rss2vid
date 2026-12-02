@@ -40,6 +40,33 @@ def choose(review, kind="draft"):
     return [item["id"] for item in review["items"] if item["kind"] == kind]
 
 
+def test_staleness_preparation_does_not_consume_the_filesystem_scan_budget(drafts,monkeypatch):
+    store,_,items=drafts
+    experiment=store.root/"known-experiment"
+    experiment.mkdir()
+    (experiment/"result.json").write_text("{}")
+    cleanup.register_experiments(store,["known-experiment"])
+    clock=[100.]
+    monkeypatch.setattr(cleanup.time,"monotonic",lambda:clock[0])
+    def expensive_staleness(_):
+        clock[0]+=7
+        return items
+    monkeypatch.setattr(store,"artifacts",expensive_staleness)
+    review=cleanup.preview(store)
+    assert len(choose(review))==2
+    assert len(choose(review,"experiment"))==1
+
+
+def test_retained_versions_need_no_expensive_current_render_plan(drafts,monkeypatch):
+    store,job,items=drafts
+    with store.connection() as db:
+        db.execute("DELETE FROM artifacts WHERE id NOT IN (?,?)",(items[0]["id"],items[1]["id"]))
+    def forbidden(_):
+        pytest.fail("The newest two versions are protected without constructing current render plans")
+    monkeypatch.setattr(store,"artifacts",forbidden)
+    assert not choose(cleanup.preview(store))
+
+
 def test_preview_is_read_only_and_preserves_current_newest_and_any_review(drafts):
     store,job,items = drafts
     items[-1]["history"] = [{"decision":"approved"}]
