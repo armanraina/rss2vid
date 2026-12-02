@@ -10,6 +10,7 @@ const ProductionSettings=lazy(()=>import("./ProductionSettings"));
 const ShowPeople=lazy(()=>import("./ShowPeople"));
 const ReelInbox=lazy(()=>import("./ReelInbox"));
 const GuestQueue=lazy(()=>import("./GuestQueue"));
+const StorageCleanup=lazy(()=>import("./StorageCleanup"));
 type PrivateSelection={channel:Channel;count:number;selection_key:string;
   eligible:{job_id:string;artifact_id:string;title:string;version:string}[];
   excluded:{job_id:string;reason:string}[]};
@@ -23,6 +24,7 @@ export default function LibraryApp(){
   const [library,setLibrary]=useState<Library>(),[loadError,setLoadError]=useState(""),[status,setStatus]=useState<Status>();
   const [statusError,setStatusError]=useState(""),[feed,setFeed]=useState(""),[tab,setTab]=useState("episodes");
   const [checkingStatus,setCheckingStatus]=useState(false),statusRequest=useRef(0);
+  const [cleanupOpen,setCleanupOpen]=useState(false);
   const measuringStorage=useRef(false);
   const [episode,setEpisode]=useState(initialEpisode),[filter,setFilter]=useState("all");
   const [selected,setSelected]=useState<string[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState("");
@@ -309,6 +311,10 @@ export default function LibraryApp(){
             {statusError||status?.error||status?.speaker_model_error}</p>}
           {checkingStatus&&<p role="status">Checking local setup...</p>}
           <button className="quiet" disabled={checkingStatus} onClick={()=>void readStatus(true)}>Check local setup</button>
+          <details onToggle={event=>setCleanupOpen(event.currentTarget.open)}>
+            <summary>Storage cleanup</summary>
+            {cleanupOpen&&<Suspense fallback={<p role="status">Opening cleanup...</p>}><StorageCleanup/></Suspense>}
+          </details>
         </details>
       </>}
     </main>

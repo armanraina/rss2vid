@@ -141,6 +141,8 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
     app.include_router(ad_router(store))
     from .host_routes import hosts_router
     app.include_router(hosts_router(store))
+    from .cleanup_routes import cleanup_router
+    app.include_router(cleanup_router(store))
 
     @app.middleware("http")
     async def boundary(request: Request, call_next):

@@ -35,6 +35,24 @@ Open an episode on its current actual preview. **Edit script** is closed initial
 and presents speaker paragraphs, not timing rows. **Episode adjustments** contains
 optional look/audio controls; **Rendered version history** keeps old files accessible.
 
+### Storage cleanup
+
+Open **Local setup and diagnostics → Storage cleanup → Review cleanup** when you
+want to free space. Nothing is scanned or removed on library startup. Select items,
+review their paths, and explicitly confirm before **Clean selected items**.
+Only superseded, unreviewed drafts and known temporary files older than seven days
+are offered; the newest two versions per output/sample class and the current exact
+version are retained. Any review history or transfer reference protects a video.
+Active episodes, original/imported recordings, camera footage, transcript baselines,
+resume checkpoints, edit history and backups are never cleanup candidates.
+
+Maintainer-registered experiment folders can be moved to a sibling
+`<data-folder>-archive` directory. They are never deleted or counted as freed space;
+unknown folders and linked/hard-linked entries remain untouched. Reviews expire
+after 15 minutes and all choices/file identities are checked again on confirmation.
+An interrupted move can be explicitly recovered, and an unfinished deletion stays
+visible with a retry action. Completed cleanup keeps an audit receipt.
+
 ### Transcript spellings
 
 The local transcriber automatically receives a bounded word list from the podcast's

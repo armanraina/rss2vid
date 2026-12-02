@@ -84,6 +84,37 @@ test("existing held episode auto-matches after capture, without Match or Listen,
   await expect(page.locator('.library-row[data-status="review"] .row-primary')).toHaveText(["Open review","Open review"]);
   assert.equal(guestQueueReads,0,"The initial library must not load a guest queue in the background");
   assert.equal(photoReads,0,"The initial library must not search for guest photos");
+  let cleanupReads=0,cleanupPosts=0;
+  const cleanupId="e".repeat(32),cleanupItem="f".repeat(64);
+  await page.route("**/api/cleanup",route=>{
+    cleanupReads++;
+    return route.fulfill({json:{id:cleanupId,expires:Date.now()/1000+900,pending:[],skipped:{},
+      items:[{id:cleanupItem,kind:"draft",path:"jobs\\synthetic\\outputs\\old",
+        episode:"Synthetic old draft",bytes:1024}]}});
+  });
+  await page.route(`**/api/cleanup/${cleanupId}`,route=>{
+    cleanupPosts++;
+    assert.deepEqual(route.request().postDataJSON(),{selected:[cleanupItem],confirmed:true});
+    return route.fulfill({json:{state:"complete",message:"Selected cleanup completed.",
+      freed_bytes:1024,archived:[]}});
+  });
+  await page.getByText("Local setup and diagnostics",{exact:true}).click();
+  await page.getByText("Storage cleanup",{exact:true}).click();
+  const cleanupPanel=page.getByRole("region",{name:"Storage cleanup",exact:true});
+  await expect(cleanupPanel.getByRole("button",{name:"Review cleanup",exact:true})).toBeVisible();
+  assert.equal(cleanupReads,0,"Opening diagnostics must not automatically scan for cleanup");
+  await cleanupPanel.getByRole("button",{name:"Review cleanup",exact:true}).click();
+  const cleanupAction=cleanupPanel.getByRole("button",{name:"Clean selected items",exact:true});
+  await expect(cleanupAction).toBeDisabled();
+  await cleanupPanel.getByRole("checkbox",{name:/Delete superseded draft/}).check();
+  await expect(cleanupAction).toBeDisabled();
+  assert.equal(cleanupPosts,0);
+  await cleanupPanel.getByRole("checkbox",{name:"I reviewed the selected cleanup and confirm it.",exact:true}).check();
+  await cleanupAction.click();
+  await expect(cleanupPanel.getByRole("status")).toContainText("Selected cleanup completed.");
+  assert.equal(cleanupReads,1);
+  assert.equal(cleanupPosts,1);
+  await page.getByText("Local setup and diagnostics",{exact:true}).click();
   await page.getByRole("button",{name:"Name guests",exact:true}).click();
   await expect(page.getByRole("heading",{name:"Christine Boyle",exact:true})).toBeVisible();
   await expect(page.getByRole("button",{name:"Name guest",exact:true})).toBeVisible();

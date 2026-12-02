@@ -13,6 +13,7 @@ config.ini
 samples/life_for_rent.mp3
 .venv/
 .rss2vid/
+.rss2vid-archive/
 youtube-client.json
 client_secret_*.json
 __pycache__/
