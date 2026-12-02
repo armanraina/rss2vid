@@ -290,6 +290,9 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
             preview_key = digest(snapshot(job,"episode",True))
         except ValueError:
             preview_key = None
+        if job.get("camera_positions"):
+            from .camera_positions import public
+            job["camera_positions"]=public(job["camera_positions"])
         return JSONResponse({**{key:value for key,value in job.items()
                               if key!="_assignment_history" and (not editor or key!="history")},
                 "state":episode_state(store,job),

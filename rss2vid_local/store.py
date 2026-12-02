@@ -71,6 +71,14 @@ class Store:
                     identity TEXT NOT NULL, info TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS camera_links(
                     job_id TEXT PRIMARY KEY, recording_id TEXT NOT NULL, alignment TEXT);
+                CREATE TABLE IF NOT EXISTS camera_position_runs(
+                    job_id TEXT NOT NULL,source_key TEXT NOT NULL,revision INTEGER NOT NULL,data TEXT NOT NULL,
+                    PRIMARY KEY(job_id,source_key));
+                CREATE TABLE IF NOT EXISTS camera_seating_templates(
+                    feed TEXT PRIMARY KEY,revision INTEGER NOT NULL,data TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS camera_seating_confirmations(
+                    feed TEXT NOT NULL,recording_id TEXT NOT NULL,data TEXT NOT NULL,
+                    PRIMARY KEY(feed,recording_id));
                 CREATE TABLE IF NOT EXISTS episode_audio_timelines(
                     job_id TEXT NOT NULL, source_hash TEXT NOT NULL, data TEXT NOT NULL,
                     PRIMARY KEY(job_id,source_hash));
@@ -196,6 +204,8 @@ class Store:
             recording = linked(db, job_id)
             if recording:
                 value["camera"] = describe(recording, value["source_hash"])
+                from .camera_positions import describe as positions
+                value["camera_positions"] = positions(db,value)
             return value
 
     def list(self) -> list[dict]:
@@ -227,7 +237,7 @@ class Store:
                 overrides["audio_mode"] = job["audio_mode"]
             job = {**job,"settings_overrides":overrides}
         stored = {key: value for key, value in job.items()
-                  if key not in ("audio_settings","settings_info","camera","camera_style","ad_review","source_issue")}
+                  if key not in ("audio_settings","settings_info","camera","camera_positions","camera_style","ad_review","source_issue")}
         with self.connection() as db:
             save_job(db, stored, expected_epoch=job.get("source_epoch", 0))
 
@@ -306,7 +316,9 @@ class Store:
     def enqueue_in(self, db, job_id: str, kind: str, inputs: dict) -> str:
         busy = db.execute("SELECT kind FROM tasks WHERE job_id=? "
                           "AND status IN ('queued','running')", (job_id,)).fetchall()
-        if any({kind,row["kind"]}!={"camera-align","transcript-refresh"} for row in busy):
+        if any(not (kind!=row["kind"] and {kind,row["kind"]}<=
+                    {"camera-align","camera-positions","transcript-refresh"} and
+                    "transcript-refresh" in {kind,row["kind"]}) for row in busy):
             raise Conflict("This job already has queued or running work")
         source = db.execute("SELECT coalesce(json_extract(data,'$.source_epoch'),0) FROM jobs WHERE id=?", (job_id,)).fetchone()
         if source:

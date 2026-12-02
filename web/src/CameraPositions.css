@@ -1,0 +1,9 @@
+.camera-positions fieldset {border:0;padding:0;min-width:0}
+.camera-positions fieldset>button {margin:.5rem .5rem .5rem 0}
+.camera-position-frame {position:relative;max-width:720px;margin:.75rem 0}
+.camera-position-frame img {display:block;width:100%;height:auto;border-radius:8px}
+.camera-position-frame .camera-position-box {position:absolute;min-width:0;min-height:0;padding:0;
+  border:2px solid #fff;background:transparent;border-radius:8px;box-shadow:0 0 0 1px #101d27}
+.camera-position-frame .camera-position-box[aria-pressed=true] {border-width:4px}
+.camera-position-box span {position:absolute;top:100%;left:0;max-width:180px;white-space:nowrap;
+  background:#101d27;color:#fff;padding:3px 6px;border-radius:4px;font-size:.8rem}

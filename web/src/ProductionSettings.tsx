@@ -1,4 +1,4 @@
-import {lazy,Suspense,useEffect,useState} from "react";
+import {lazy,Suspense,useEffect,useRef,useState} from "react";
 import {api,Job,post} from "./types";
 import {Channel,errorText,Production,ProductionValue} from "./libraryTypes";
 import NumberingSettings from "./NumberingSettings";
@@ -7,6 +7,7 @@ import CoverColors from "./CoverColors";
 
 const BatchPanel=lazy(()=>import("./BatchPanel"));
 const TranscriptionWords=lazy(()=>import("./TranscriptionWords"));
+const CameraPositions=lazy(()=>import("./CameraPositions"));
 const fields:{key:string;label:string;options?:[string,string][];type?:string}[]=[
   {key:"preset",label:"Video look",options:[["studio_ring","Studio Ring"],["margin_notes","Margin Notes"],["classic","Classic waveform"]]},
   {key:"background",label:"Background",type:"color"},{key:"accent",label:"Accent",type:"color"},
@@ -26,13 +27,20 @@ const cameraFields:typeof fields=[
 const sourceLabel:Record<string,string>={app:"App default",show:"Podcast exception",episode:"Episode override",
   saved_episode:"Previously saved episode choice"};
 
-export default function ProductionSettings({feed,scope="show",job,beforeSave,onChange,disabled=false,onSavingChange}:{
+export default function ProductionSettings({feed,scope="show",job,beforeSave,onChange,disabled=false,onSavingChange,cameraStyleRequest=0}:{
   feed:string;scope?:"app"|"show"|"episode";job?:Job;beforeSave?:()=>Promise<unknown>;onChange?:()=>Promise<void>;
   disabled?:boolean;onSavingChange?:(saving:boolean)=>void;
+  cameraStyleRequest?:number;
 }) {
   const [settings,setSettings]=useState<Production>(),[error,setError]=useState(""),[busy,setBusy]=useState(false);
   const [account,setAccount]=useState<{channel:Channel|null;message:string}>(),[accountChecked,setAccountChecked]=useState(false);
   const [policy,setPolicy]=useState(false);
+  const cameraStyle=useRef<HTMLDetailsElement>(null);
+  useEffect(()=>{
+    if(cameraStyleRequest&&cameraStyle.current){
+      cameraStyle.current.open=true;cameraStyle.current.scrollIntoView({block:"start"});
+    }
+  },[cameraStyleRequest,!!settings]);
   const query=`scope=${scope}&feed=${encodeURIComponent(feed)}${job?`&job_id=${job.id}`:""}`;
   async function load(){setSettings(await api<Production>(`/library/settings?${query}`));setError("");}
   useEffect(()=>{let active=true;setSettings(undefined);setError("");
@@ -82,8 +90,10 @@ export default function ProductionSettings({feed,scope="show",job,beforeSave,onC
     {!settings ? <button className="quiet" onClick={()=>void load().catch(error=>setError(errorText(error)))}>Retry settings</button>:
       <fieldset disabled={busy||disabled} className="settings-fields">
         {(scope==="episode"?episodeFields:fields).map(field=>settingRow(field,settings))}
-        <details><summary>Camera style</summary>
+        <details ref={cameraStyle}><summary>Camera style</summary>
           {cameraFields.map(field=>settingRow(field,settings))}
+          {scope==="episode"&&job&&<Suspense fallback={null}><CameraPositions job={job}
+            disabled={busy||disabled} beforeSave={beforeSave} onChange={onChange}/></Suspense>}
         </details>
       </fieldset>}
     {scope==="episode"&&job&&settings&&<CoverColors jobId={job.id} background={String(settings.values.background)}

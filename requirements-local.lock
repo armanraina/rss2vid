@@ -25,6 +25,7 @@ lemminflect==0.2.3
 microsoft-copilot-sdk==2.0.2
 numpy==2.4.6
 onnxruntime==1.32.0
+opencv-python-headless==4.14.0.94
 opentelemetry-api==1.45.2
 packaging==26.3
 pillow==12.3.0

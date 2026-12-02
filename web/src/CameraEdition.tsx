@@ -14,6 +14,7 @@ export type CameraTask={id:string;label:string;recordingId:string};
 type Action=(work:()=>Promise<void>)=>Promise<void>;
 type Props={job:Job;rows:LibraryEpisode[];busy:boolean;outdated:boolean;destination:Destination|null;action:Action;
   flush:()=>Promise<Job|undefined>;refresh:()=>Promise<void>;onAttached:(id:string)=>void;onPrepare:()=>void;
+  onPlaceNames:()=>void;
   task:CameraTask|null;setTask:(task:CameraTask|null)=>void};
 
 function CameraReview({job,alignment,busy,outdated,destination,action,flush,refresh,render}:{
@@ -95,7 +96,7 @@ function CameraReview({job,alignment,busy,outdated,destination,action,flush,refr
   </section>;
 }
 
-export default function CameraEdition({job,rows,busy,outdated,destination,action,flush,refresh,onAttached,onPrepare,task,setTask}:Props){
+export default function CameraEdition({job,rows,busy,outdated,destination,action,flush,refresh,onAttached,onPrepare,onPlaceNames,task,setTask}:Props){
   const [status,setStatus]=useState<CameraStatus>(),[error,setError]=useState(""),[version,reload]=useState(0);
   const path=`/library/jobs/${job.id}/camera`;
   const active=job.tasks?.find(t=>t.status==="queued"||t.status==="running");
@@ -158,6 +159,12 @@ export default function CameraEdition({job,rows,busy,outdated,destination,action
       <button className="quiet" onClick={onPrepare}>Open full episode preparation</button></div>:
       <><CameraSync key={recording.id} jobId={job.id} local={!!job.local_audio} recording={recording} duration={job.duration_us} disabled={alignDisabled}
           align={hint=>queue("Camera sync",()=>post(`${path}/align`,{recording_id:recording.id,...(hint!==undefined?{hint_us:hint}:{})}))}/>
+        {status.alignment&&<div className="toolbar">
+          <button className="quiet" disabled={busy||outdated} onClick={onPlaceNames}>
+            {job.camera_positions?.state==="ready"?"Edit speaker placement":"Place speaker names"}
+          </button>
+          {job.camera_positions?.origin==="automatic"&&<small>Placed from short speaking samples</small>}
+        </div>}
         {status.alignment?<CameraReview key={JSON.stringify([recording.id,status.alignment])}
           job={job} alignment={status.alignment} busy={disabled} outdated={outdated} destination={destination} action={action}
           flush={flush} refresh={refresh} render={(sample,start)=>queue(sample?"Camera preview":"Full camera render",async()=>{

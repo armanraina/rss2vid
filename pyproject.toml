@@ -13,7 +13,7 @@ dependencies = [
   "faster-whisper>=1.1,<2", "Pillow>=11,<13", "psutil>=6,<8",
   "huggingface-hub>=0.28,<2", "python-multipart>=0.0.20,<1",
   "sherpa-onnx==2.0.2", "httpx>=0.28,<1", "numpy>=1.26,<3",
-  "microsoft-copilot-sdk==2.0.2"
+  "microsoft-copilot-sdk==2.0.2", "opencv-python-headless>=4.13,<5"
 ]
 
 [project.optional-dependencies]

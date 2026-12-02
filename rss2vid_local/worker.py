@@ -104,6 +104,9 @@ def _run_task(root: Path, task_id: str):
         elif task["kind"] == "camera-align":
             from .camera import measure
             measure(store, job, inputs, progress)
+        elif task["kind"] == "camera-positions":
+            from .camera_position_analysis import analyze
+            analyze(store,job,inputs,progress)
         elif task["kind"] == "render":
             render(store, job, inputs["snapshot"], progress)
             if inputs.get("auto_preview"):
@@ -159,6 +162,7 @@ def _work_loop(root: Path, parent_pid: int | None, drain: bool = False):
                 store.add_artifact(job_id, data["snapshot"], manifest.parent, hashes)
     last_host_followup = 0
     last_transcript_refresh = 0
+    last_camera_positions = 0
     last_was_transcript_refresh = True
     running = {}
     try:
@@ -190,6 +194,10 @@ def _work_loop(root: Path, parent_pid: int | None, drain: bool = False):
             for name in (("background",) if drain else LANES):
                 if name in running:
                     continue
+                if name=="interactive" and time.monotonic()-last_camera_positions>=30:
+                    from .camera_position_analysis import reconcile as reconcile_positions
+                    reconcile_positions(store)
+                    last_camera_positions=time.monotonic()
                 if name=="background" and not drain:
                     from .workflow import reconcile_previews
                     from .voice_matching import reconcile_host_captures

@@ -8,6 +8,7 @@ STAGES = {"models":"Preparing speech models","download":"Downloading audio","tra
           "render":"Rendering video","workflow":"Preparing episode","batch_render":"Preparing episode",
           "voice-reference":"Saving host voices","voice-match":"Matching voices",
           "transcript-refresh":"Refreshing transcript","camera-align":"Aligning camera",
+          "camera-positions":"Placing camera names",
           "youtube-upload":"Uploading privately","batch_private":"Uploading privately"}
 
 

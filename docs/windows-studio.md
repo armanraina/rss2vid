@@ -84,7 +84,7 @@ Maintainers can opt an existing library into the preserving refresh by saving
 ```
 
 The worker refreshes one episode at a time, between background/batch jobs, using
-two CPU threads. Camera alignment and short explicit voice requests have their own
+two CPU threads. Camera alignment, sampled name placement and short explicit voice requests have their own
 single interactive slot, so a long refresh cannot hold them up. Camera alignment can
 also run while that same episode refreshes; replacing its recording or rendering
 still waits. Queue positions count work in the same slot.
@@ -323,6 +323,23 @@ pending episode work or resolve a pending upload before switching.
    music or changing runtime. Audio uses the existing **Audio cleanup** setting.
    Style changes affect new camera renders only; saved versions and waveform
    choices remain unchanged.
+   **Place speaker names** opens **Episode adjustments → Camera style → Who is where**.
+   Confirm the detected boxes once; add or move a missed box when hats/profile views
+   prevent detection. Names appear beside the person on first speech and after
+   three quiet minutes, fading rather than blinking on every turn. Seating is
+   remembered per podcast and remains correctable per episode.
+   Local analysis uses at most twelve short windows / one minute total, never an
+   episode-long identity scan. It uses packaged anonymous frontal/profile detection,
+   geometric tracking and mouth-motion/audio timing, not face/photo matching.
+   After three different recordings have genuine human confirmations, only
+   high-confidence timing associations apply automatically; they never count as
+   extra confirmations. A manual placement can carry into a nearby sample only
+   through verified geometric tracking within 30 seconds. A label fades out early
+   if that track is lost, rather than jumping to another person. Near ties,
+   observed cuts/crossings, unsupported ranges and later windows without fresh
+   speaking evidence use the corner label instead.
+   Source/sync or speaker changes invalidate stale analysis; saved video files stay
+   immutable. Position analysis never runs in library/editor polling.
 5. Watch that exact camera final, check the review box, and select **Approve and
    upload privately** after checking its title, description and audience. Confirm
    the exact destination and bytes in the Windows prompt. To keep it on this PC,

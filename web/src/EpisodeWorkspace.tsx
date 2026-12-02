@@ -27,6 +27,7 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",open
   const [rights,setRights]=useState(false),[models,setModels]=useState(false),[destination,setDestination]=useState<Destination|null>(null);
   const [download,setDownload]=useState("");
   const [cameraTask,setCameraTask]=useState<CameraTask|null>(null);
+  const [cameraStyleRequest,setCameraStyleRequest]=useState(0);
   const editor=useJobEditor(setError),job=editor.job;
   const audio=useRef<HTMLAudioElement>(null),auditionEnd=useRef(0);
   const live=useRef(true);
@@ -70,7 +71,7 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",open
   });},[output,clipId,job?.id]);
   const active=job?.tasks?.find(task=>["queued","running"].includes(task.status));
   const progress=job?taskState(job):undefined;
-  const editable=!active||["render","voice-reference","voice-match","transcript-refresh"].includes(active.kind)||
+  const editable=!active||["render","voice-reference","voice-match","transcript-refresh","camera-positions"].includes(active.kind)||
     active.kind==="workflow"&&["preview","ready","held"].includes(job?.workflow?.phase||"");
   const final=job?.artifacts?.find(artifact=>artifact.snapshot.output_id==="episode"&&!artifact.sample&&!artifact.stale);
   const readiness=job?.speaker_readiness;
@@ -156,6 +157,7 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",open
       action={action} receive={editor.receive}/>}
     {output==="camera"?<Suspense fallback={<p role="status">Opening camera edition…</p>}>
       <CameraEdition key={job.source_hash} job={job} rows={rows} busy={busy} outdated={editor.dirty||editor.saving||editor.failed} destination={destination}
+        onPlaceNames={()=>{chooseOutput("episode");setAdjust(true);setCameraStyleRequest(value=>value+1);}}
         action={action} flush={editor.flush} refresh={refresh} task={cameraTask} setTask={setCameraTask}
         onPrepare={()=>chooseOutput("episode")} onAttached={next=>{
           if(next===id)void refresh().catch(error=>setError(errorText(error)));else onOpenCamera(next);
@@ -262,7 +264,7 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",open
         onChange={event=>editor.change({title:event.target.value})}/></label>
       <Suspense fallback={<p>Loading adjustments...</p>}>
         <ProductionSettings scope="episode" feed={job.episode.feed} job={job} beforeSave={editor.flush} onChange={refresh}
-          disabled={busy} onSavingChange={setSettingsSaving}/>
+          disabled={busy} onSavingChange={setSettingsSaving} cameraStyleRequest={cameraStyleRequest}/>
         <SpeakerCorrections key={job.source_hash} job={job} disabled={!editable||busy} change={editor.change}
           flush={editor.flush} receive={editor.receive} action={action}/>
       </Suspense></div>}

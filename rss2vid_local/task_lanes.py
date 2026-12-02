@@ -7,7 +7,7 @@ RESUMABLE = ("workflow","transcribe","transcript-refresh","diarize","render")
 
 
 def lane(kind, inputs):
-    if kind == "camera-align":
+    if kind in ("camera-align","camera-positions"):
         return "interactive"
     if kind not in ("voice-match","voice-reference"):
         return "background"

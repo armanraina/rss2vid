@@ -2,7 +2,7 @@ import tempfile
 from pathlib import Path
 
 from fastapi import APIRouter, Request
-from fastapi.responses import Response
+from fastapi.responses import Response,FileResponse
 from pydantic import Field
 
 from . import camera
@@ -31,6 +31,21 @@ class Align(Recording):
 class Check(Recording):
     rss_us: int = Field(ge=0, strict=True)
     camera_us: int = Field(ge=0, strict=True)
+
+
+class PositionRequest(Contract):
+    revision:int=Field(ge=0,strict=True)
+    source_key:str=Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class PositionBox(Contract):
+    id:str=Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")
+    rect:list[float]=Field(min_length=4,max_length=4)
+
+
+class Positions(PositionRequest):
+    assignments:dict[str,str]=Field(max_length=8)
+    tracks:list[PositionBox]|None=Field(default=None,max_length=8)
 
 
 def camera_router(store):
@@ -93,5 +108,32 @@ def camera_router(store):
                      "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k",
                      "-movflags", "+faststart", str(movie)], timeout=45, guard_path=Path(temp))
             return Response(movie.read_bytes(), media_type="video/mp4")
+
+    @router.post("/jobs/{job_id}/camera/positions/analyze")
+    def positions_analyze(job_id:str,payload:PositionRequest):
+        from .camera_position_analysis import voice_key
+        job=store.get(job_id)
+        state=job.get("camera_positions",{})
+        if state.get("source_key")!=payload.source_key or state["revision"]!=payload.revision:
+            raise Conflict("Camera source or positions changed; reload before finding positions.")
+        return {"task_id":store.enqueue(job_id,"camera-positions",{**payload.model_dump(),"voice_key":voice_key(job)})}
+
+    @router.post("/jobs/{job_id}/camera/positions")
+    def positions_save(job_id:str,payload:Positions):
+        from .camera_positions import public,save
+        return public(save(store,job_id,revision=payload.revision,source_key=payload.source_key,
+                    assignments=payload.assignments,
+                    tracks=[t.model_dump() for t in payload.tracks] if payload.tracks is not None else None))
+
+    @router.get("/jobs/{job_id}/camera/positions/frame")
+    def positions_frame(job_id:str):
+        state=store.get(job_id).get("camera_positions",{})
+        key=state.get("source_key")
+        if not key or not state.get("frame") or state["frame"]["name"]!=f"camera-position-{key}.png":
+            raise ValueError("Find the camera positions before opening their frame.")
+        path=store.job_dir(job_id)/state["frame"]["name"]
+        if not path.is_file():
+            raise ValueError("The camera position frame is missing; find positions again.")
+        return FileResponse(path,media_type="image/png",headers={"Cache-Control":"no-store"})
 
     return router

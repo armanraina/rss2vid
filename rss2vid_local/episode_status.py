@@ -30,7 +30,8 @@ def track_tables(db):
               "show_profiles":None, "production_settings":None, "show_audio":None,
               "episode_catalog":None, "feed_catalog":None, "library_feeds":None,
               "show_destinations":None, "voice_references":None, "voice_queries":"job_id",
-              "youtube_transfers":None}
+              "youtube_transfers":None,"camera_position_runs":"job_id",
+              "camera_seating_templates":None,"camera_seating_confirmations":None}
     for table, job_key in tables.items():
         if table not in existing:
             continue

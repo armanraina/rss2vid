@@ -64,7 +64,15 @@ export interface Artifact {
   photo_credit_text?:string;
 }
 export type AudioMode = "original"|"light";
+export interface CameraPositionState {
+  state:"unavailable"|"unmeasured"|"review"|"ready";revision:number;source_key?:string;
+  origin?:"unconfirmed"|"manual"|"automatic";reason?:string;tracking_pending?:boolean;
+  confirmed_samples?:number;people?:Record<string,string>;
+  tracks?:{id:string;rect:number[]}[];assignments?:Record<string,string>;suggestions?:Record<string,string>;
+  frame?:{name:string;width:number;height:number;time_us:number};
+}
 export interface Job {
+  camera_positions?:CameraPositionState;
   state?:EpisodeState;
   id: string; title: string; revision: number; transcript_revision: number;
   language: string; stage: string; source: string; source_hash?:string; duration_us: number;
