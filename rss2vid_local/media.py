@@ -358,12 +358,17 @@ def render(store, job: dict, snap: dict, progress) -> dict:
         args += ["-ss", f"{max(0, begin * rate + camera['offset_us']) / 1e6:.6f}",
                  "-t", f"{(end - begin) * rate / 1e6:.6f}",
                  "-protocol_whitelist", "file", "-format_whitelist", "mov", "-threads", "2", "-i", str(recording)]
-        header = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-        draw = ImageDraw.Draw(header)
-        font = ImageFont.truetype(str(FONT), round(28 * width / 1920))
-        at = (round(width * .90), round(height * .055))
-        draw.text(at, snap["episode_header"], font=font, anchor="ra", fill="white",
-                  stroke_width=max(1, round(width / 960)), stroke_fill="black")
+        if "camera_style" in snap:
+            from .camera_branding import plate as camera_plate, write_overlay
+            header = camera_plate(snap, width, height, logo)
+            write_overlay(temp / "camera-overlay.ass", snap, width, height)
+        else:
+            header = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+            draw = ImageDraw.Draw(header)
+            font = ImageFont.truetype(str(FONT), round(28 * width / 1920))
+            at = (round(width * .90), round(height * .055))
+            draw.text(at, snap["episode_header"], font=font, anchor="ra", fill="white",
+                      stroke_width=max(1, round(width / 960)), stroke_fill="black")
         header.save(temp / "camera-header.png")
         args += ["-i", "camera-header.png"]
         filters += (f";[{index}:v:0]setpts=PTS/{rate:.9f},fps=30:start_time=0,{camera_fit(width, height)},"
@@ -371,6 +376,8 @@ def render(store, job: dict, snap: dict, progress) -> dict:
                     f"[fit][{index+1}:v]overlay=eof_action=repeat,setpts=PTS+{delay}/TB")
         if cues:
             filters += ",subtitles=captions.srt:fontsdir=fonts:force_style='Fontname=Noto Sans,Fontsize=16'"
+        if "camera_style" in snap:
+            filters += ",subtitles=camera-overlay.ass:fontsdir=fonts"
         visible = "+".join(f"gte(t,{(a-snap['start_us'])/1e6})*lt(t,{(b-snap['start_us'])/1e6})" for a,b in coverage)
         filters += f"[footage];[vout][footage]overlay=eof_action=pass:repeatlast=0:enable='{visible}'[cameraout]"
         args += ["-map_metadata", "-1", "-map_chapters", "-1"]
@@ -417,7 +424,7 @@ def render(store, job: dict, snap: dict, progress) -> dict:
     command(["ffmpeg", "-v", "error", "-i", str(temp / "video.mp4"), "-frames:v", "1",
              "-y", str(temp / "preview.png")])
     for name in ("plate.png", "accent.png", "progress.png", "render-progress", "ffmpeg.log", "wave.mkv",
-                 "render-audio.wav", "camera-header.png"):
+                 "render-audio.wav", "camera-header.png", "camera-overlay.ass"):
         (temp / name).unlink(missing_ok=True)
     shutil.rmtree(font_dir)
     hashes = {p.name: file_hash(p) for p in temp.iterdir() if p.is_file()}

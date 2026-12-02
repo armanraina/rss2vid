@@ -229,6 +229,22 @@ test("existing held episode auto-matches after capture, without Match or Listen,
   await page.getByRole("checkbox",{name:/I agree to this privacy notice/}).check();
   await expect(connect).toBeEnabled();
   assert.equal(mutations.filter(path=>path==="/api/youtube/connect").length,0);
+  async function cameraSettings() {
+    await page.goto(origin);
+    await page.getByRole("button",{name:"App defaults",exact:true}).click();
+    await expect(page.getByRole("checkbox",{name:"Show logo",exact:true})).not.toBeVisible();
+    await page.getByText("Camera style",{exact:true}).click();
+  }
+  await cameraSettings();
+  await expect(page.getByRole("checkbox",{name:"Show logo",exact:true})).toBeChecked();
+  await page.getByRole("checkbox",{name:"Show logo",exact:true}).click();
+  await expect(page.getByRole("checkbox",{name:"Show logo",exact:true})).not.toBeChecked();
+  await page.reload();
+  await cameraSettings();
+  await expect(page.getByRole("checkbox",{name:"Show logo",exact:true})).not.toBeChecked();
+  await expect(page.getByRole("checkbox",{name:"Confirmed speaker names",exact:true})).toBeChecked();
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+  assert.deepEqual(errors,[]);
   await writeFile(resolve(folder,"result.json"),JSON.stringify({capture_followup:capture.tasks[0].kind,
     hosts_matched:metadata.hosts.map(host=>host.name),reload_persisted:true,unknown_abstained:true,
     manual_matching_posts:0,idle_duplicate_tasks:0,synthetic:true},null,2));

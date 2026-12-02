@@ -4,12 +4,13 @@ import json
 from .audio import show_key
 from .models import Brand, Visual
 from .store import Conflict
+from .camera_branding import DEFAULTS as CAMERA_DEFAULTS
 
 
 DEFAULTS = {"preset":"studio_ring","background":"#101d27","accent":"#83e6c2",
             "caption_size":"standard","effect":"soft_rim","waveform":True,
-            "audio_mode":"original","icon_mode":"auto"}
-VISUAL_FIELDS = set(DEFAULTS)-{"audio_mode","icon_mode"}
+            "audio_mode":"original","icon_mode":"auto", **CAMERA_DEFAULTS}
+VISUAL_FIELDS = set(DEFAULTS)-{"audio_mode","icon_mode"}-set(CAMERA_DEFAULTS)
 
 
 def _record(db, scope, key):
@@ -64,7 +65,8 @@ def resolve_job(db, job):
         if values["icon_mode"]=="none" or values["icon_mode"]=="auto" and previous_icon=="custom":
             job["brand"] = {**job["brand"],"logo":""}
         job["audio_mode"] = overrides.get("audio_mode","inherit")
-    return {**job,"settings_info":state}
+    return {**job,"settings_info":state,
+            "camera_style":{key:state["values"][key] for key in CAMERA_DEFAULTS}}
 
 
 def capture_changes(db, job, changes):
@@ -118,8 +120,8 @@ def save_settings(store, scope, feed, revision, values, job_id=None):
     for key,value in values.items():
         if value is None:
             continue
-        if key=="waveform" and type(value) is not bool:
-            raise ValueError("Choose whether the waveform is enabled")
+        if key in {"waveform", *CAMERA_DEFAULTS} and type(value) is not bool:
+            raise ValueError(f"Choose whether the {key.replace('_', ' ')} is enabled")
         if key=="audio_mode" and value not in ("original","light"):
             raise ValueError("Choose original or light audio")
         if key=="icon_mode" and value not in ("auto","none"):

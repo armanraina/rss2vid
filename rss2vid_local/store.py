@@ -204,7 +204,8 @@ class Store:
             if job.get("audio_mode","inherit")!="inherit":
                 overrides["audio_mode"] = job["audio_mode"]
             job = {**job,"settings_overrides":overrides}
-        stored = {key: value for key, value in job.items() if key not in ("audio_settings","settings_info","camera","source_issue")}
+        stored = {key: value for key, value in job.items()
+                  if key not in ("audio_settings","settings_info","camera","camera_style","source_issue")}
         with self.connection() as db:
             if not db.execute("UPDATE jobs SET data=? WHERE id=? AND coalesce(json_extract(data,'$.source_epoch'),0)=?",
                               (json.dumps(stored), job["id"], job.get("source_epoch", 0))).rowcount:

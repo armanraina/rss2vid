@@ -106,6 +106,9 @@ def snapshot(job: dict, output_id: str, sample: bool, sample_start_us: int | Non
                             "offset_us": sync["offset_us"], "spans": covered,
                             "rate_ppm": sync.get("rate_ppm", 0)}
         result["profile"] += "-verified-camera-v1"
+        from .camera_branding import content
+        result["camera_style"] = content(job, start, end, sync)
+        result["profile"] += "-camera-brand-v1"
     from .audio import LIGHT_PROFILE, effective_mode
     if effective_mode(job) == "light":
         result["audio"] = {"mode": "light", "profile": LIGHT_PROFILE}

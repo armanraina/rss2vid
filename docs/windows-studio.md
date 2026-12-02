@@ -211,6 +211,14 @@ pending episode work or resolve a pending upload before switching.
    uncovered passages use the episode's regular visuals. Camera-only preroll
    and postroll are omitted. The landscape file respects the recorded
    orientation and uses Studio's normal 30 fps output.
+   In **Podcast settings → Camera style**, choose the logo, confirmed-speaker
+   name labels, brief opening/closing titles and accent frame. These default
+   to on, using the podcast icon and saved colours; **Episode adjustments**
+   can override or reset each choice. Names follow confirmed voice timing,
+   not face recognition. Titles overlay the existing picture without adding
+   music or changing runtime. Audio uses the existing **Audio cleanup** setting.
+   Style changes affect new camera renders only; saved versions and waveform
+   choices remain unchanged.
 5. Watch and approve that exact camera final to export it or manually confirm
    a YouTube upload. These reviews are separate from **Full episode** (waveform)
    and **Reels**. Batch preparation and scheduled private delivery do **not**

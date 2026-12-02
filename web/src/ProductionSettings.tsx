@@ -16,6 +16,12 @@ const fields:{key:string;label:string;options?:[string,string][];type?:string}[]
   {key:"icon_mode",label:"Podcast icon",options:[["auto","Use RSS icon automatically"],["none","No icon"]]},
 ];
 const episodeFields=fields.map(field=>field.key==="audio_mode"?{...field,label:"Audio cleanup"}:field);
+const cameraFields:typeof fields=[
+  {key:"camera_logo",label:"Show logo",type:"checkbox"},
+  {key:"camera_names",label:"Confirmed speaker names",type:"checkbox"},
+  {key:"camera_titles",label:"Opening and closing titles",type:"checkbox"},
+  {key:"camera_frame",label:"Accent frame",type:"checkbox"},
+];
 const sourceLabel:Record<string,string>={app:"App default",show:"Podcast exception",episode:"Episode override",
   saved_episode:"Previously saved episode choice"};
 
@@ -49,6 +55,22 @@ export default function ProductionSettings({feed,scope="show",job,beforeSave,onC
     } catch(error){setError(errorText(error));}
     finally{setBusy(false);onSavingChange?.(false);}
   }
+  function settingRow(field:typeof fields[number],state:Production) {
+    return <div className="setting-row" key={field.key}>
+      <label>{field.label}{field.options?<select aria-label={field.label} value={String(state.values[field.key])}
+        onChange={event=>void save({[field.key]:event.target.value})}>
+        {field.key==="icon_mode"&&state.values[field.key]==="custom"&&<option value="custom">Saved custom icon</option>}
+        {field.options.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select>:
+        <input type={field.type} aria-label={field.label}
+          {...(field.type==="checkbox"?{checked:!!state.values[field.key]}:{value:String(state.values[field.key])})}
+          onChange={event=>void save({[field.key]:field.type==="checkbox"?event.target.checked:event.target.value})}/>}</label>
+      <small>{sourceLabel[state.sources[field.key]]||"App default"}</small>
+      {scope!=="app"&&["show","episode","saved_episode"].includes(state.sources[field.key])&&
+        (scope==="episode"||state.sources[field.key]==="show")&&
+        <button className="quiet" onClick={()=>void save({[field.key]:null})}>
+          Reset {field.label.toLowerCase()} to {scope==="show"?"app":"podcast"}</button>}
+    </div>;
+  }
   return <section className="settings-content" aria-label={`${scope} production settings`}>
     <h2>{scope==="app"?"App defaults":scope==="show"?"Podcast settings":"Episode adjustments"}</h2>
     <p className="muted">{scope==="episode"?"Only this episode changes. Previously saved choices stay explicit until you reset them.":
@@ -58,20 +80,10 @@ export default function ProductionSettings({feed,scope="show",job,beforeSave,onC
       onClick={()=>void load().catch(error=>setError(errorText(error)))}>Reload saved settings</button></div>}
     {!settings ? <button className="quiet" onClick={()=>void load().catch(error=>setError(errorText(error)))}>Retry settings</button>:
       <fieldset disabled={busy||disabled} className="settings-fields">
-        {(scope==="episode"?episodeFields:fields).map(field=><div className="setting-row" key={field.key}>
-          <label>{field.label}{field.options?<select aria-label={field.label} value={String(settings.values[field.key])}
-            onChange={event=>void save({[field.key]:event.target.value})}>
-            {field.key==="icon_mode"&&settings.values[field.key]==="custom"&&<option value="custom">Saved custom icon</option>}
-            {field.options.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select>:
-            <input type={field.type} aria-label={field.label}
-              {...(field.type==="checkbox"?{checked:!!settings.values[field.key]}:{value:String(settings.values[field.key])})}
-              onChange={event=>void save({[field.key]:field.type==="checkbox"?event.target.checked:event.target.value})}/>}</label>
-          <small>{sourceLabel[settings.sources[field.key]]||"App default"}</small>
-          {scope!=="app"&&["show","episode","saved_episode"].includes(settings.sources[field.key])&&
-            (scope==="episode"||settings.sources[field.key]==="show")&&
-            <button className="quiet" onClick={()=>void save({[field.key]:null})}>
-              Reset {field.label.toLowerCase()} to {scope==="show"?"app":"podcast"}</button>}
-        </div>)}
+        {(scope==="episode"?episodeFields:fields).map(field=>settingRow(field,settings))}
+        <details><summary>Camera style</summary>
+          {cameraFields.map(field=>settingRow(field,settings))}
+        </details>
       </fieldset>}
     {scope==="episode"&&job&&settings&&<CoverColors jobId={job.id} background={String(settings.values.background)}
       accent={String(settings.values.accent)} disabled={busy||disabled} choose={accent=>void save({accent})}/>}
