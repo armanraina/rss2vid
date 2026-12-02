@@ -190,6 +190,8 @@ test("existing held episode auto-matches after capture, without Match or Listen,
   await expect(page.getByRole("textbox",{name:"Person name for Speaker 4",exact:true})).toBeVisible();
   await expect(page.getByText("1 review item remaining. Several items can belong to the same person.",{exact:true})).toBeVisible();
   const paragraph=reelJob.cues[0];
+  reelJob.tasks=[{id:"e".repeat(32),kind:"transcript-refresh",status:"running",progress:.2,
+    message:"Refreshing draft spellings"}];
   paragraph.text="These ridings decide the provincial election.";
   reelJob.transcript_corrections=[{id:"f".repeat(32),cue_id:paragraph.id,status:"applied",
     before:"These writings decide the provincial election.",after:paragraph.text,

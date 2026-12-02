@@ -66,7 +66,7 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",open
     document.getElementById(`reel-${clipId}`)?.scrollIntoView({block:"start"});
   });},[output,clipId,job?.id]);
   const active=job?.tasks?.find(task=>["queued","running"].includes(task.status));
-  const editable=!active||["render","voice-reference","voice-match"].includes(active.kind)||
+  const editable=!active||["render","voice-reference","voice-match","transcript-refresh"].includes(active.kind)||
     active.kind==="workflow"&&["preview","ready","held"].includes(job?.workflow?.phase||"");
   const final=job?.artifacts?.find(artifact=>artifact.snapshot.output_id==="episode"&&!artifact.sample&&!artifact.stale);
   const readiness=job?.speaker_readiness;
