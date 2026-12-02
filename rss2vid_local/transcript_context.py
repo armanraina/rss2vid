@@ -43,9 +43,10 @@ def metadata_text(job):
 
 
 def vocabulary(job, profile):
+    names = list(show_hosts(job))
     people = [p for p in profile.get("people", []) if p.get("rights_confirmed")]
     hosts = [p["name"] for p in people if p.get("recurring_host")]
-    names = hosts or [p["name"] for p in people]
+    names += hosts or [p["name"] for p in people]
     names += [p["name"] for p in job.get("speakers", []) if p.get("confirmed") and p.get("name")]
     other_people = [p["name"] for p in people if p["name"] not in names] if hosts else []
     text = metadata_text(job)
@@ -72,6 +73,12 @@ def vocabulary(job, profile):
         if len(terms) >= 48:
             break
     return ", ".join(terms)
+
+
+def show_hosts(job):
+    from .audio import SHOW_FEED, show_key
+    feed = job.get("episode", {}).get("feed")
+    return ("Arman", "Akhil") if feed and show_key(feed) == show_key(SHOW_FEED) else ()
 
 
 def fit_vocabulary(hints, encode, max_tokens=64):
@@ -128,6 +135,8 @@ def spelling_change(before, after, known=(), *, context=""):
     from .indigenous_vocabulary import LANGUAGE, language_change
     if LANGUAGE in after or LANGUAGE in before:
         return language_change(before, after, context)
+    if before.casefold() == "armand" and after == "Arman" and after in known:
+        return True
     if not WORD.fullmatch(before) or not WORD.fullmatch(after):
         return False
     if before.casefold() in STOP or after.casefold() in STOP or min(len(before), len(after)) < 3:
@@ -170,7 +179,17 @@ def correct_local(job, segments, *, eligible, known=()):
     value, rejected = correct(job, local_candidates(job, segments), eligible=eligible,
                               known=known, source="Local transcription")
     value, held = correct(value, proposals(value), eligible=eligible, known=known, source="Local vocabulary")
-    return value, rejected+held
+    value, host_held = correct_hosts(value, eligible=eligible)
+    return value, rejected+held+host_held
+
+
+def correct_hosts(job, *, eligible):
+    proposals = [{"cue_id":cue["id"], "before":match.group(), "after":"Arman", "confidence":1}
+                 for cue in job.get("cues", []) for match in
+                 {m.group():m for m in re.finditer(r"\bArmand\b",cue["text"],re.I)}.values()
+                 if show_hosts(job)]
+    return correct(job, proposals, eligible=eligible, known=set(show_hosts(job)),
+                   source="Local host vocabulary")
 
 
 def correct(job, proposals, *, eligible, source, known=()):
@@ -186,13 +205,15 @@ def correct(job, proposals, *, eligible, source, known=()):
                  and type(confidence) in (int, float) and threshold <= confidence <= 1
                  and spelling_change(before, after, known, context=cue_context(value, cue["id"])))
         matches = list(re.finditer(r"(?<!\w)" + re.escape(before) + r"(?!\w)", cue["text"])) if valid else []
-        if len(matches) != 1:
+        repeat_host = (source == "Local host vocabulary" and bool(show_hosts(value))
+                       and before.casefold() == "armand" and after == "Arman")
+        if not matches or len(matches) != 1 and not repeat_host:
             rejected.append({"cue_id": proposal.get("cue_id"), "reason": "Not a safe, unique spelling correction"})
             continue
         record = current.setdefault(cue["id"], {"id": identifier(), "cue_id": cue["id"],
                                     "before": cue["text"], "after": "", "edits": [], "status": "applied"})
-        match = matches[0]
-        cue["text"] = cue["text"][:match.start()] + after + cue["text"][match.end():]
+        for match in reversed(matches):
+            cue["text"] = cue["text"][:match.start()] + after + cue["text"][match.end():]
         record["after"] = cue["text"]
         record["edits"].append({"before": before, "after": after, "source": source})
     if current:

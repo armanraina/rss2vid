@@ -103,6 +103,10 @@ A narrowly allowed phrase correction repairs observed mishearings such as
 “Hong Kong Minim” only beside an explicit Musqueam/Halkomelem language or speaking
 reference. It never rewrites an unrelated mention of Hong Kong, a valid dialect name,
 or a human-edited cue. These changes are labelled **Local vocabulary** and reversible.
+The Arman and Akhil Show always supplies both host spellings before other hints.
+Its word-level `Armand` → `Arman` repairs are labelled **Local host vocabulary**;
+human-edited or reverted cues and saved videos remain untouched. Library voice
+holds show only the current count; individual reasons stay inside the episode.
 
 Copilot proofreading is optional and off without this explicit setting. When enabled,
 only caption text and episode context go to GitHub through existing authentication

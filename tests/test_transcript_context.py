@@ -38,6 +38,30 @@ def test_vocabulary_handles_empty_metadata_without_inventing_hints():
     assert vocabulary({"episode": {}}, {}) == ""
 
 
+def test_show_hosts_are_always_first_even_without_a_people_profile():
+    from rss2vid_local.audio import SHOW_FEED
+    job = {"episode":{"feed":SHOW_FEED},"title":""}
+    assert vocabulary(job,{}).startswith("Arman, Akhil")
+    assert vocabulary({"episode":{"feed":"https://other.example/feed"}},{}) == ""
+
+
+def test_host_alias_is_word_level_reversible_and_never_touches_human_edits():
+    from rss2vid_local.audio import SHOW_FEED
+    from rss2vid_local.transcript_context import correct_hosts
+    job = _job("Armand, welcome to the Armand and Akhil Show, not Armandine.")
+    job["episode"] = {"feed":SHOW_FEED}
+    old = deepcopy(job)
+    changed,rejected = correct_hosts(job,eligible={job["cues"][0]["id"]})
+    assert not rejected
+    assert changed["cues"][0]["text"] == "Arman, welcome to the Arman and Akhil Show, not Armandine."
+    assert changed["transcript_corrections"][0]["before"] == old["cues"][0]["text"]
+    assert {**changed["cues"][0],"text":old["cues"][0]["text"]} == old["cues"][0]
+    assert changed["speakers"] == old["speakers"]
+    assert correct_hosts(job,eligible=set())[0]["cues"] == old["cues"]
+    job["episode"]["feed"] = "https://other.example/feed"
+    assert correct_hosts(job,eligible={job["cues"][0]["id"]})[0]["cues"] == old["cues"]
+
+
 def _job(text="These writings decide the provincial election."):
     cue = Cue(start_us=1_000_000, end_us=5_000_000, text=text).model_dump()
     return {"id": "a" * 32, "revision": 4, "transcript_revision": 2, "cues": [cue],

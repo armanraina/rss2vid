@@ -64,6 +64,23 @@ def guest(store, job, *, excluded=False):
     store.save_pipeline(job)
 
 
+def test_library_hold_uses_current_voice_count_not_stale_per_speaker_explanations(library):
+    store,batch,_ = library
+    item, = batch.queue_manual([episode("short-hold")],True,"en")["items"]
+    job = store.get(item["job_id"])
+    job.update(duration_us=90_000_000)
+    store.save_pipeline(job)
+    guest(store,job)
+    with store.connection() as db:
+        db.execute("UPDATE batch_items SET status='held',message=? WHERE id=?",
+                   ("Speaker 1: Confirm this voice's person and photo; Speaker 2: old blocker",item["id"]))
+    assert library_state(store,FEED)["items"][0]["message"] == "1 voice to confirm"
+    from rss2vid_local.batch_library import project
+    with store.connection() as db:
+        compact, = project(store,db,FEED,summary=True).values()
+    assert compact["message"] == "1 voice to confirm"
+
+
 def test_durable_hold_releases_only_resolved_episode_and_never_approves(library, monkeypatch):
     from rss2vid_local import batch as engine
     from rss2vid_local.readiness import SpeakerHold, speaker_readiness

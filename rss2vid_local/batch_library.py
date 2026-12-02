@@ -72,6 +72,11 @@ def _project_episode(store, db, group, transfers, summary=False):
             "artifact_id": None, "transfer_id": None, "retryable": False, "releasable": False}
     def set_state(status, message="", **changes):
         return {**item, "status": status, "message": message, **changes}
+    def voice_hold(job):
+        readiness = job["readiness"] if summary else voice_status(job)
+        count = len(readiness["unresolved"])
+        return set_state("held", f"{count} voice{'s' if count != 1 else ''} to confirm",
+                         releasable=bool(row and row["status"] == "held"))
 
     delivered = next((i for i in items if i["transfer_status"] == "uploaded"), None)
     if delivered:
@@ -101,7 +106,7 @@ def _project_episode(store, db, group, transfers, summary=False):
             return set_state("held", row["message"], releasable=True)
         held_job = _read_job(store, db, job_id, summary)
         if not (held_job["readiness"] if summary else voice_status(held_job))["ready"]:
-            return set_state("held", row["message"], releasable=True)
+            return voice_hold(held_job)
         # Clear the displayed blocker, not the queue's consent gate. GET never queues media.
     if row and row["status"] in ("queued", "working"):
         return set_state("uploading" if row["artifact_id"] else "preparing", row["message"])
@@ -148,7 +153,8 @@ def _job_state(store, db, job_id, make, summary=False, job=None):
         return set_state("failed", job["source_issue"], failure_kind="source")
     readiness = job["readiness"] if summary else voice_status(job)
     if readiness["unresolved"]:
-        return set_state("held", "; ".join(readiness["reasons"]))
+        count = len(readiness["unresolved"])
+        return set_state("held", f"{count} voice{'s' if count != 1 else ''} to confirm")
     artifacts = db.execute("SELECT id,json_extract(data,'$.key') AS key,json_extract(data,'$.decision') decision "
                            "FROM artifacts WHERE job_id=? AND json_extract(data,'$.snapshot.output_id')='episode' "
                            "AND json_extract(data,'$.snapshot.sample')=0 ORDER BY rowid DESC", (job_id,)).fetchall()
