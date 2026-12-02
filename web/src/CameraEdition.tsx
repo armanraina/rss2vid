@@ -25,7 +25,7 @@ function CameraReview({job,alignment,busy,outdated,destination,action,flush,refr
   const spans=(alignment.spans??[alignment]).filter(span=>span.start_us>=alignment.start_us&&
     span.end_us<=alignment.end_us&&span.end_us>span.start_us).sort((a,b)=>a.start_us-b.start_us);
   const [start,setStart]=useState(()=>spans.length?String(spans[0].start_us/1e6):"");
-  const [watched,setWatched]=useState(""),[publish,setPublish]=useState("");
+  const [watched,setWatched]=useState("");
   const [sampleError,setSampleError]=useState(""),[finalError,setFinalError]=useState("");
   const [exported,setExported]=useState<{id:string;directory:string;download_url:string}>();
   const startUs=microseconds(start);
@@ -71,22 +71,25 @@ function CameraReview({job,alignment,busy,outdated,destination,action,flush,refr
       {!approved?<><label className="check"><input type="checkbox" checked={watched===final.id}
         disabled={busy||finalError===final.id} onChange={event=>setWatched(event.target.checked?final.id:"")}/>
         I watched this exact full camera edition and checked the picture, sync, captions and {job.local_audio?"local":"RSS"} audio.</label>
-        <div className="toolbar"><button disabled={busy||watched!==final.id||finalError===final.id} onClick={()=>decide(final,"approved")}>
-          Approve this full camera edition</button>
-        <button className="quiet" disabled={busy||final.decision==="rejected"} onClick={()=>decide(final,"rejected")}>Reject this camera version</button></div></>:
-        <><p>Only this full camera version is approved. Nothing transfers automatically.</p>
+        </> : null}
+      <YouTubePanel key={final.id} artifact={final} initialOpen destination={destination} requireDestination
+        disabled={busy||outdated||held||finalError===final.id}
+        beforeUpload={async()=>{if(!await flush())throw new Error("Save this episode before uploading");}}
+        approval={approved?undefined:{watched:watched===final.id,onComplete:refresh}}/>
+      {!approved?<><details><summary>Save locally instead</summary>
+          <button className="quiet" disabled={busy||outdated||watched!==final.id||finalError===final.id}
+            onClick={()=>decide(final,"approved")}>Approve for local export</button>
+        </details>
+        <button className="quiet" disabled={busy||final.decision==="rejected"} onClick={()=>decide(final,"rejected")}>
+          Reject this camera version</button></>:
+        <>
           <div className="toolbar"><button disabled={busy} onClick={()=>void action(async()=>{
             await flush();const value=await post<{directory:string;download_url:string}>(`/library/jobs/${job.id}/export`,{artifact_id:final.id});
             setExported({id:final.id,...value});
           })}>Export full camera edition locally</button>
-          {destination?.channel_id&&publish!==final.id&&<button className="quiet" disabled={busy} onClick={()=>setPublish(final.id)}>
-            Upload camera edition to {destination.channel_title}</button>}</div>
+          </div>
           {exported?.id===final.id&&<p role="status">Exported to <code>{exported.directory}</code>.{" "}
             <a href={exported.download_url} download>Download the approved camera MP4</a></p>}
-          {!destination?.channel_id&&<p className="muted">Choose this podcast's verified YouTube destination in Settings to publish.</p>}
-          {publish===final.id&&destination?.channel_id&&<fieldset className="camera-publish" disabled={busy}>
-            <legend>Publish this camera edition</legend><YouTubePanel key={final.id} artifact={final} initialOpen
-              destination={destination} requireDestination beforeUpload={flush}/></fieldset>}
         </>}
     </div>}
   </section>;

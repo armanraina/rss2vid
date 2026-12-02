@@ -254,8 +254,10 @@ pending episode work or resolve a pending upload before switching.
    music or changing runtime. Audio uses the existing **Audio cleanup** setting.
    Style changes affect new camera renders only; saved versions and waveform
    choices remain unchanged.
-5. Watch and approve that exact camera final to export it or manually confirm
-   a YouTube upload. These reviews are separate from **Full episode** (waveform)
+5. Watch that exact camera final, check the review box, and select **Approve and
+   upload privately** after checking its title, description and audience. Confirm
+   the exact destination and bytes in the Windows prompt. To keep it on this PC,
+   expand **Save locally instead → Approve for local export**. These reviews are separate from **Full episode** (waveform)
    and **Reels**. Batch preparation and scheduled private delivery do **not**
    produce or upload a second camera edition.
 
@@ -322,10 +324,14 @@ API v3** in your own Windows session, not Copilot. No Google client is bundled.
    read-only permission identifies the destination. Connect does not send media. For episodes
    [longer than 15 minutes](https://support.google.com/youtube/answer/71673), enable longer
    uploads on that channel. This channel check is distinct from OAuth app verification.
-3. **Manual upload:** Watch and approve the current final render. Expand **Upload to YouTube**,
-   edit title/description, choose the correct made-for-kids setting and visibility (Private by
-   default; Unlisted and Public are explicit alternatives). Confirm the destination, metadata
-   and visibility in the Windows prompt. Only that checksum-verified MP4 and metadata are sent;
+3. **Manual upload:** Open **Review full video**, watch the current exact final, and check
+   its review box. Check the title/description and made-for-kids setting, then select
+   **Approve and upload privately**. Confirm the destination, metadata and private
+   visibility in the Windows prompt. Cancellation leaves an unapproved version
+   unapproved and sends nothing. To approve without sending anything, expand
+   **Save locally instead → Approve for local export**. An already-approved version
+   remains locally exportable and has a separate manual **Upload privately** action.
+   There is no public/unlisted option. Only that checksum-verified MP4 and metadata are sent;
    no source, transcript or sidecars. A receipt means YouTube accepted the transfer, **not**
    that processing is complete. Select **Review processing and visibility in YouTube Studio**
    to check it on YouTube. Keep RSS2Vid Studio's launcher open.

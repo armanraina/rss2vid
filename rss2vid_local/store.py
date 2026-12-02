@@ -452,12 +452,17 @@ class Store:
             if artifact["stale"] or artifact["sample"]:
                 raise ValueError("A stale artifact or non-final sample cannot be approved/rejected")
             self.verified_dir(artifact)
-            artifact["history"].append({"decision": decision, "note": note, "at": time.time()})
-            artifact.update(decision=decision, note=note)
-            artifact.pop("stale", None)
-            artifact.pop("sample", None)
-            artifact.pop("photo_credit_text", None)
-            db.execute("UPDATE artifacts SET data=? WHERE id=?", (json.dumps(artifact), artifact_id))
+            return self.record_decision_in(db,artifact,decision,note)
+
+    def record_decision_in(self, db, artifact: dict, decision: str, note: str) -> dict:
+        """Record a decision after the caller has verified the current artifact bytes."""
+        if decision not in ("approved","rejected") or artifact["stale"] or artifact["sample"]:
+            raise ValueError("Only a current final artifact can receive an approved/rejected decision")
+        artifact["history"].append({"decision":decision,"note":note,"at":time.time()})
+        artifact.update(decision=decision,note=note)
+        for key in ("stale","sample","photo_credit_text"):
+            artifact.pop(key,None)
+        db.execute("UPDATE artifacts SET data=? WHERE id=?",(json.dumps(artifact),artifact["id"]))
         return artifact
 
     def export(self, job_id: str, *, artifact_id: str | None = None) -> Path:

@@ -22,7 +22,8 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",open
   const [error,setError]=useState(""),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
   const [output,setOutput]=useState(initialOutput),[review,setReview]=useState(false),[adjust,setAdjust]=useState(openAudio);
   const [sourceRevision,setSourceRevision]=useState(0),[settingsSaving,setSettingsSaving]=useState(false);
-  const [watched,setWatched]=useState<string[]>([]),[history,setHistory]=useState(false),[publish,setPublish]=useState(false);
+  const [watched,setWatched]=useState<string[]>([]),[history,setHistory]=useState(false);
+  const [fullPlaybackError,setFullPlaybackError]=useState("");
   const [rights,setRights]=useState(false),[models,setModels]=useState(false),[destination,setDestination]=useState<Destination|null>(null);
   const [download,setDownload]=useState("");
   const [cameraTask,setCameraTask]=useState<CameraTask|null>(null);
@@ -62,7 +63,7 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",open
     return ()=>{auditionEnd.current=0;if(player){player.pause();player.removeAttribute("src");player.load();}};
   },[job?.id,job?.source_hash,output,awaitingSource]);
   useEffect(()=>{
-    setWatched([]);setReview(false);setPublish(false);setDownload("");setCameraTask(null);
+    setWatched([]);setReview(false);setDownload("");setCameraTask(null);setFullPlaybackError("");
   },[job?.source_hash]);
   useEffect(()=>{if(output==="reels"&&clipId&&job)requestAnimationFrame(()=>{
     document.getElementById(`reel-${clipId}`)?.scrollIntoView({block:"start"});
@@ -167,7 +168,11 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",open
           <span className="badge">{final.decision==="approved"?"Approved exact version":"Awaiting your review"}</span>
           <video key={final.id} controls preload="metadata" playsInline aria-label="Current full episode video"
             src={`/api/artifacts/${final.id}/video.mp4`} poster={`/api/artifacts/${final.id}/preview.png`}
-            onError={()=>setError("This full video could not be played. Check the launcher and version history before approving or exporting.")}/>
+            onLoadedData={()=>setFullPlaybackError("")}
+            onError={()=>{
+              setFullPlaybackError(final.id);setWatched(previous=>previous.filter(id=>id!==final.id));
+              setError("This full video could not be played. Check the launcher and version history before approving or exporting.");
+            }}/>
           <p className="muted">Current encoded landscape file. Samples and Reels have independent review decisions.</p>
           <a href={`/api/artifacts/${final.id}/captions.srt`} target="_blank" rel="noreferrer">Inspect final captions</a>
         </section>}
@@ -184,7 +189,7 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",open
       {(!held||active)&&<aside className="episode-next panel" aria-label="Next episode action">
         <p className="eyebrow">Full episode</p>
         <h2>{active?progress?.stage:
-          final?.decision==="approved"?"Ready to publish":final?"Ready for your review":
+          final?.decision==="approved"?"Approved full video":final?"Ready for your review":
           needsPreparation?"Prepare your episode":"Ready to prepare full video"}</h2>
         {job.library_item?.origin==="daily"&&["held","failed"].includes(job.library_item.status)&&<>
           <p className="warning">This episode belongs to your previously authorized private-publishing policy.
@@ -198,24 +203,26 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",open
           {progress.message&&progress.message!==progress.stage&&<p>{progress.message}</p>}
           <button className="quiet" disabled={busy} onClick={()=>void action(async()=>{
             await post(`/jobs/${id}/cancel`);await refresh();
-          })}>Stop current task</button></>:final?.decision==="approved"?<>
-          <p>This full version is approved. Nothing transfers automatically. Reels are not approved with it.</p>
-          {!!destination?.channel_id&&!publish&&<button disabled={busy} onClick={()=>setPublish(true)}>
-            Upload to {destination.channel_title}</button>}
-          <button className={destination?.channel_id?"quiet":""} disabled={busy} onClick={()=>void action(exportFinal)}>
-            Export full episode locally</button>
-          {!destination?.channel_id&&<p className="muted">No channel selected. Set a verified podcast destination in Settings to publish.</p>}
-          {publish&&<YouTubePanel key={final.id} artifact={final} beforeUpload={editor.flush} initialOpen
-            destination={destination} requireDestination/>}
-        </>:final?<>
-          {!review?<><p>Watch the current full video before approving it.</p>
+          })}>Stop current task</button></>:final?<>
+          {!review&&final.decision!=="approved"?<><p>Watch the current full video before approving it.</p>
             <button disabled={busy} onClick={()=>setReview(true)}>Review full video</button></>:<>
-            <label className="check"><input type="checkbox" checked={watched.includes(final.id)}
+            {final.decision!=="approved"&&<label className="check"><input type="checkbox" checked={watched.includes(final.id)}
+              disabled={busy||fullPlaybackError===final.id}
               onChange={event=>setWatched(event.target.checked?[final.id]:[])}/>
-              I watched this exact full video and checked captions, speakers and audio.</label>
-            <button disabled={busy||!watched.includes(final.id)||editor.dirty} onClick={()=>void action(()=>decide(final,"approved"))}>
-              Approve this full video</button>
-            <button className="quiet" disabled={busy} onClick={()=>void action(()=>decide(final,"rejected"))}>Reject this version</button>
+              I watched this exact full video and checked captions, speakers and audio.</label>}
+            <YouTubePanel key={final.id} artifact={final} initialOpen destination={destination} requireDestination
+              disabled={busy||editor.dirty||editor.saving||editor.failed||fullPlaybackError===final.id}
+              beforeUpload={async()=>{if(!await editor.flush())throw new Error("Save this episode before uploading");}}
+              approval={final.decision==="approved"?undefined:{watched:watched.includes(final.id),onComplete:refresh}}/>
+            {final.decision==="approved"?<button className="quiet" disabled={busy} onClick={()=>void action(exportFinal)}>
+              Export full episode locally</button>:<>
+              <details><summary>Save locally instead</summary>
+                <button className="quiet" disabled={busy||!watched.includes(final.id)||editor.dirty||editor.saving||
+                  editor.failed||fullPlaybackError===final.id} onClick={()=>void action(()=>decide(final,"approved"))}>
+                  Approve for local export</button>
+              </details>
+              <button className="quiet" disabled={busy} onClick={()=>void action(()=>decide(final,"rejected"))}>Reject this version</button>
+            </>}
           </>}
         </>:needsPreparation?<>
           <p>Local transcription, voice grouping and an encoded preview. No account or media upload.</p>
@@ -226,7 +233,8 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",open
           <button disabled={busy||canStart} onClick={()=>void action(resume)}>Prepare locally</button>
         </>:<><p>Check voices and words, then prepare the full landscape video for a separate review.</p>
           <button disabled={busy||editor.failed} onClick={()=>void action(renderFinal)}>Prepare full video for review</button></>}
-        {final&&<button className="quiet" onClick={()=>setReview(!review)}>{review?"Back to current preview":"Watch full video"}</button>}
+        {final&&(review||final.decision==="approved")&&<button className="quiet" onClick={()=>setReview(!review)}>
+          {review?"Back to current preview":"Review full video"}</button>}
       </aside>}
     </div>}
     {(output==="episode"||output==="camera")&&job.source&&<Suspense fallback={null}>

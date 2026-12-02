@@ -55,17 +55,22 @@ def _check_destination(store, artifact, channel_id):
         check_show_destination(store, store.get(artifact["job_id"])["episode"]["feed"], channel_id)
 
 
-def _approved(store, artifact_id, daily):
+def _current_final(store, artifact_id):
     a = store.artifact(artifact_id)
     if a["sample"] or a["stale"]:
         raise ValueError("Only a current final render can be uploaded")
+    if not re.fullmatch(r"[a-f0-9]{64}", a["hashes"].get("video.mp4", "")):
+        raise ValueError("No recorded MP4 checksum; render again")
+    return a
+
+
+def _approved(store, artifact_id, daily):
+    a = _current_final(store,artifact_id)
     if daily:
         if a["decision"] not in ("approved", "needs review") or a["snapshot"]["output_id"] != "episode":
             raise ValueError("Daily enrollment permits only a non-rejected full episode")
     elif a["decision"] != "approved":
         raise ValueError("Only an explicitly approved version can be uploaded")
-    if not re.fullmatch(r"[a-f0-9]{64}", a["hashes"].get("video.mp4", "")):
-        raise ValueError("No recorded MP4 checksum; render again")
     return a
 
 
@@ -89,11 +94,15 @@ def verified_size(store, a):
     return size
 
 
-def _record(accounts, a, meta, grant, mode, consent, *, transaction=None, size=None):
+def _check_photo_credits(a, meta):
     from .photo_credits import credit_text
     credits = credit_text(a["snapshot"])
     if credits and credits not in meta.description:
         raise ValueError("Include this video's photo credits in its description before confirming the upload")
+
+
+def _record(accounts, a, meta, grant, mode, consent, *, transaction=None, size=None):
+    _check_photo_credits(a,meta)
     checksum = a["hashes"]["video.mp4"]
     if size is None:
         size = verified_size(accounts.store, a)
@@ -152,23 +161,61 @@ def prepare(accounts, artifact_id, meta):
     if grant["channel"]["id"] != meta.channel_id:
         raise Conflict("Selected channel changed; review the destination again")
     a = _approved(accounts.store, artifact_id, False)
-    from .photo_credits import credit_text
-    credits = credit_text(a["snapshot"])
-    if credits and credits not in meta.description:
-        raise ValueError("Keep the photo credits in the description before confirming the upload")
+    _check_photo_credits(a,meta)
     _check_full_voices(accounts.store, a)
     _check_destination(accounts.store, a, meta.channel_id)
-    path = accounts.store.verified_dir(a) / "video.mp4"
-    accounts.confirm(f"Upload to YouTube as {meta.visibility.upper()}?\n\nChannel: {grant['channel']['title']} "
-                     f"({meta.channel_id})\nVersion: {a['key'][:12]} | {path.stat().st_size:,} bytes\n"
-                     f"MP4 SHA-256: {a['hashes']['video.mp4']}\n"
-                     f"Made for kids: {'Yes' if meta.made_for_kids else 'No'}\nTitle: {meta.title}\n"
-                     f"Description: {meta.description or '(none)'}\n\nConfirm you have the rights and want "
-                     "to send this video and these details to Google.")
+    _confirm_manual(accounts,a,meta,grant,verified_size(accounts.store,a))
     if _approved(accounts.store, artifact_id, False)["history"] != a["history"]:
         raise Conflict("Review changed during confirmation. Review this version again.")
     _check_destination(accounts.store, a, meta.channel_id)
     return _record(accounts, a, meta, grant, "manual", None)
+
+
+def _confirm_manual(accounts, a, meta, grant, size, *, approving=False):
+    action = "Approve this exact full video and upload" if approving else "Upload"
+    accounts.confirm(f"{action} to YouTube as {meta.visibility.upper()}?\n\nChannel: {grant['channel']['title']} "
+                     f"({meta.channel_id})\nVersion: {a['key'][:12]} | {size:,} bytes\n"
+                     f"MP4 SHA-256: {a['hashes']['video.mp4']}\n"
+                     f"Made for kids: {'Yes' if meta.made_for_kids else 'No'}\nTitle: {meta.title}\n"
+                     f"Description: {meta.description or '(none)'}\n\nConfirm you have the rights and want "
+                     "to send this video and these details to Google.")
+
+
+def approve_private(accounts, artifact_id, meta, *, watched, expected_key):
+    if not watched or meta.visibility != "private":
+        raise ValueError("Watch this exact full video and explicitly confirm a private upload")
+    store = accounts.store
+    grant = accounts.grant()
+    if grant["channel"]["id"] != meta.channel_id:
+        raise Conflict("Selected channel changed; review the destination again")
+    before = _current_final(store,artifact_id)
+    if before["snapshot"]["output_id"] not in ("episode","camera"):
+        raise ValueError("This action approves only an exact full episode or full camera edition")
+    if before["key"] != expected_key:
+        raise Conflict("The selected video version changed; review it again")
+    _check_full_voices(store,before)
+    _check_destination(store,before,meta.channel_id)
+    _check_photo_credits(before,meta)
+    _confirm_manual(accounts,before,meta,grant,verified_size(store,before),
+                    approving=before["decision"]!="approved")
+    size = verified_size(store,before)
+    with store.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        current = _current_final(store,artifact_id)
+        if current["key"] != expected_key or current["history"] != before["history"]:
+            raise Conflict("This version or its review changed; review it again")
+        _check_full_voices(store,current)
+        _check_destination(store,current,meta.channel_id)
+        if current["decision"] != "approved":
+            current = store.record_decision_in(db,current,"approved",
+                "Reviewed and explicitly authorized for private upload")
+        intent = _record(accounts,current,meta,grant,"manual",None,transaction=db,size=size)
+        if intent["status"] != "uploaded":
+            task = db.execute("SELECT id FROM tasks WHERE kind='youtube-upload' AND status IN ('queued','running') "
+                              "AND json_extract(input,'$.transfer_id')=?",(intent["id"],)).fetchone()
+            intent["task_id"] = task["id"] if task else store.enqueue_in(
+                db,current["job_id"],"youtube-upload",{"transfer_id":intent["id"]})
+        return intent
 
 
 def existing(accounts, artifact):
