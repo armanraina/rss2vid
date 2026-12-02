@@ -1,7 +1,7 @@
 from typing import Literal
 
-from fastapi import APIRouter, Form, UploadFile
-from fastapi.responses import FileResponse, Response
+from fastapi import APIRouter, Form, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import Field
 
 from .intake import load_feed, validate_url
@@ -74,8 +74,13 @@ def library_router(store):
     router = APIRouter(prefix="/api/library")
 
     @router.get("")
-    def get_library(feed: str | None = None):
-        return library(store,feed)
+    def get_library(request: Request, feed: str | None = None):
+        from .episode_status import version
+        from .models import digest
+        etag = '"' + digest([version(store), show_key(feed) if feed else None]) + '"'
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers={"ETag":etag})
+        return JSONResponse(library(store,feed), headers={"ETag":etag})
 
     @router.post("/feeds")
     def save_feed(payload: FeedRequest):

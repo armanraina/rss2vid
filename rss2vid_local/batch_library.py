@@ -29,19 +29,19 @@ def library_state(store, feed, status=None):
 def project(store, db, feed, *, identities=None, summary=False):
     """Read one SQLite snapshot. No network, file hashes or full edit histories while polling."""
     feed = show_key(feed)
-    db.create_function("rss_show_key", 1, show_key, deterministic=True)
     groups = {}
     def group(ep):
         key = episode_identity(db, ep)
         if identities is not None and key not in identities:
             return None
         return groups.setdefault(key, {"identity": key, "feed": feed, "jobs": [], "items": []})
-    for row in db.execute("SELECT id,json_extract(data,'$.episode') ep FROM jobs "
-                          "WHERE rss_show_key(json_extract(data,'$.episode.feed'))=? ORDER BY rowid", (feed,)):
+    for row in db.execute("SELECT job_id AS id,episode AS ep FROM episode_status "
+                          "WHERE feed_key=? ORDER BY rowid", (feed,)):
         g = group(json.loads(row["ep"]))
         if g is not None:
             g["jobs"].append(row["id"])
-    for row in db.execute("SELECT * FROM batch_items WHERE rss_show_key(feed)=? ORDER BY created DESC,rowid DESC", (feed,)):
+    for row in db.execute("SELECT b.* FROM batch_feed_index f JOIN batch_items b ON b.id=f.item_id "
+                          "WHERE f.feed_key=? ORDER BY b.created DESC,b.rowid DESC", (feed,)):
         g = group(json.loads(row["episode"]))
         if g is not None:
             g["items"].append(row)
@@ -53,11 +53,7 @@ def _read_job(store, db, job_id, summary):
     if not summary:
         data = db.execute("SELECT json_remove(data,'$.history') FROM jobs WHERE id=?", (job_id,)).fetchone()
         return store._audio_job(db, json.loads(data[0]))
-    fields = ("source", "source_hash", "duration_us", "local_audio", "voice_passages")
-    values = [f"'{key}',json_extract(data,'$.{key}')" for key in fields]
-    values += [f"'{key}',json(coalesce(json_extract(data,'$.{key}'),'[]'))"
-               for key in ("speakers", "speaker_turns", "cues")]
-    data = db.execute(f"SELECT json_object({','.join(values)}) FROM jobs WHERE id=?", (job_id,)).fetchone()
+    data = db.execute("SELECT data FROM episode_status WHERE job_id=?", (job_id,)).fetchone()
     job = json.loads(data[0])
     if job.get("local_audio"):
         from .episode_audio import source_issue
@@ -104,7 +100,7 @@ def _project_episode(store, db, group, transfers, summary=False):
         if not job_id:
             return set_state("held", row["message"], releasable=True)
         held_job = _read_job(store, db, job_id, summary)
-        if not voice_status(held_job)["ready"]:
+        if not (held_job["readiness"] if summary else voice_status(held_job))["ready"]:
             return set_state("held", row["message"], releasable=True)
         # Clear the displayed blocker, not the queue's consent gate. GET never queues media.
     if row and row["status"] in ("queued", "working"):
@@ -150,7 +146,7 @@ def _job_state(store, db, job_id, make, summary=False, job=None):
         job = _read_job(store, db, job_id, summary)
     if job.get("source_issue"):
         return set_state("failed", job["source_issue"], failure_kind="source")
-    readiness = voice_status(job)
+    readiness = job["readiness"] if summary else voice_status(job)
     if readiness["unresolved"]:
         return set_state("held", "; ".join(readiness["reasons"]))
     artifacts = db.execute("SELECT id,json_extract(data,'$.key') AS key,json_extract(data,'$.decision') decision "

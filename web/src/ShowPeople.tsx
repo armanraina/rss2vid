@@ -3,6 +3,7 @@ import {api,Job,post,ShowProfile} from "./types";
 import {errorText,LibraryEpisode} from "./libraryTypes";
 import {HostSetup,canLearn,hostStatus,recognitionOn} from "./hostRecognition";
 import "./ShowPeople.css";
+import {pollWhileVisible} from "./visiblePolling";
 
 export default function ShowPeople({feed,rows}:{feed:string;rows:LibraryEpisode[]}) {
   const [profile,setProfile]=useState<ShowProfile>(),[setup,setSetup]=useState<HostSetup>();
@@ -18,16 +19,16 @@ export default function ShowPeople({feed,rows}:{feed:string;rows:LibraryEpisode[
   useEffect(()=>{
     if(busy||!setup||!recognitionOn(setup)||!setup.hosts.some(host=>
       host.status==="initializing"||host.initialization?.status==="running"))return;
-    const timer=setTimeout(()=>void load().catch(error=>setError(errorText(error))),2500);
-    return()=>clearTimeout(timer);
+    return pollWhileVisible(async()=>{try{await load();}catch(error){setError(errorText(error));}},2500,2500);
   },[setup,busy]);
   useEffect(()=>{
     setComparison(undefined);if(!episode)return;
-    let active=true,timer:ReturnType<typeof setTimeout>;
+    let active=true;
     async function read(){try{const current=await api<Job>(`/jobs/${episode}?editor=true`);
-      if(active){setComparison(current);timer=setTimeout(read,2500);}
+      if(active)setComparison(current);
     }catch(error){if(active)setError(errorText(error));}}
-    void read();return()=>{active=false;clearTimeout(timer);};
+    const stop=pollWhileVisible(read,2500);
+    return()=>{active=false;stop();};
   },[episode]);
   async function act(work:()=>Promise<void>){setBusy(true);setError("");
     try{await work();await load();}catch(error){setError(errorText(error));}finally{setBusy(false);}}

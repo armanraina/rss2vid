@@ -36,22 +36,39 @@ test("existing held episode auto-matches after capture, without Match or Listen,
   }
   assert.ok(metadata,`Owned fixture was not responsive: ${log}`);
   browser=await chromium.launch();
-  const page=await browser.newPage(),mutations=[],errors=[];
+  const page=await browser.newPage(),mutations=[],errors=[],libraryReads=[];
   page.on("pageerror",error=>errors.push(error.message));
   page.on("request",request=>{if(request.method()==="POST")mutations.push(new URL(request.url()).pathname);});
-  await page.route(/\/api\/library(?:\?.*)?$/,route=>route.fulfill({json:{
+  await page.route(/\/api\/library(?:\?.*)?$/,route=>{
+    const tag='"synthetic-library-v1"',sent=route.request().headers()["if-none-match"];
+    libraryReads.push(sent);
+    if(sent===tag)return route.fulfill({status:304,headers:{ETag:tag}});
+    return route.fulfill({headers:{ETag:tag},json:{
     shows:[{feed:metadata.feed,title:"Synthetic show"}],episodes:[{feed:metadata.feed,identity:"synthetic",
       title:metadata.title,job_id:metadata.id,status:"held",duration_us:240e6,enclosures:[]},
       ...[true,false].map((saved,index)=>({feed:metadata.feed,identity:`review-${index}`,
         title:`Synthetic review ${index}`,job_id:metadata.id,status:"review",
-        version_check_required:saved,duration_us:240e6,enclosures:[]}))],counts:{}}}));
+        version_check_required:saved,duration_us:240e6,enclosures:[]}))],counts:{}}});
+  });
   await page.route("**/api/status",route=>route.fulfill({json:{model_ready:true,speaker_model_ready:true}}));
   await page.route("**/api/library/artwork/resolve",route=>route.fulfill({json:{has_artwork:false}}));
   await page.goto(origin);
   await expect(page.locator('.library-row[data-status="review"] .row-primary')).toHaveText(["Open review","Open review"]);
+  await expect.poll(()=>libraryReads.filter(Boolean).length,{timeout:8000}).toBeGreaterThan(0);
+  await page.evaluate(()=>{Object.defineProperty(document,"hidden",{get:()=>true,configurable:true});
+    document.dispatchEvent(new Event("visibilitychange"));});
+  const hiddenReads=libraryReads.length;
+  await delay(5400);
+  assert.equal(libraryReads.length,hiddenReads,"A hidden tab must not keep polling the catalog");
+  await page.evaluate(()=>{Object.defineProperty(document,"hidden",{get:()=>false,configurable:true});
+    document.dispatchEvent(new Event("visibilitychange"));});
+  await expect.poll(()=>libraryReads.length).toBeGreaterThan(hiddenReads);
   await page.getByRole("button",{name:`Details and actions for ${metadata.title}`,exact:true}).click();
   await page.getByRole("button",{name:"Audio source…",exact:true}).click();
   await expect(page.getByText("Preparing known host voices for this podcast. No sample selection is needed.",{exact:true})).toBeVisible();
+  const editorLibraryReads=libraryReads.length;
+  await delay(5400);
+  assert.equal(libraryReads.length,editorLibraryReads,"An open episode must suspend the background library poll");
   const advance=phase=>page.evaluate(async phase=>{
     const response=await fetch("/api/fixture/advance",{method:"POST",
       headers:{"Content-Type":"application/json"},body:JSON.stringify({phase})});

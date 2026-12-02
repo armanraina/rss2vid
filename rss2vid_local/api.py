@@ -261,7 +261,7 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
     @app.post("/api/jobs/{job_id}/workflow")
     def prepare(job_id: str, payload: PrepareRequest):
         from .profiles import confirm_rights, get_show_profile
-        job = store.get(job_id)
+        job = store.get(job_id, history=False)
         if job["revision"] != payload.revision:
             raise Conflict("Episode changed; reload before resuming preparation")
         if not get_show_profile(store, job["episode"]["feed"])["rights_confirmed"]:
@@ -272,17 +272,22 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
         return get_job(job_id)
 
     @app.get("/api/jobs/{job_id}")
-    def get_job(job_id: str, editor: bool = False):
+    def get_job(job_id: str, editor: bool = False, request: Request = None):
         from .catalog import settings
         from .profiles import get_show_profile, previous_assignment
         from .voice_matching import describe
         from .readiness import speaker_readiness
-        job = store.get(job_id)
+        from .episode_status import version
+        etag = '"' + digest([job_id, version(store, job_id=job_id), editor]) + '"'
+        if request is not None and request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers={"ETag":etag})
+        job = store.get(job_id, history=not editor)
         try:
             preview_key = digest(snapshot(job,"episode",True))
         except ValueError:
             preview_key = None
-        return JSONResponse({**{key:value for key,value in job.items() if not editor or key!="history"},
+        return JSONResponse({**{key:value for key,value in job.items()
+                              if key!="_assignment_history" and (not editor or key!="history")},
                 "preview_key":preview_key, "numbering":settings(store,job["episode"]["feed"]),
                 "speaker_summaries": summaries(job),
                 "speaker_readiness":speaker_readiness(job),
@@ -290,7 +295,7 @@ def create_app(root: Path, port: int = 8765, start_worker: bool = True) -> FastA
                  "voice_undo": [g["id"] for g in job.get("speakers", []) if previous_assignment(job, g["id"])],
                  "voice_matching": describe(store,job),
                 "show_profile": get_show_profile(store, job["episode"]["feed"]),
-                "tasks": store.tasks(job_id), "artifacts": store.artifacts(job_id)})
+                "tasks": store.tasks(job_id), "artifacts": store.artifacts(job_id)}, headers={"ETag":etag})
 
     @app.post("/api/jobs/{job_id}/preview")
     def refresh_preview(job_id: str, payload: Revision):

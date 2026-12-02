@@ -23,7 +23,7 @@ def catalog_episode(store, feed, identity):
                          (show_key(feed),identity)).fetchone()
         if row:
             return resolve(db,json.loads(row["data"]))
-        for row in db.execute("SELECT json_extract(data,'$.episode') AS episode FROM jobs"):
+        for row in db.execute("SELECT episode FROM episode_status WHERE feed_key=?", (show_key(feed),)):
             episode = json.loads(row["episode"])
             if show_key(episode["feed"])==show_key(feed) and episode_identity(db,episode)==identity:
                 return resolve(db,episode)
@@ -34,10 +34,11 @@ def library(store, feed=None, *, projection=None):
     requested = show_key(feed) if feed else None
     with store.connection() as db:
         feeds = {row["feed"]:dict(row) for row in db.execute("SELECT * FROM library_feeds")}
-        catalog = db.execute("SELECT feed,identity,ordinal,data FROM episode_catalog").fetchall()
-        jobs = db.execute("SELECT id,json_extract(data,'$.episode') AS episode,"
-            "json_extract(data,'$.title') AS title,json_extract(data,'$.stage') AS stage,"
-            "json_extract(data,'$.duration_us') AS duration_us FROM jobs ORDER BY rowid").fetchall()
+        catalog = db.execute("SELECT feed,identity,ordinal,data FROM episode_catalog" +
+                             (" WHERE feed=?" if requested else ""), (requested,) if requested else ()).fetchall()
+        jobs = db.execute("SELECT job_id AS id,episode,title,stage,duration_us FROM episode_status" +
+                          (" WHERE feed_key=?" if requested else "") + " ORDER BY rowid",
+                          (requested,) if requested else ()).fetchall()
         rows = {}
         for item in catalog:
             episode = resolve(db,json.loads(item["data"]))

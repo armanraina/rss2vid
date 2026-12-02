@@ -2,18 +2,20 @@ import {useEffect,useState} from "react";
 import {api,Job,post} from "./types";
 import {errorText} from "./libraryTypes";
 import {HostSetup,canLearn,recognitionOn} from "./hostRecognition";
+import {pollWhileVisible} from "./visiblePolling";
 
 export default function HostRecognitionStatus({job,disabled,action,receive}:{
   job:Job;disabled:boolean;action:(work:()=>Promise<void>)=>Promise<void>;receive:(job:Job)=>void;
 }) {
   const [setup,setSetup]=useState<HostSetup>(),[error,setError]=useState("");
   useEffect(()=>{
-    let active=true,timer:ReturnType<typeof setTimeout>;
+    let active=true;
     async function read(){try{
       const current=await api<HostSetup>(`/shows/hosts/setup?feed=${encodeURIComponent(job.episode.feed)}`);
-      if(active){setSetup(current);setError("");timer=setTimeout(read,4000);}
+      if(active){setSetup(current);setError("");}
     }catch(error){if(active)setError(errorText(error));}}
-    void read();return()=>{active=false;clearTimeout(timer);};
+    const stop=pollWhileVisible(read,4000);
+    return()=>{active=false;stop();};
   },[job.episode.feed]);
   if(error)return <p role="status">Host recognition status unavailable: {error}</p>;
   if(!setup||!setup.hosts.length)return null;

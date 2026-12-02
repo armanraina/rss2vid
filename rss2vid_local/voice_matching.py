@@ -1,5 +1,6 @@
 """Local acoustic suggestions and separately permissioned recurring-host reuse."""
 import json
+from .job_history import save_job
 import math
 import tempfile
 import time
@@ -103,7 +104,7 @@ def episode_decisions(job, samples, references):
     spans = _speech_spans(job)
     totals = {identity:sum(b-a for a,b in _union(items)) for identity,items in spans.items()}
     groups = {g["id"]:g for g in job.get("speakers", [])}
-    corrected = {g["id"] for entry in job.get("history", []) for g in entry.get("speakers", [])
+    corrected = {g["id"] for entry in job.get("_assignment_history", job.get("history", [])) for g in entry.get("speakers", [])
                  if g.get("person_id")}
     eligible = {identity:g for identity,g in groups.items()
                 if not any(g.get(key) for key in ("person_id", "confirmed", "not_main", "same_voice_as", "review_required"))
@@ -435,7 +436,7 @@ def _comparison_plan(job, usable, queries):
         if (group.get("person_id") or group.get("confirmed") or group.get("not_main") or group.get("same_voice_as")
                 or group.get("review_required")
                 or identity in state.get("assignments", {})
-                or any(g.get("person_id") for h in job.get("history", []) for g in h.get("speakers", [])
+                or any(g.get("person_id") for h in job.get("_assignment_history", job.get("history", [])) for g in h.get("speakers", [])
                        if g["id"] == identity)):
             continue
         key = digest([fingerprint(job, identity), context])
@@ -715,7 +716,7 @@ def request_host_capture(store, job, speaker_id, person_id):
         requests = current.setdefault("host_reuse", {}).setdefault("reference_requests", {})
         requests[person_id] = {"speaker_id":speaker_id, "fingerprint":fingerprint(current, speaker_id),
                                "profile_revision":profile["revision"]}
-        db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(current), current["id"]))
+        save_job(db, current)
     reconcile_host_captures(store, job_id=job["id"])
 
 
@@ -770,7 +771,7 @@ def reconcile_host_captures(store, *, job_id=None):
                                   "automatic_reference_setup":True,
                                   "revision":current["revision"], "profile_revision":profile["revision"],
                                   "consent":True, "samples":selected})
-            db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(current), current["id"]))
+            save_job(db, current)
 
 
 def queue_host_comparison(store, job_id, revision):
@@ -889,7 +890,7 @@ def reuse_hosts(store, job, progress):
         if not pending:
             return store.get(job["id"])
         state.setdefault("assignments", {})
-        db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(current), job["id"]))
+        save_job(db, current)
     try:
         return _complete_host_comparison(store, job, profile, plan, progress)
     except BaseException:
@@ -903,7 +904,7 @@ def reuse_hosts(store, job, progress):
                 if attempted.get(identity) == key:
                     attempted.pop(identity)
                     policies.pop(identity, None)
-            db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(latest), job["id"]))
+            save_job(db, latest)
         raise
 
 
@@ -1007,7 +1008,7 @@ def _complete_host_comparison(store, job, profile, plan, progress):
         latest["visual"] = {**latest.get("visual", {}), "featured":featured_people(latest, list(candidates))}
         if candidates or passage_plan:
             latest["revision"] += 1
-        db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(latest), job["id"]))
+        save_job(db, latest)
     return store.get(job["id"])
 
 

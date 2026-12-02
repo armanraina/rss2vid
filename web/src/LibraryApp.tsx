@@ -1,5 +1,6 @@
 import {lazy,Suspense,useEffect,useRef,useState} from "react";
-import {api,diskSize,post,ShowProfile,Status} from "./types";
+import {api,diskSize,post,ReadCache,ShowProfile,Status} from "./types";
+import {pollWhileVisible} from "./visiblePolling";
 import {Channel,EpisodeOutput,errorText,Library,LibraryEpisode,Production,ShowArtwork} from "./libraryTypes";
 import CameraPicker from "./CameraPicker";
 import EpisodeLibraryRows from "./EpisodeLibraryRows";
@@ -34,21 +35,23 @@ export default function LibraryApp(){
   const [loadingLibrary,setLoadingLibrary]=useState(false),[catalogFeed,setCatalogFeed]=useState<string>();
   const libraryFlight=useRef<{feed:string;controller:AbortController;promise:Promise<Library>}|undefined>(undefined);
   const resolvedArtwork=useRef(new Set<string>());
+  const libraryCache=useRef<ReadCache<Library>>({});
   const feedRef=useRef(feed);feedRef.current=feed;
   async function refresh(afterWrite=false):Promise<Library>{
     const current=feedRef.current;
     const previous=libraryFlight.current;
     if(previous?.feed===current){
       // Mutations need one fresh read after an older poll, even if that poll failed.
-      return afterWrite?previous.promise.then(()=>refresh(),()=>refresh()):previous.promise;
+      return afterWrite?previous.promise.then(()=>refresh(true),()=>refresh(true)):previous.promise;
     }
     previous?.controller.abort();
+    if(afterWrite)libraryCache.current.etag=undefined;
     const controller=new AbortController(),timeout=AbortSignal.timeout(60000);
     setLoadingLibrary(true);
     const promise=(async()=>{
       try{
         const value=await api<Library>(`/library${current?`?feed=${encodeURIComponent(current)}`:""}`,
-          {signal:AbortSignal.any([controller.signal,timeout])});
+          {signal:AbortSignal.any([controller.signal,timeout])},libraryCache.current);
         if(!controller.signal.aborted&&current===feedRef.current){
           setLibrary(value);setCatalogFeed(current);setLoadError("");
           if(!current&&value.shows[0])setFeed(value.shows[0].feed);
@@ -81,13 +84,12 @@ export default function LibraryApp(){
   }
   useEffect(()=>{void readStatus();},[]);
   useEffect(()=>{
-    let active=true,timer:ReturnType<typeof setTimeout>;
+    if(episode||tab!=="episodes")return;
     const current=feedRef.current;
-    async function read(){try{await refresh();}catch{/* refresh reports failures without clearing the saved catalog. */}
-      finally{if(active)timer=setTimeout(read,5000);}}
-    void read();return()=>{active=false;clearTimeout(timer);
+    const stop=pollWhileVisible(async()=>{try{await refresh();}catch{/* refresh reports failures without clearing the saved catalog. */}},5000);
+    return()=>{stop();
       if(libraryFlight.current?.feed===current)libraryFlight.current.controller.abort();};
-  },[feed]);
+  },[feed,episode?.id,tab]);
   useEffect(()=>{
     setProfile(undefined);setRights(false);setSelecting(false);clearSelection();
     if(!feed)return;let active=true;

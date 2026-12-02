@@ -9,6 +9,7 @@ import time
 from .models import Clip, Cue, digest, file_hash, identifier, validate_edit
 from .pipeline import snapshot, suggestions
 from .store import Conflict
+from .job_history import save_job
 
 
 def _job(store, db, job_id, revision=None, audio_revision=None):
@@ -41,9 +42,8 @@ def _clip(job, clip_id):
 
 def _save(db, job):
     job["revision"] += 1
-    db.execute("UPDATE jobs SET data=? WHERE id=?",
-               (json.dumps({key: value for key, value in job.items() if key not in ("audio_settings","settings_info","source_issue")}),
-                job["id"]))
+    save_job(db, {key:value for key,value in job.items()
+                  if key not in ("audio_settings","settings_info","source_issue")})
 
 
 def _validate(job):
@@ -234,12 +234,12 @@ def describe(store, job_id):
     from .speakers import summaries
     from .voice_matching import describe as voice_status
     from .readiness import speaker_readiness
-    job = store.get(job_id)
+    job = store.get(job_id, history=False)
     try:
         preview_key = digest(snapshot(job, "episode", True))
     except ValueError:
         preview_key = None
-    return {**{key: value for key, value in job.items() if key != "history"},
+    return {**{key: value for key, value in job.items() if key not in ("history","_assignment_history")},
             **({"voice_passages":{**job["voice_passages"],"items":active_items(job)}}
                if job.get("voice_passages") else {}),
             "preview_key": preview_key, "numbering": settings(store, job["episode"]["feed"]),

@@ -87,6 +87,72 @@ def test_unloaded_legacy_show_is_visible_without_network(tmp_path, monkeypatch):
     assert value["shows"][0]["feed"] == FEED
 
 
+def test_conditional_library_ignores_heartbeats_but_tracks_visible_changes(tmp_path):
+    store = Store(tmp_path)
+    job = store.create(episode(1))
+    task = store.enqueue(job["id"], "transcript-refresh", {})
+    with TestClient(create_app(tmp_path,start_worker=False),base_url="http://127.0.0.1:8765") as client:
+        first = client.get("/api/library")
+        etag = first.headers.get("etag")
+        assert etag, "The compact catalog needs a cheap persisted change token"
+        same = client.get("/api/library", headers={"If-None-Match":etag})
+        assert same.status_code == 304 and not same.content
+        with store.connection() as db:
+            db.execute("UPDATE tasks SET heartbeat=123 WHERE id=?", (task,))
+        assert client.get("/api/library", headers={"If-None-Match":etag}).status_code == 304
+        store.progress(task,.45,"Transcribed 1516 s")
+        changed = client.get("/api/library", headers={"If-None-Match":etag})
+        assert changed.status_code == 200 and changed.headers["etag"] != etag
+        filtered = client.get("/api/library",params={"feed":FEED},headers={"If-None-Match":changed.headers["etag"]})
+        assert filtered.status_code == 200, "Tokens must not cross feed-filter boundaries"
+
+
+def test_unchanged_editor_does_not_read_the_job_or_history(tmp_path, monkeypatch):
+    store = Store(tmp_path)
+    job = store.create(episode(1))
+    with TestClient(create_app(tmp_path,start_worker=False),base_url="http://127.0.0.1:8765") as client:
+        first = client.get(f"/api/jobs/{job['id']}?editor=true")
+        etag = first.headers.get("etag")
+        assert etag
+        monkeypatch.setattr(client.app.state.store,"get",lambda *a,**k:pytest.fail("No document on unchanged poll"))
+        same = client.get(f"/api/jobs/{job['id']}?editor=true",headers={"If-None-Match":etag})
+        assert same.status_code == 304 and not same.content
+
+
+def test_conditional_editor_notices_local_audio_damage_without_a_database_write(tmp_path):
+    from rss2vid_local.episode_audio import _stamp
+    store = Store(tmp_path)
+    job = store.create(episode(1))
+    audio = store.job_dir(job["id"]) / "local.wav"
+    audio.write_bytes(b"fixture")
+    job.update(source=audio.name,source_hash="fixture",local_audio={"stamp":_stamp(audio)})
+    store.save_pipeline(job)
+    with TestClient(create_app(tmp_path,start_worker=False),base_url="http://127.0.0.1:8765") as client:
+        url = f"/api/jobs/{job['id']}?editor=true"
+        first = client.get(url)
+        assert first.status_code == 200 and not first.json().get("source_issue")
+        catalog = client.get("/api/library")
+        audio.write_bytes(b"fixture changed outside Studio")
+        changed = client.get(url,headers={"If-None-Match":first.headers["etag"]})
+        assert changed.status_code == 200 and changed.json()["source_issue"]
+        assert changed.headers["etag"] != first.headers["etag"]
+        catalog_changed = client.get("/api/library",headers={"If-None-Match":catalog.headers["etag"]})
+        assert catalog_changed.status_code == 200
+        assert catalog_changed.json()["episodes"][0]["failure_kind"] == "source"
+
+
+def test_conditional_library_tracks_late_created_transfer_receipts(tmp_path):
+    from rss2vid_local.youtube_account import Accounts
+    app = create_app(tmp_path,start_worker=False)
+    with TestClient(app,base_url="http://127.0.0.1:8765") as client:
+        before = client.get("/api/library").headers["etag"]
+        Accounts(app.state.store,None)
+        with app.state.store.connection() as db:
+            db.execute("INSERT INTO youtube_transfers(id,dedup,artifact_id,generation,status,total) "
+                       "VALUES('receipt','dedup','artifact','generation','uploaded',10)")
+        assert client.get("/api/library",headers={"If-None-Match":before}).status_code == 200
+
+
 def test_catalog_saved_video_is_not_an_authoritative_approval_check(tmp_path, monkeypatch):
     from rss2vid_local.batch import Batch
     from rss2vid_local.batch_library import library_state
@@ -219,7 +285,12 @@ def test_batch_scale_cold_summary_has_no_render_plans_or_full_edit_drafts(tmp_pa
             value = {"snapshot":{"output_id":"episode","sample":False},"key":"legacy-fixture","decision":"approved"}
             db.execute("INSERT INTO artifacts VALUES(?,?,?)", (f"{i+1:032x}", job["id"], json.dumps(value)))
     monkeypatch.setattr("rss2vid_local.batch_library.snapshot", lambda *a: pytest.fail("No render plan in catalog"))
+    monkeypatch.setattr("rss2vid_local.batch_library.voice_status",
+                        lambda *a: pytest.fail("Summary reads must use persisted readiness, not speaker_readiness"))
     monkeypatch.setattr(store, "_audio_job", lambda *a: pytest.fail("No full effective edit draft in summary"))
+    with store.connection() as db:
+        plan = list(db.execute("EXPLAIN QUERY PLAN SELECT job_id FROM episode_status WHERE feed_key=?", (FEED,)))
+    assert any("SEARCH" in row[3] and "INDEX" in row[3] for row in plan)
     start = time.monotonic()
     result = library(store, FEED)
     elapsed = time.monotonic()-start

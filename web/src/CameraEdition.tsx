@@ -1,4 +1,5 @@
 import {useEffect,useState} from "react";
+import {pollWhileVisible} from "./visiblePolling";
 import {api,Artifact,Job,post,time} from "./types";
 import {Destination,errorText,LibraryEpisode} from "./libraryTypes";
 import CameraPicker,{CameraRecording} from "./CameraPicker";
@@ -97,13 +98,13 @@ export default function CameraEdition({job,rows,busy,outdated,destination,action
   const active=job.tasks?.find(t=>t.status==="queued"||t.status==="running");
   const tracked=task&&job.tasks?.find(t=>t.id===task.id);
   useEffect(()=>{
-    let active=true,timer:ReturnType<typeof setTimeout>;
+    let active=true;
     async function read(){try{
       const current=await api<CameraStatus>(path);if(active){setStatus(current);setError("");}
     }catch(error){if(active){setStatus(undefined);setError(errorText(error));}}
-      finally{if(active)timer=setTimeout(read,5000);}
     }
-    void read();return()=>{active=false;clearTimeout(timer);};
+    const stop=pollWhileVisible(read,5000);
+    return()=>{active=false;stop();};
   },[path,version,tracked?.status,job.source]);
   function invalidate(){setStatus(undefined);reload(v=>v+1);}
   const recording=status?.recording;

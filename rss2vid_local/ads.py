@@ -1,6 +1,7 @@
 """Conservative, local suggestions for explicitly announced commercial/promotional breaks."""
 import json
 import re
+from .job_history import save_job
 
 from .models import digest
 from .store import Conflict
@@ -176,7 +177,7 @@ def choose(store, job_id, revision, candidate_id, remove):
         if blocked:
             raise Conflict("Wait for episode preparation before changing ad cuts.")
         current["revision"] += 1
-        db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(current), job_id))
+        save_job(db, current)
         db.execute("INSERT INTO ad_edits VALUES(?,?,?) ON CONFLICT(job_id,source_hash) DO UPDATE SET data=excluded.data",
                    (job_id, job["source_hash"], json.dumps({"cuts": cuts, "chapters": chapters})))
     return describe(store, job_id)

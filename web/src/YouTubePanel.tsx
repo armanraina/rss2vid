@@ -1,5 +1,6 @@
 import {useEffect, useState} from "react";
 import {api, Artifact, post} from "./types";
+import {pollWhileVisible} from "./visiblePolling";
 
 type Channel = {id:string; title:string};
 type Account = {configured:boolean; channel:Channel|null; message:string};
@@ -19,8 +20,8 @@ export default function YouTubePanel({artifact,beforeUpload,destination,requireD
   const id=artifact?.id;
   useEffect(()=>{
     if(!open)return;
-    let active=true, timer:ReturnType<typeof setTimeout>;
-    const load=async(first:boolean)=>{
+    let active=true,first=true;
+    const load=async()=>{
       try {
         const status=await api<Account>("/youtube/status");
         const result=id && status.channel
@@ -31,11 +32,12 @@ export default function YouTubePanel({artifact,beforeUpload,destination,requireD
         if(first && m) {
           setTitle(m.title);setDescription(m.description);setVisibility(m.visibility);setKids(m.made_for_kids?"yes":"no");
         }
-        if(result.transfer && ["queued","running"].includes(result.transfer.task?.status??""))
-          timer=setTimeout(()=>void load(false),1500);
+        first=false;
+        return !!result.transfer&&["queued","running"].includes(result.transfer.task?.status??"");
       } catch(e) { if(active)setError(e instanceof Error?e.message:String(e)); }
     };
-    void load(true);return ()=>{active=false;clearTimeout(timer);};
+    const stop=pollWhileVisible(load,1500);
+    return ()=>{active=false;stop();};
   },[open,id,version]);
   async function act(work:()=>Promise<unknown>) {
     setBusy(true);setError("");

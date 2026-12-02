@@ -100,18 +100,28 @@ export type JobSummary = Pick<Job,"id"|"title"|"stage"|"duration_us">;
 export class ApiError extends Error {
   constructor(message:string,public status:number) {super(message);}
 }
-export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
+export interface ReadCache<T>{path?:string;etag?:string;value?:T}
+export async function api<T>(path: string, options: RequestInit = {}, cache?:ReadCache<T>): Promise<T> {
   const signal=options.signal ?? ((!options.method || options.method==="GET")?AbortSignal.timeout(15000):undefined);
+  if(cache&&cache.path!==path){cache.path=path;cache.etag=undefined;cache.value=undefined;}
+  const headers=new Headers(options.headers);
+  if(!(options.body instanceof FormData)&&!headers.has("Content-Type"))headers.set("Content-Type","application/json");
+  if(cache?.etag&&cache.value!==undefined)headers.set("If-None-Match",cache.etag);
   try {
     const response = await fetch(`/api${path}`, {
-      ...options,signal,
-      headers: options.body instanceof FormData ? options.headers :
-        {"Content-Type": "application/json", ...options.headers},
+      ...options,signal,headers,
     });
+    if(response.status===304){
+      if(cache?.path===path&&cache.value!==undefined)return cache.value;
+      throw new ApiError("The saved response is no longer available. Reload this view.",304);
+    }
     const data = await response.json();
     if (!response.ok) {
       const detail = data.detail;
       throw new ApiError(typeof detail === "string" ? detail : JSON.stringify(detail),response.status);
+    }
+    if(cache?.path===path&&!signal?.aborted){
+      cache.etag=response.headers.get("ETag")||undefined;cache.value=data as T;
     }
     return data as T;
   } catch(error) {

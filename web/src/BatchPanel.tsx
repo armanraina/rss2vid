@@ -1,4 +1,5 @@
 import {useEffect, useState} from "react";
+import {pollWhileVisible} from "./visiblePolling";
 import {api, post} from "./types";
 
 type Channel = {id:string; title:string};
@@ -66,16 +67,14 @@ export default function BatchPanel({feed,policyOnly=false,expectedChannel}:{
   const refresh = () => setRevision(n=>n+1);
   useEffect(()=>{
     const controller = new AbortController();
-    let timer:ReturnType<typeof setTimeout>;
     async function read() {
       try {
         const next = await api<State>("/batch",{signal:controller.signal});
         if (!controller.signal.aborted) {setState(next);setLoadError("");}
       } catch (e) {if (!controller.signal.aborted) setLoadError(errorText(e));}
-      if (!controller.signal.aborted) timer=setTimeout(read,5000);
     }
-    read();
-    return ()=>{controller.abort();clearTimeout(timer);};
+    const stop=pollWhileVisible(read,5000);
+    return ()=>{controller.abort();stop();};
   },[revision]);
   async function action(path:string,body:unknown) {
     setBusy(true);setActionError("");

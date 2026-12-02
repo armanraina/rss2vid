@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .models import Brand, Clip, Cue, digest, file_hash, identifier, validate_edit
 from .audio import SHOW_FEED, effective_mode, show_key
+from .job_history import assignment_history, read_history, save_job
 
 
 class Conflict(ValueError):
@@ -85,6 +86,10 @@ class Store:
                     PRIMARY KEY(job_id,source_hash));
             """)
             db.execute("INSERT OR IGNORE INTO show_audio VALUES(?,0,'light')", (SHOW_FEED,))
+        from .job_history import migrate
+        migrate(self)
+        from .episode_status import install
+        install(self)
 
     def _audio_job(self, db, job: dict) -> dict:
         from .catalog import resolve
@@ -130,6 +135,8 @@ class Store:
     def connection(self):
         db = sqlite3.connect(self.root / "review.sqlite3", timeout=15)
         db.row_factory = sqlite3.Row
+        from .episode_status import register
+        register(db)
         try:
             with db:
                 yield db
@@ -168,12 +175,18 @@ class Store:
         self.job_dir(job["id"])
         return self.get(job["id"])
 
-    def get(self, job_id: str) -> dict:
+    def get(self, job_id: str, *, history=True) -> dict:
         with self.connection() as db:
             row = db.execute("SELECT data FROM jobs WHERE id=?", (job_id,)).fetchone()
             if not row:
                 raise KeyError("Job not found")
-            value = self._audio_job(db, json.loads(row["data"]))
+            raw = json.loads(row["data"])
+            if history:
+                raw["history"] = [*read_history(db, job_id, raw["source_hash"]), *raw.get("history", [])]
+            else:
+                raw["_assignment_history"] = assignment_history(db, job_id, raw["source_hash"])
+                raw["history"] = []
+            value = self._audio_job(db, raw)
             from .camera import describe, linked
             recording = linked(db, job_id)
             if recording:
@@ -182,15 +195,13 @@ class Store:
 
     def list(self) -> list[dict]:
         with self.connection() as db:
-            return [self._audio_job(db, json.loads(row["data"])) for row in
-                    db.execute("SELECT data FROM jobs ORDER BY rowid DESC")]
+            ids = [row[0] for row in db.execute("SELECT id FROM jobs ORDER BY rowid DESC")]
+        return [self.get(job_id) for job_id in ids]
 
     def project_summaries(self) -> list[dict]:
         with self.connection() as db:
             return [dict(row) for row in db.execute(
-                "SELECT id, json_extract(data,'$.title') AS title, "
-                "json_extract(data,'$.stage') AS stage, "
-                "json_extract(data,'$.duration_us') AS duration_us FROM jobs ORDER BY rowid DESC")]
+                "SELECT job_id AS id,title,stage,duration_us FROM episode_status ORDER BY rowid DESC")]
 
     def library_item(self, job_id):
         with self.connection() as db:
@@ -213,9 +224,7 @@ class Store:
         stored = {key: value for key, value in job.items()
                   if key not in ("audio_settings","settings_info","camera","camera_style","ad_review","source_issue")}
         with self.connection() as db:
-            if not db.execute("UPDATE jobs SET data=? WHERE id=? AND coalesce(json_extract(data,'$.source_epoch'),0)=?",
-                              (json.dumps(stored), job["id"], job.get("source_epoch", 0))).rowcount:
-                raise Conflict("Episode audio changed while saving preparation. Reopen this episode.")
+            save_job(db, stored, expected_epoch=job.get("source_epoch", 0))
 
     def edit(self, job_id: str, revision: int, changes: dict, *, confirmed_portraits=frozenset()) -> dict:
         with self.connection() as db:
@@ -278,7 +287,7 @@ class Store:
             validate_edit([Cue(**c) for c in job["cues"]],
                           [Clip(**c) for c in job["clips"]], job["duration_us"])
             job["revision"] += 1
-            db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(job), job_id))
+            save_job(db, job)
         if job.get("workflow", {}).get("auto_preview"):
             from .workflow import request_preview
             request_preview(self, job_id)
@@ -344,7 +353,7 @@ class Store:
             job = json.loads(row["data"])
             if job.get("workflow"):
                 job["workflow"].update(auto_preview=False, phase="paused", preview_pending=False)
-                db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(job), job_id))
+                save_job(db, job)
         db.execute("DELETE FROM preview_requests WHERE job_id=?", (job_id,))
         db.execute("UPDATE tasks SET status='cancelled' WHERE job_id=? AND status='queued'", (job_id,))
         db.execute("UPDATE tasks SET cancel=1 WHERE job_id=? AND status='running'", (job_id,))
@@ -377,7 +386,7 @@ class Store:
 
     def artifacts(self, job_id: str) -> list[dict]:
         from .pipeline import snapshot
-        job = self.get(job_id)
+        job = self.get(job_id, history=False)
         with self.connection() as db:
             values = [json.loads(r["data"]) for r in
                       db.execute("SELECT data FROM artifacts WHERE job_id=? ORDER BY rowid DESC", (job_id,))]

@@ -1,5 +1,6 @@
 import {lazy,Suspense,useEffect,useRef,useState} from "react";
-import {api,Artifact,Job,post,SpeakerSummary,Status,time,withSourceVersion} from "./types";
+import {api,Artifact,Job,post,ReadCache,SpeakerSummary,Status,time,withSourceVersion} from "./types";
+import {pollWhileVisible} from "./visiblePolling";
 import {useJobEditor} from "./useJobEditor";
 import {Destination,EpisodeOutput,errorText,LibraryEpisode,Production} from "./libraryTypes";
 import PreviewFirst from "./PreviewFirst";
@@ -28,32 +29,32 @@ export default function EpisodeWorkspace({id,status,initialOutput="episode",open
   const editor=useJobEditor(setError),job=editor.job;
   const audio=useRef<HTMLAudioElement>(null),auditionEnd=useRef(0);
   const live=useRef(true);
+  const readCache=useRef<ReadCache<Job>>({});
   async function action(work:()=>Promise<void>){setBusy(true);setError("");setNotice("");
     try{await work();}catch(error){setError(errorText(error));}finally{setBusy(false);}}
   async function refresh() {
-    const current=await api<Job>(`/jobs/${id}?editor=true`);
+    const current=await api<Job>(`/jobs/${id}?editor=true`,{},readCache.current);
     if(live.current&&!editor.dirtyRef.current)editor.receive(current);
   }
   useEffect(()=>{
-    live.current=true;let stopped=false,timer:ReturnType<typeof setTimeout>;
+    live.current=true;let stopped=false,loaded=false;
     async function open(){
       try{
-        const saved=await api<Job>(`/jobs/${id}?editor=true`);
+        const saved=await api<Job>(`/jobs/${id}?editor=true`,{},readCache.current);
         if(stopped)return;
         onFeed(saved.audio_settings.show_key||saved.episode.feed);
-        const loaded=editor.load(saved);
-        if(!loaded)return;
+        const accepted=editor.load(saved);
+        if(!accepted)return;
+        loaded=true;
         const settings=await api<Production>(`/library/settings?scope=show&feed=${encodeURIComponent(saved.episode.feed)}`);
         if(!stopped)setDestination(settings.destination||null);
       }catch(error){if(!stopped)setError(errorText(error));}
-      finally{if(!stopped)timer=setTimeout(poll,2500);}
     }
-    async function poll(){
+    const stop=pollWhileVisible(async()=>{
+      if(!loaded){await open();return;}
       try{await refresh();}catch(error){if(!stopped)setError(errorText(error));}
-      finally{if(!stopped)timer=setTimeout(poll,2500);}
-    }
-    void open();
-    return()=>{stopped=true;live.current=false;clearTimeout(timer);audio.current?.pause();};
+    },2500);
+    return()=>{stopped=true;live.current=false;stop();audio.current?.pause();};
   },[id]);
   const awaitingSource=!!job&&job.revision<sourceRevision;
   useEffect(()=>{

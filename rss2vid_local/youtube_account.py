@@ -231,6 +231,8 @@ class Accounts:
                     sent INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL, video_id TEXT, message TEXT,
                     created REAL NOT NULL DEFAULT (unixepoch()), daily_item TEXT UNIQUE);
             """)
+            from .episode_status import track_tables
+            track_tables(db)
         self.purge_expired()
 
     def purge_expired(self):

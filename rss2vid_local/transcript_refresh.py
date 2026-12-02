@@ -1,5 +1,6 @@
 """Re-transcribe drafts without replacing human timing, voice choices or saved outputs."""
 import json
+from .job_history import save_job
 
 from .models import Cue, file_hash, identifier, validate_edit
 from .store import Conflict
@@ -43,7 +44,7 @@ def refresh(store, job, progress):
                        transcript_revision=current["transcript_revision"] + int(changed))
         if changed:
             current["stage"] = "Editable"
-        db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(current), job["id"]))
+        save_job(db, current)
     progress(1, f"Refreshed draft spellings; {len(value.get('transcript_corrections', []))} reversible changes")
     return metadata
 

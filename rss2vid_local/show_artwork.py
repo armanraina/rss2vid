@@ -44,11 +44,10 @@ def artwork_path(store,db,feed):
         if path.is_file():
             return path
     # Older shows kept their RSS cover cache beside a job, before library_feeds existed.
-    for row in db.execute("SELECT id,json_extract(data,'$.episode.feed') AS feed FROM jobs ORDER BY rowid DESC"):
-        if show_key(row["feed"])==show_key(feed):
-            cached = _cover_path(store.root/"jobs"/row["id"])
-            if cached:
-                return cached
+    for row in db.execute("SELECT job_id FROM episode_status WHERE feed_key=? ORDER BY rowid DESC", (show_key(feed),)):
+        cached = _cover_path(store.root/"jobs"/row["job_id"])
+        if cached:
+            return cached
     return None
 
 
@@ -68,8 +67,8 @@ def resolve_artwork(store,feed,*,refresh=False):
         key = show_key(feed)
         row = db.execute("SELECT artwork FROM library_feeds WHERE feed=?",(key,)).fetchone()
         episodes = db.execute("SELECT feed,json_extract(data,'$.artwork') AS artwork FROM episode_catalog "
-                              "UNION ALL SELECT json_extract(data,'$.episode.feed'),"
-                              "json_extract(data,'$.episode.artwork') FROM jobs").fetchall()
+                              "UNION ALL SELECT feed_key,"
+                              "json_extract(episode,'$.artwork') FROM episode_status").fetchall()
         matching = [item for item in episodes if show_key(item["feed"])==key]
         if not row and not matching:
             raise KeyError("Choose a saved podcast before resolving its icon")

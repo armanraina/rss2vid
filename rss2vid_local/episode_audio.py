@@ -10,6 +10,7 @@ from .intake import MEDIA_LIMIT, RESERVE
 from .media import capabilities, probe
 from .models import file_hash, identifier
 from .store import Conflict
+from .job_history import save_job
 
 
 TIMED = ("cues", "clips", "speakers", "speaker_turns", "history", "stage", "asr", "diarization",
@@ -149,7 +150,7 @@ def _switch_clock(db, job, sha, stage):
 
 def _store_job(db, job):
     job["revision"] += 1
-    db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(job), job["id"]))
+    save_job(db, job)
 
 
 def recover_fetched_timeline(store, job, source):

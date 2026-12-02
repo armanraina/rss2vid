@@ -103,6 +103,9 @@ class Batch:
                 db.execute("ALTER TABLE batch_items DROP COLUMN video_id")
                 db.execute("ALTER TABLE batch_items ADD COLUMN transfer_id TEXT")
                 db.execute("ALTER TABLE batch_items ADD COLUMN transfer_status TEXT")
+        from .episode_status import track_tables
+        with store.connection() as db:
+            track_tables(db)
 
     def state(self):
         with self.store.connection() as db:

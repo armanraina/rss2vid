@@ -149,6 +149,15 @@ another, run two instances on the same data, or move just the model files. Remov
 extracted application does not remove this data. Interrupted jobs may need an explicit retry.
 Budget at least 8 GB RAM and 10 GB free working disk; long recordings require more.
 
+On the first upgrade, Studio backs up the database to
+`backups\before-history-<timestamp>.sqlite3`, then moves edit snapshots into a
+separate compressed, lossless history table. Leave space for that backup and
+let the one-time migration finish; human edits, Undo, source-specific timelines
+and saved outputs are retained. The library then reads indexed episode summaries
+instead of historical transcripts. Unchanged library/editor polls return only a
+change token; polling pauses while the tab is hidden, and the library stops
+polling while an episode or another library tab is open.
+
 ### Episode audio source
 
 Studio uses the podcast enclosure unless you choose otherwise. For two listings

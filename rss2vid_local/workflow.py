@@ -1,4 +1,5 @@
 import json
+from .job_history import save_job
 import time
 
 from .intake import MEDIA_LIMIT, stream_download
@@ -16,7 +17,7 @@ def _state(store, job_id, **changes):
             raise KeyError("Job not found")
         job = json.loads(row["data"])
         job["workflow"] = {**job.get("workflow", {}), **changes}
-        db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(job), job_id))
+        save_job(db, job)
     return store.get(job_id)
 
 
@@ -156,7 +157,7 @@ def request_preview(store, job_id: str):
             stored = json.loads(row["data"])
             stored["workflow"]["preview_error"] = str(error)
             stored["workflow"]["preview_pending"] = False
-            db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(stored), job_id))
+            save_job(db, stored)
             db.execute("DELETE FROM preview_requests WHERE job_id=?", (job_id,))
             return
         key = digest(snap)
@@ -178,7 +179,7 @@ def request_preview(store, job_id: str):
         stored = json.loads(row["data"])
         stored["workflow"]["preview_error"] = ""
         stored["workflow"]["preview_pending"] = not (current or active_match)
-        db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(stored), job_id))
+        save_job(db, stored)
         if current or active_match:
             db.execute("DELETE FROM preview_requests WHERE job_id=?", (job_id,))
         else:
@@ -203,7 +204,7 @@ def reconcile_previews(store, *, now=None):
                 snap = json.loads(request["snapshot"])
                 job["workflow"].update(phase="held" if job["workflow"].get("hold_reason") else "preview",
                                        preview_key=digest(snap), preview_pending=False)
-                db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(job), request["job_id"]))
+                save_job(db, job)
                 db.execute("INSERT INTO tasks(id,job_id,kind,input,status,created) VALUES(?,?,?,?,?,?)",
                            (identifier(), request["job_id"], "render",
                             json.dumps({"snapshot": snap, "auto_preview": True,

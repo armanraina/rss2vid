@@ -232,7 +232,7 @@ def assign_person(store, job_id: str, revision: int, speaker_id: str, person_id:
 def previous_assignment(job, speaker_id):
     current = next((g for g in job.get("speakers", []) if g["id"] == speaker_id), None)
     if current:
-        for entry in reversed(job.get("history", [])):
+        for entry in reversed(job.get("_assignment_history", job.get("history", []))):
             previous = next((g for g in entry.get("speakers", []) if g["id"] == speaker_id), None)
             if previous is not None and previous.get("person_id", "") != current.get("person_id", ""):
                 return previous
